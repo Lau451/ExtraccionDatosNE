@@ -61,7 +61,8 @@ El objetivo es que el módulo pase a tener una capa que, antes de extraer:
 |---|---|---|
 | DEC-1 | La memoria de formatos es **por droguería**. No se comparte entre droguerías. Compartir patrones entre droguerías queda como decisión posterior. | Confirmado por el dueño del producto |
 | DEC-2 | Las lecciones las aprueban **admin y líder comercial**, al menos al principio. | Confirmado |
-| DEC-3 | El **top 3 sale del extractor**. La extracción guarda todos los proveedores que cotizan y la pantalla de validación puede mostrar más de 3. | Confirmado |
+| DEC-3 | El **top 3 sale del extractor**. La extracción guarda todos los proveedores que cotizan en el resultado completo (JSON y CSV). `presupuestacion` aplica el top 3 por renglón: la pantalla de validación y `ofertas_items` llevan solo los 3 más baratos, agrupados por renglón y paginados si hace falta. | Confirmado (PA-1, opción B) |
+| DEC-7 | El set de referencia vive en una **carpeta local fuera del repo**, indicada por la variable `COMPARATIVAS_REFERENCIA_DIR`. No se versiona ni se sube a Supabase. | Confirmado (PA-3) |
 | DEC-4 | El "agente" es un **orquestador en Python con pasos fijos**. Gemini interviene en tres puntos: análisis de estructura, extracción y propuesta de lecciones. No se incorpora un framework de agentes. | Recomendación técnica |
 | DEC-5 | No se entrena un modelo propio. Solo memoria, recuperación y prompt dinámico. | Pedido original |
 | DEC-6 | Nada entra en la memoria sin validación humana. Las extracciones del propio sistema nunca se usan como conocimiento. | Pedido original |
@@ -83,7 +84,7 @@ El objetivo es que el módulo pase a tener una capa que, antes de extraer:
   `procesar_comparativa(...)`.
 - `services/presupuestacion/extraccion/`: guarda la diferencia al validar, expone advertencias y
   aplica el orden por precio al materializar.
-- `frontend/src/features/validar-extraccion/`: muestra todos los proveedores que cotizan y las
+- `frontend/src/features/validar-extraccion/`: muestra el top 3 por renglón, agrupado y paginado, y las
   advertencias por renglón.
 
 ### Sin cambios
@@ -114,13 +115,13 @@ El objetivo es que el módulo pase a tener una capa que, antes de extraer:
 | 4. Aprendizaje | Captura de correcciones, lecciones candidatas, aprobación | Menos correcciones por formato en el tiempo |
 
 La etapa 0 es condición del resto: sin el set de referencia no se puede medir si el agente mejora,
-y sin el resultado completo las correcciones solo ven el top 3.
+y sin el resultado completo los validadores, la medición y el aprendizaje solo ven el top 3.
 
 ## Riesgos
 
 | Riesgo | Mitigación |
 |---|---|
-| Más filas en validación: con todos los proveedores se supera `MAX_FILAS_EDITABLES = 500` (`presupuestacion/extraccion/models.py:11`) en comparativas grandes | Resolver en la etapa 0: paginar o agrupar por renglón en la pantalla. Ver design.md, punto abierto PA-1 |
+| Más filas en validación: con todos los proveedores se supera `MAX_FILAS_EDITABLES = 500` (`presupuestacion/extraccion/models.py:11`) en comparativas grandes | Resuelto (PA-1, opción B): la validación muestra solo el top 3 por renglón, agrupado y paginado; el resultado completo queda en el JSON |
 | Costo y latencia: una llamada de análisis por documento más los reprocesos | Análisis sobre una muestra, no sobre el documento entero; máximo 2 rondas de reproceso; se omite el análisis si la huella coincide con un formato conocido |
 | Una lección mala degrada extracciones futuras | Solo lecciones aprobadas; traza de qué lección usó cada extracción; métrica de acierto por lección y retiro |
 | Fuga de datos comerciales por la memoria | Al prompt solo llegan perfiles, lecciones y ejemplos con valores sintéticos. Las correcciones crudas nunca se inyectan |
@@ -134,5 +135,5 @@ y sin el resultado completo las correcciones solo ven el top 3.
   ni borra columnas existentes.
 - El CSV actual se sigue generando durante la transición, así que `presupuestacion` puede volver a
   leerlo sin cambios.
-- La mudanza del top 3 (DEC-3) es el único cambio de comportamiento visible para el usuario. Se
-  revierte reactivando el filtro en la fachada.
+- La mudanza del top 3 (DEC-3) no cambia lo que ve el usuario: sigue viendo 3 ofertas por renglón,
+  ahora agrupadas y paginadas. Se revierte reactivando el filtro en la fachada.

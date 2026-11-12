@@ -30,10 +30,20 @@ El sistema MUST NOT entregar un resultado incompleto como si fuera completo.
 - El extractor MUST guardar todas las ofertas con precio válido, no solo las 3 más baratas.
 - El extractor MUST NOT aplicar filtros ni órdenes de carácter comercial.
 - El orden por precio y cualquier límite de cantidad MUST vivir en `presupuestacion`.
+- `presupuestacion` MUST entregar a la pantalla de validación y materializar en `ofertas_items`
+  solo las 3 ofertas más baratas de cada renglón (PA-1, opción B).
+- La pantalla de validación MUST agrupar las filas por renglón y paginar cuando superen
+  `MAX_FILAS_EDITABLES`.
 
 - **Given** un renglón con 7 proveedores que cotizan
   **When** se procesa la comparativa
-  **Then** el resultado contiene las 7 ofertas y la pantalla de validación puede mostrarlas todas.
+  **Then** el JSON y el CSV de resultado contienen las 7 ofertas, y la pantalla de validación y
+  `ofertas_items` contienen solo las 3 más baratas.
+
+- **Given** una comparativa cuyo top 3 por renglón supera `MAX_FILAS_EDITABLES` filas
+  **When** el usuario abre la validación
+  **Then** las filas se muestran agrupadas por renglón en varias páginas y todas siguen siendo
+  editables.
 
 ### Requisito: análisis de estructura
 
@@ -131,7 +141,8 @@ El sistema MUST NOT entregar un resultado incompleto como si fuera completo.
 | Resultado | CSV con top 3 | JSON completo con advertencias, más CSV con todas las ofertas |
 | Estado | `completed` aunque falten datos | `partial` con advertencias cuando falta algo |
 | Validación | Filas corregidas se materializan | Además se guarda la diferencia |
-| Materialización | Recibe 3 ofertas por renglón | Recibe todas y calcula posiciones |
+| Validación (pantalla) | Top 3 que dejó el extractor | Top 3 calculado por `presupuestacion`, agrupado por renglón y paginado |
+| Materialización | Recibe 3 ofertas por renglón | Calcula posiciones sobre todas y materializa el top 3 |
 
 ## Archivos
 
@@ -143,7 +154,7 @@ El sistema MUST NOT entregar un resultado incompleto como si fuera completo.
 | `services/extraccion/persistent_output.py` | Modificado: guarda `resultado_path` |
 | `services/presupuestacion/extraccion/{service,repository,models,router}.py` | Modificado: advertencias y diferencia al validar |
 | `services/shared/permisos.py` | Modificado: capacidades de lecciones |
-| `frontend/src/features/validar-extraccion/` | Modificado: todas las ofertas y advertencias |
+| `frontend/src/features/validar-extraccion/` | Modificado: top 3 agrupado por renglón, paginación y advertencias |
 | `frontend/src/features/formatos-lecciones/` | Nuevo: aprobación de lecciones |
 | `supabase/migrations/00NN_*.sql` + `.down.sql` | Nuevo: tablas y columnas de la sección 4 de design.md |
 | `docs/schema/extractor_final.sql`, `docs/schema/rls_final.sql` | Modificado |

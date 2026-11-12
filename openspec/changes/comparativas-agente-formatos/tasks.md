@@ -9,13 +9,13 @@
 
 - [ ] 0.0 Reunir 15 a 20 comparativas reales que hoy fallan (largas y de estructura compleja) y sus
       resultados correctos. Sin esto no se puede arrancar.
-- [ ] 0.0b Resolver los puntos abiertos PA-1 (límite de 500 filas editables) y PA-3 (dónde se
-      guarda el set de referencia) de `design.md`.
+- [x] 0.0b Resolver los puntos abiertos PA-1 (límite de 500 filas editables) y PA-3 (dónde se
+      guarda el set de referencia) de `design.md`. PA-1: opción B. PA-3: carpeta local (DEC-7).
 
 ## Etapa 0 — Base
 
-- [ ] 0.1 Armar `tests/fixtures/comparativas_referencia/` (o la ubicación que resulte de PA-3) con
-      cada archivo y su resultado esperado completo.
+- [ ] 0.1 Armar la carpeta local fuera del repo (`COMPARATIVAS_REFERENCIA_DIR`, DEC-7) con cada
+      archivo y su resultado esperado completo. Documentar la variable en `.env.example`.
 - [ ] 0.2 Escribir `scripts/medir_comparativas.py`: renglones recuperados, ofertas correctas, marcas
       correctas, ofertas inventadas. Guardar la línea de base.
 - [ ] 0.3 Agregar la variable `COMPARATIVAS_AGENTE` en `services/extraccion/config.py` (default
@@ -31,10 +31,11 @@
       (`persistent_output.py`).
 - [ ] 0.9 Test + cambio: sacar `_filtrar_top_3_por_renglon` del extractor; el CSV lleva todas las
       ofertas ordenadas por renglón y precio (DEC-3).
-- [ ] 0.10 Test + cambio en `presupuestacion/extraccion`: materializar todas las ofertas; confirmar
-       que `_computar_posiciones` sigue correcto.
-- [ ] 0.11 Frontend: `validar-extraccion` muestra todas las ofertas agrupadas por renglón, según lo
-       resuelto en PA-1.
+- [ ] 0.10 Test + cambio en `presupuestacion/extraccion`: `GET /extracciones/{id}/filas` y la
+       materialización aplican el top 3 por renglón sobre todas las ofertas; confirmar que
+       `_computar_posiciones` sigue correcto (PA-1, opción B).
+- [ ] 0.11 Frontend: `validar-extraccion` muestra el top 3 agrupado por renglón y pagina cuando
+       supera `MAX_FILAS_EDITABLES` (PA-1, opción B).
 - [ ] 0.12 Correr la medición y comparar contra la línea de base.
 
 ## Etapa 1 — Estructura y prompt por capas

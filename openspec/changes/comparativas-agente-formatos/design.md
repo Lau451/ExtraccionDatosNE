@@ -270,6 +270,11 @@ JSON en disco junto al CSV, con todas las ofertas y las advertencias.
 - `_materializar_comparativa` ya calcula posiciones por precio (`_computar_posiciones`,
   `presupuestacion/extraccion/service.py:1228`), así que el orden comercial queda donde corresponde.
 - Cuántas ofertas se muestran o se usan es decisión de `presupuestacion`, no del extractor.
+- Decisión (PA-1, opción B): `presupuestacion` corta en las 3 más baratas por renglón al armar
+  `GET /extracciones/{id}/filas` y al materializar en `ofertas_items`. La pantalla agrupa por
+  renglón y pagina cuando el top 3 supera `MAX_FILAS_EDITABLES`.
+- El resultado completo (JSON) queda disponible para validadores, medición y aprendizaje. La
+  diferencia de la sección 6 se calcula sobre las filas mostradas (top 3).
 
 ## 6. Cambios en validación (`presupuestacion/extraccion`)
 
@@ -306,16 +311,20 @@ flowchart LR
 
 ## 8. Medición
 
-- `tests/fixtures/comparativas_referencia/`: 15 a 20 comparativas reales que hoy fallan, cada una
-  con su resultado esperado completo.
+- Set de referencia (DEC-7): carpeta local fuera del repo, indicada por
+  `COMPARATIVAS_REFERENCIA_DIR`. Contiene 15 a 20 comparativas reales que hoy fallan, cada una con
+  su resultado esperado completo. Si la carpeta queda dentro de OneDrive, se sincroniza a la nube
+  de Microsoft; elegir la ruta según eso.
+- `tests/fixtures/` solo guarda ejemplos sintéticos para los tests unitarios, nunca archivos reales.
 - `scripts/medir_comparativas.py`: corre el pipeline y reporta, por documento y en total,
   renglones recuperados, ofertas correctas (renglón + proveedor + precio), marcas correctas y
   ofertas inventadas.
 - No corre en CI (usa la API real). Los tests unitarios siguen con Gemini simulado.
 - Cada etapa se acepta solo si mejora la línea de base sin empeorar ningún documento.
 
-Los archivos reales contienen datos comerciales. Antes de versionarlos hay que decidir si van al
-repo o a una carpeta fuera de git (PA-3).
+Los archivos reales contienen datos comerciales, por eso no se versionan (PA-3 resuelto).
+`scripts/medir_comparativas.py` falla con un mensaje claro si `COMPARATIVAS_REFERENCIA_DIR` no está
+definida o no existe.
 
 ## 9. Costo y rendimiento
 
@@ -331,8 +340,8 @@ Se mantiene `_MAX_PARALLEL_CHUNKS = 3` y el semáforo global de `main.py`.
 
 | ID | Tema | Propuesta |
 |---|---|---|
-| PA-1 | Con todos los proveedores, comparativas grandes superan `MAX_FILAS_EDITABLES = 500` y dejan de ser editables | Agrupar por renglón en pantalla y paginar; definir en la etapa 0 antes de mover el top 3 |
+| PA-1 | Con todos los proveedores, comparativas grandes superan `MAX_FILAS_EDITABLES = 500` y dejan de ser editables | **Resuelto (opción B):** el resultado completo se guarda; validación y materialización llevan el top 3 por renglón, agrupado y paginado (sección 5) |
 | PA-2 | Modelo y dimensión de embeddings | Confirmar contra la documentación de Gemini al llegar a la etapa 3 |
-| PA-3 | Dónde guardar el set de referencia | Fuera de git si contiene precios reales |
+| PA-3 | Dónde guardar el set de referencia | **Resuelto:** carpeta local fuera del repo, `COMPARATIVAS_REFERENCIA_DIR` (DEC-7) |
 | PA-4 | Si el presupuesto de "thinking" de gemini-2.5-flash consume del límite de salida | Verificar en la documentación y fijarlo explícitamente |
 | PA-5 | pgvector disponible en el proyecto Supabase | Verificar contra la base real; no se pudo consultar al escribir este diseño |
