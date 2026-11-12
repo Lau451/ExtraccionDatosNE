@@ -16,6 +16,10 @@
 
 - [ ] 0.1 Armar la carpeta local fuera del repo (`COMPARATIVAS_REFERENCIA_DIR`, DEC-7) con cada
       archivo y su resultado esperado completo. Documentar la variable en `.env.example`.
+- [ ] 0.1b Correr `scripts/linea_base_comparativas.py` sobre la carpeta: guarda la salida actual
+      (completa y top 3) en `linea_base/<fecha>/` y deja un borrador por archivo en `esperado/`, que
+      el usuario corrige a mano. Los originales no se tocan. Ruta local actual:
+      `Escritorio\ejemplos-comparativas`; se cambia al pasar al servidor de la empresa.
 - [ ] 0.2 Escribir `scripts/medir_comparativas.py`: renglones recuperados, ofertas correctas, marcas
       correctas, ofertas inventadas. Guardar la línea de base.
 - [ ] 0.3 Agregar la variable `COMPARATIVAS_AGENTE` en `services/extraccion/config.py` (default
