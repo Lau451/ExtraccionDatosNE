@@ -334,7 +334,8 @@ flowchart LR
   su resultado esperado completo. Si la carpeta queda dentro de OneDrive, se sincroniza a la nube
   de Microsoft; elegir la ruta según eso.
 - `tests/fixtures/` solo guarda ejemplos sintéticos para los tests unitarios, nunca archivos reales.
-- `scripts/medir_comparativas.py`: corre el pipeline y reporta, por documento y en total,
+- `scripts/linea_base_comparativas.py` corre el pipeline y guarda la salida;
+  `scripts/medir_comparativas.py` la compara contra los esperados (no llama a Gemini) y reporta, por documento y en total,
   renglones recuperados, ofertas correctas (renglón + proveedor + precio), marcas correctas y
   ofertas inventadas. Compara las ofertas **incluidas** contra el esperado, que ya aplica los
   criterios de oferta válida. Una oferta del esperado que el sistema excluyó cuenta como faltante y

@@ -1,0 +1,344 @@
+"""Compare extractor output CSVs against the expected results of the reference set.
+
+Usage (from the repository root):
+
+    venv\\Scripts\\python -m scripts.medir_comparativas SALIDA_DIR [--reporte RUTA]
+                                                       [--variante completo|top3]
+
+Needs COMPARATIVAS_REFERENCIA_DIR pointing to the reference folder (DEC-7 of
+openspec/changes/comparativas-agente-formatos). Every CSV at the top level of
+SALIDA_DIR is matched by stem to <ref>/esperado/<stem>.csv. A baseline folder of
+scripts/linea_base_comparativas.py holds <stem>.completo.csv and <stem>.top3.csv;
+--variante picks which one is measured (default completo). A stem cut by the
+pipeline's name limit matches the only expected file that starts with it.
+
+It does not run the pipeline or call Gemini. Per document and in total it reports:
+
+    renglones   expected renglones with at least one offer in the output
+    ofertas     correct offers (renglon + proveedor + precio) over expected offers
+    marcas      correct brands among the correct offers (case and accent insensitive,
+                "sin marca" equals empty)
+    faltan      expected offers with no output offer left for their renglon + proveedor
+    invent      output offers with no expected offer left for their renglon + proveedor
+    precio      renglon + proveedor match but the price differs
+
+Offers with the same renglon + proveedor are paired one to one, so expected =
+correct + precio + faltan, and output = correct + precio + invent. Documents
+without output or without expected result are listed and left out of TOTAL.
+The JSON report (default SALIDA_DIR/medicion.json) carries the metrics and the
+offending offers of each document. Exit code is 0 whatever the metrics are.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import io
+import json
+import os
+import re
+import sys
+import unicodedata
+from collections import defaultdict
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from pathlib import Path
+from typing import Optional
+
+ENV_VAR = "COMPARATIVAS_REFERENCIA_DIR"
+VARIANTES = ("completo", "top3")
+REPORTE = "medicion.json"
+FORMAS_SOCIETARIAS = {"sa", "srl", "sas", "saic", "saci", "sacif", "sh", "ltda"}
+METRICAS = [
+    "renglones_esperados", "renglones_recuperados", "ofertas_esperadas", "ofertas_correctas",
+    "marcas_correctas", "ofertas_faltantes", "ofertas_inventadas", "ofertas_precio_distinto",
+]
+
+
+# ---------------------------------------------------------------------------
+# Normalization
+# ---------------------------------------------------------------------------
+
+def _sin_acentos(texto: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))
+
+
+def norm_renglon(valor: str) -> str:
+    valor = valor.strip()
+    if re.fullmatch(r"\d+([.,]0+)?", valor):
+        return str(int(re.split(r"[.,]", valor)[0]))
+    return valor.upper()
+
+
+def norm_proveedor(valor: str) -> str:
+    texto = _sin_acentos(valor.casefold()).replace(".", "")
+    palabras = re.sub(r"[^\w]+", " ", texto).split()
+    while len(palabras) > 1 and palabras[-1] in FORMAS_SOCIETARIAS:
+        palabras.pop()
+    return " ".join(palabras)
+
+
+def norm_marca(valor: str) -> str:
+    texto = " ".join(_sin_acentos(valor.casefold()).split())
+    return "" if texto == "sin marca" else texto
+
+
+def precio_centavos(valor: str) -> Optional[int]:
+    """Price in cents, half-up. Accepts decimal comma or point and thousands separators."""
+    texto = re.sub(r"[$€\s]|USD|ARS", "", valor.strip())
+    if "," in texto and "." in texto:
+        decimal = "," if texto.rfind(",") > texto.rfind(".") else "."
+        texto = texto.replace("." if decimal == "," else ",", "").replace(",", ".")
+    elif texto.count(",") == 1:
+        texto = texto.replace(",", ".")
+    elif texto.count(",") > 1 or texto.count(".") > 1:
+        texto = texto.replace(",", "").replace(".", "")
+    try:
+        return int((Decimal(texto) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    except InvalidOperation:
+        return None
+
+
+def _fmt_precio(centavos: int) -> str:
+    return f"{centavos / 100:.2f}"
+
+
+# ---------------------------------------------------------------------------
+# Reading
+# ---------------------------------------------------------------------------
+
+def leer_ofertas(path: Path) -> tuple[list[dict], int]:
+    """Offers of a CSV and the number of rows skipped for lack of a valid price."""
+    datos = path.read_bytes()
+    try:
+        texto = datos.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        texto = datos.decode("cp1252")
+    cabecera = texto.split("\n", 1)[0]
+    delimitador = ";" if ";" in cabecera else ","
+    reader = csv.reader(io.StringIO(texto), delimiter=delimitador)
+    columnas = [c.strip().lower() for c in next(reader, [])]
+    faltan = {"renglon", "proveedor", "precio"} - set(columnas)
+    if faltan:
+        raise ValueError(f"faltan columnas {', '.join(sorted(faltan))}")
+    indice = {c: i for i, c in reversed(list(enumerate(columnas)))}
+
+    ofertas, ignoradas = [], 0
+    for fila in reader:
+        if not any(c.strip() for c in fila):
+            continue
+        valor = {c: (fila[i].strip() if i < len(fila) else "") for c, i in indice.items()}
+        centavos = precio_centavos(valor["precio"])
+        if centavos is None:
+            ignoradas += 1
+            continue
+        ofertas.append({
+            "renglon": valor["renglon"], "proveedor": valor["proveedor"],
+            "marca": valor.get("marca", ""), "precio": _fmt_precio(centavos),
+            "_clave": (norm_renglon(valor["renglon"]), norm_proveedor(valor["proveedor"])),
+            "_centavos": centavos, "_marca": norm_marca(valor.get("marca", "")),
+        })
+    return ofertas, ignoradas
+
+
+def _publica(oferta: dict) -> dict:
+    return {k: v for k, v in oferta.items() if not k.startswith("_")}
+
+
+# ---------------------------------------------------------------------------
+# Comparison
+# ---------------------------------------------------------------------------
+
+def comparar(esperadas: list[dict], salidas: list[dict]) -> dict:
+    """Metrics and offending offers of one document."""
+    por_clave: dict = defaultdict(lambda: ([], []))
+    for o in esperadas:
+        por_clave[o["_clave"]][0].append(o)
+    for o in salidas:
+        por_clave[o["_clave"]][1].append(o)
+
+    correctas, marca_distinta, precio_distinto, faltantes, inventadas = [], [], [], [], []
+    for exp, sal in por_clave.values():
+        exp, sal = list(exp), list(sal)
+        # Same price, same brand first so a brand mismatch is not created by the pairing order.
+        for misma_marca in (True, False):
+            for e in list(exp):
+                for s in sal:
+                    if s["_centavos"] == e["_centavos"] and (
+                            not misma_marca or s["_marca"] == e["_marca"]):
+                        correctas.append((e, s))
+                        exp.remove(e)
+                        sal.remove(s)
+                        break
+        for e, s in zip(exp, sal):
+            precio_distinto.append({
+                "renglon": e["renglon"], "proveedor": e["proveedor"],
+                "precio_esperado": e["precio"], "precio_salida": s["precio"],
+                "marca_esperada": e["marca"], "marca_salida": s["marca"],
+            })
+        faltantes += [_publica(e) for e in exp[len(sal):]]
+        inventadas += [_publica(s) for s in sal[len(exp):]]
+
+    for e, s in correctas:
+        if e["_marca"] != s["_marca"]:
+            marca_distinta.append({
+                "renglon": e["renglon"], "proveedor": e["proveedor"], "precio": e["precio"],
+                "marca_esperada": e["marca"], "marca_salida": s["marca"],
+            })
+
+    renglones = {o["_clave"][0] for o in esperadas}
+    metricas = {
+        "renglones_esperados": len(renglones),
+        "renglones_recuperados": len(renglones & {o["_clave"][0] for o in salidas}),
+        "ofertas_esperadas": len(esperadas),
+        "ofertas_correctas": len(correctas),
+        "marcas_correctas": len(correctas) - len(marca_distinta),
+        "ofertas_faltantes": len(faltantes),
+        "ofertas_inventadas": len(inventadas),
+        "ofertas_precio_distinto": len(precio_distinto),
+    }
+    return {
+        **metricas, **_porcentajes(metricas),
+        "faltantes": faltantes, "inventadas": inventadas,
+        "precio_distinto": precio_distinto, "marca_distinta": marca_distinta,
+    }
+
+
+def _pct(parte: int, total: int) -> Optional[float]:
+    return round(100 * parte / total, 1) if total else None
+
+
+def _porcentajes(m: dict) -> dict:
+    return {
+        "pct_ofertas": _pct(m["ofertas_correctas"], m["ofertas_esperadas"]),
+        "pct_marcas": _pct(m["marcas_correctas"], m["ofertas_correctas"]),
+    }
+
+
+# ---------------------------------------------------------------------------
+# File matching
+# ---------------------------------------------------------------------------
+
+def _stem_y_variante(nombre: str) -> tuple[str, Optional[str]]:
+    base = nombre[:-len(".csv")]
+    for variante in VARIANTES:
+        if base.endswith(f".{variante}"):
+            return base[:-len(variante) - 1], variante
+    return base, None
+
+
+def emparejar(salida_dir: Path, esperado_dir: Path,
+              variante: str) -> tuple[list[tuple[str, Path, Path]], list[str], list[str]]:
+    """(stem, output, expected) pairs, expected stems without output, outputs without expected."""
+    esperados = {p.stem: p for p in sorted(esperado_dir.glob("*.csv"))}
+    salidas: dict[str, Path] = {}
+    for p in sorted(salida_dir.glob("*.csv")):
+        stem, v = _stem_y_variante(p.name)
+        if v is None:
+            salidas.setdefault(stem, p)
+        elif v == variante:
+            salidas[stem] = p
+
+    pares, sin_esperado = [], []
+    for stem, salida in salidas.items():
+        if stem not in esperados:
+            candidatos = [e for e in esperados if e.startswith(stem)]
+            if len(candidatos) != 1:
+                sin_esperado.append(salida.name)
+                continue
+            stem = candidatos[0]
+        pares.append((stem, salida, esperados[stem]))
+    usados = {stem for stem, _, _ in pares}
+    return pares, [e for e in esperados if e not in usados], sin_esperado
+
+
+# ---------------------------------------------------------------------------
+# Report
+# ---------------------------------------------------------------------------
+
+def medir(salida_dir: Path, ref_dir: Path, variante: str = "completo") -> dict:
+    pares, sin_salida, sin_esperado = emparejar(salida_dir, ref_dir / "esperado", variante)
+    documentos = []
+    total = dict.fromkeys(METRICAS, 0)
+    for stem, salida, esperado in sorted(pares):
+        doc = {"documento": stem, "archivo_salida": salida.name, "archivo_esperado": esperado.name}
+        try:
+            esperadas, _ = leer_ofertas(esperado)
+            salidas, ignoradas = leer_ofertas(salida)
+        except (ValueError, UnicodeDecodeError) as exc:
+            documentos.append({**doc, "estado": "error", "error": str(exc)})
+            continue
+        resultado = comparar(esperadas, salidas)
+        documentos.append({**doc, "estado": "ok", "filas_ignoradas": ignoradas, **resultado})
+        for m in METRICAS:
+            total[m] += resultado[m]
+    return {
+        "salida_dir": str(salida_dir), "referencia_dir": str(ref_dir), "variante": variante,
+        "total": {**total, **_porcentajes(total)},
+        "documentos": documentos, "sin_salida": sin_salida, "sin_esperado": sin_esperado,
+    }
+
+
+def _fmt_pct(valor: Optional[float]) -> str:
+    return "-" if valor is None else f"{valor:.1f}%"
+
+
+def _linea(nombre: str, m: dict) -> str:
+    return (
+        f"{nombre[:44]:<44} "
+        f"{m['renglones_recuperados']:>4}/{m['renglones_esperados']:<4} "
+        f"{m['ofertas_correctas']:>5}/{m['ofertas_esperadas']:<5} {_fmt_pct(m['pct_ofertas']):>6} "
+        f"{m['marcas_correctas']:>5}/{m['ofertas_correctas']:<5} {_fmt_pct(m['pct_marcas']):>6} "
+        f"{m['ofertas_faltantes']:>6} {m['ofertas_inventadas']:>6} {m['ofertas_precio_distinto']:>6}"
+    )
+
+
+def tabla(reporte: dict) -> str:
+    lineas = [
+        f"{'documento':<44} {'renglones':^9} {'ofertas':^18} {'marcas':^18} "
+        f"{'faltan':>6} {'invent':>6} {'precio':>6}"
+    ]
+    for doc in reporte["documentos"]:
+        if doc["estado"] == "ok":
+            lineas.append(_linea(doc["documento"], doc))
+        else:
+            lineas.append(f"{doc['documento'][:44]:<44} error: {doc['error']}")
+    lineas.append(_linea("TOTAL", reporte["total"]))
+    for stem in reporte["sin_salida"]:
+        lineas.append(f"sin salida: {stem}")
+    for nombre in reporte["sin_esperado"]:
+        lineas.append(f"sin esperado: {nombre}")
+    return "\n".join(lineas)
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("salida_dir", type=Path)
+    parser.add_argument("--reporte", type=Path, help=f"JSON de salida (default SALIDA_DIR/{REPORTE})")
+    parser.add_argument("--variante", choices=VARIANTES, default="completo",
+                        help="archivo de la linea de base a medir (default completo)")
+    args = parser.parse_args(argv)
+
+    valor = os.getenv(ENV_VAR)
+    if not valor:
+        print(f"Falta la variable de entorno {ENV_VAR} con la carpeta del set de referencia.",
+              file=sys.stderr)
+        raise SystemExit(2)
+    ref_dir = Path(valor).expanduser()
+    if not ref_dir.is_dir():
+        print(f"La carpeta del set de referencia no existe: {ref_dir}", file=sys.stderr)
+        raise SystemExit(2)
+    if not args.salida_dir.is_dir():
+        print(f"La carpeta de salida no existe: {args.salida_dir}", file=sys.stderr)
+        raise SystemExit(2)
+
+    reporte = medir(args.salida_dir, ref_dir, args.variante)
+    destino = args.reporte or args.salida_dir / REPORTE
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    destino.write_text(json.dumps(reporte, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(tabla(reporte))
+    print(f"Reporte guardado en {destino}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

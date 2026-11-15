@@ -26,9 +26,12 @@
       (completa y top 3) en `linea_base/<fecha>/` y deja un borrador por archivo en `esperado/`, que
       el usuario corrige a mano. Los originales no se tocan. Ruta local actual:
       `Escritorio\ejemplos-comparativas`; se cambia al pasar al servidor de la empresa.
-- [ ] 0.2 Escribir `scripts/medir_comparativas.py`: renglones recuperados, ofertas correctas, marcas
+- [x] 0.2 Escribir `scripts/medir_comparativas.py`: renglones recuperados, ofertas correctas, marcas
       correctas, ofertas inventadas. Guardar la línea de base. Compara solo las ofertas incluidas
       (design §8) y las marcas sin distinguir mayúsculas.
+      Línea de base `linea_base/20261112-093711` (16 docs, completo): renglones 1476/2010, ofertas
+      5666/12677 (44.7%), marcas 4841/5666 (85.4%), faltan 6794, inventadas 1645, precio 217; top3
+      22.5%. Reproceso `20261112-114800` (2 docs): ofertas 297/537 (55.3%), marcas 86.9%.
 - [ ] 0.3 Agregar la variable `COMPARATIVAS_AGENTE` en `services/extraccion/config.py` (default
       `off`).
 - [ ] 0.4 Test + cambio: un chunk fallido deja de reemplazarse por vacío; se registra como problema

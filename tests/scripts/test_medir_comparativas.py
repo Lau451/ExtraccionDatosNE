@@ -1,0 +1,294 @@
+"""Tests for scripts/medir_comparativas.py (extractor output vs expected results)."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from scripts import medir_comparativas as mc
+
+CABECERA = "renglon;proveedor;marca;precio"
+
+
+def _escribir(path: Path, lineas: list[str], encoding: str = "utf-8") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(("\r\n".join(lineas) + "\r\n").encode(encoding))
+    return path
+
+
+@pytest.fixture
+def ref(monkeypatch, tmp_path):
+    ref_dir = tmp_path / "ref"
+    (ref_dir / "esperado").mkdir(parents=True)
+    monkeypatch.setenv("COMPARATIVAS_REFERENCIA_DIR", str(ref_dir))
+    return ref_dir
+
+
+@pytest.fixture
+def salida(tmp_path):
+    salida_dir = tmp_path / "salida"
+    salida_dir.mkdir()
+    return salida_dir
+
+
+def _esperado(ref_dir: Path, stem: str, filas: list[str]) -> None:
+    _escribir(ref_dir / "esperado" / f"{stem}.csv", [CABECERA, *filas])
+
+
+def _medir(capsys, salida_dir: Path, *extra: str) -> tuple[str, list[str]]:
+    codigo = mc.main([str(salida_dir), *extra])
+    out = capsys.readouterr().out
+    assert codigo == 0
+    total = [linea for linea in out.splitlines() if linea.startswith("TOTAL")]
+    assert len(total) == 1, out
+    return out, total[0].split()
+
+
+def _reporte(salida_dir: Path) -> dict:
+    return json.loads((salida_dir / "medicion.json").read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------------------
+# Reference folder resolution
+# ---------------------------------------------------------------------------
+
+def test_sin_variable_de_entorno_corta_con_mensaje(monkeypatch, tmp_path, capsys):
+    monkeypatch.delenv("COMPARATIVAS_REFERENCIA_DIR", raising=False)
+
+    with pytest.raises(SystemExit) as exc:
+        mc.main([str(tmp_path)])
+
+    assert exc.value.code == 2
+    assert "COMPARATIVAS_REFERENCIA_DIR" in capsys.readouterr().err
+    assert not (tmp_path / "medicion.json").exists()
+
+
+def test_carpeta_inexistente_corta_con_mensaje(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("COMPARATIVAS_REFERENCIA_DIR", str(tmp_path / "no-existe"))
+
+    with pytest.raises(SystemExit) as exc:
+        mc.main([str(tmp_path)])
+
+    assert exc.value.code == 2
+    assert "no existe" in capsys.readouterr().err
+    assert not (tmp_path / "medicion.json").exists()
+
+
+def test_salida_inexistente_corta_con_mensaje(ref, tmp_path, capsys):
+    with pytest.raises(SystemExit) as exc:
+        mc.main([str(tmp_path / "no-hay-salida")])
+
+    assert exc.value.code == 2
+    assert "no-hay-salida" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# Metrics
+# ---------------------------------------------------------------------------
+
+def test_coincidencia_exacta_da_cien_por_ciento(ref, salida, capsys):
+    filas = ["1;Alfa SA;Roemmers;10.50", "1;Beta SRL;sin marca;11.00", "2;Alfa SA;Bago;20.00"]
+    _esperado(ref, "doc", filas)
+    _escribir(salida / "doc.csv", [CABECERA, *filas])
+
+    out, total = _medir(capsys, salida)
+
+    assert total == ["TOTAL", "2/2", "3/3", "100.0%", "3/3", "100.0%", "0", "0", "0"]
+    assert "doc" in out
+
+
+def test_oferta_faltante(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;Alfa;X;10.00", "1;Beta;Y;12.00", "2;Alfa;X;5.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Alfa;X;10.00", "2;Alfa;X;5.00"])
+
+    _, total = _medir(capsys, salida)
+
+    assert total == ["TOTAL", "2/2", "2/3", "66.7%", "2/2", "100.0%", "1", "0", "0"]
+    doc = _reporte(salida)["documentos"][0]
+    assert doc["faltantes"] == [{"renglon": "1", "proveedor": "Beta", "marca": "Y", "precio": "12.00"}]
+
+
+def test_oferta_inventada(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;Alfa;X;10.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Alfa;X;10.00", "1;Gamma;Z;9.00", "7;Alfa;X;1.00"])
+
+    _, total = _medir(capsys, salida)
+
+    assert total == ["TOTAL", "1/1", "1/1", "100.0%", "1/1", "100.0%", "0", "2", "0"]
+    doc = _reporte(salida)["documentos"][0]
+    assert doc["inventadas"] == [
+        {"renglon": "1", "proveedor": "Gamma", "marca": "Z", "precio": "9.00"},
+        {"renglon": "7", "proveedor": "Alfa", "marca": "X", "precio": "1.00"},
+    ]
+
+
+def test_precio_distinto(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;Alfa;X;10.00", "2;Alfa;X;5.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Alfa;X;10.01", "2;Alfa;X;5.004"])
+
+    _, total = _medir(capsys, salida)
+
+    assert total == ["TOTAL", "2/2", "1/2", "50.0%", "1/1", "100.0%", "0", "0", "1"]
+    doc = _reporte(salida)["documentos"][0]
+    assert doc["precio_distinto"] == [{
+        "renglon": "1", "proveedor": "Alfa", "precio_esperado": "10.00", "precio_salida": "10.01",
+        "marca_esperada": "X", "marca_salida": "X",
+    }]
+
+
+def test_marca_distinta_cuenta_oferta_correcta_y_marca_incorrecta(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;Alfa;Roemmers;10.00", "2;Alfa;LUAR;5.00", "3;Alfa;sin marca;1.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Alfa;Bago;10.00", "2;Alfa;luar;5.00", "3;Alfa;;1.00"])
+
+    _, total = _medir(capsys, salida)
+
+    assert total == ["TOTAL", "3/3", "3/3", "100.0%", "2/3", "66.7%", "0", "0", "0"]
+    doc = _reporte(salida)["documentos"][0]
+    assert doc["marca_distinta"] == [{
+        "renglon": "1", "proveedor": "Alfa", "precio": "10.00",
+        "marca_esperada": "Roemmers", "marca_salida": "Bago",
+    }]
+
+
+def test_renglon_recuperado_con_cualquier_oferta(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;Alfa;X;10.00", "2;Alfa;X;5.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Otro;X;99.00"])
+
+    _, total = _medir(capsys, salida)
+
+    assert total == ["TOTAL", "1/2", "0/2", "0.0%", "0/0", "-", "2", "1", "0"]
+
+
+# ---------------------------------------------------------------------------
+# Normalization and tolerant reading
+# ---------------------------------------------------------------------------
+
+def test_renglon_con_ceros_o_decimal_coincide(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;Alfa;X;10.00", "2;Alfa;X;5.00", "a1;Alfa;X;3.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "01;Alfa;X;10.00", "2.0;Alfa;X;5.00", " A1 ;Alfa;X;3.00"])
+
+    _, total = _medir(capsys, salida)
+
+    assert total[2] == "3/3"
+
+
+def test_proveedor_sin_acentos_mayusculas_ni_forma_societaria(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;DROGUERÍA SUR S.A.;X;10.00", "2;Pharma  Norte SRL;X;5.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;drogueria sur;X;10.00", "2;PHARMA NORTE S.R.L.;X;5.00"])
+
+    _, total = _medir(capsys, salida)
+
+    assert total[2] == "2/2"
+
+
+def test_marca_sin_acentos(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;Alfa;Química Montpellier;10.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Alfa;QUIMICA  MONTPELLIER;10.00"])
+
+    _, total = _medir(capsys, salida)
+
+    assert total[4] == "1/1"
+
+
+def test_coma_decimal_miles_y_delimitador_coma_con_columnas_extra(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;Alfa;X;1234.56", "2;Alfa;X;10.50", "3;Alfa;X;7.00"])
+    _escribir(salida / "doc.csv", [
+        "Renglon,Proveedor,Marca,Precio,Cliente",
+        '1,Alfa,X,"$ 1.234,56",cli',
+        '2,Alfa,X,"10,5",cli',
+        '3,Alfa,X,"7",cli',
+    ])
+
+    _, total = _medir(capsys, salida)
+
+    assert total[2] == "3/3"
+
+
+def test_archivo_cp1252(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;Droguería Ñandú;Bagó;10.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Droguería Ñandú;Bagó;10,00"], encoding="cp1252")
+
+    _, total = _medir(capsys, salida)
+
+    assert total == ["TOTAL", "1/1", "1/1", "100.0%", "1/1", "100.0%", "0", "0", "0"]
+
+
+def test_claves_duplicadas_se_emparejan_uno_a_uno(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;Alfa;X;10.00", "1;Alfa;Y;12.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Alfa;X;10.00", "1;Alfa;X;10.00", "1;Alfa;X;10.00"])
+
+    _, total = _medir(capsys, salida)
+
+    # one correct; the second output row pairs with the 12.00 offer; the third is extra
+    assert total == ["TOTAL", "1/1", "1/2", "50.0%", "1/1", "100.0%", "0", "1", "1"]
+
+
+# ---------------------------------------------------------------------------
+# File matching and report
+# ---------------------------------------------------------------------------
+
+def test_archivos_sin_pareja_se_informan(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;Alfa;X;10.00"])
+    _esperado(ref, "fallo", ["1;Alfa;X;10.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Alfa;X;10.00"])
+    _escribir(salida / "extra.csv", [CABECERA, "1;Alfa;X;10.00"])
+
+    out, total = _medir(capsys, salida)
+
+    assert total[2] == "1/1"  # unmatched files do not count in TOTAL
+    assert "sin salida: fallo" in out
+    assert "sin esperado: extra.csv" in out
+    reporte = _reporte(salida)
+    assert reporte["sin_salida"] == ["fallo"]
+    assert reporte["sin_esperado"] == ["extra.csv"]
+
+
+def test_salida_de_linea_base_usa_completo_por_defecto_y_top3_a_pedido(ref, salida, capsys):
+    _esperado(ref, "Comp A", ["1;Alfa;X;10.00", "1;Beta;X;11.00"])
+    _escribir(salida / "Comp A.completo.csv", [CABECERA, "1;Alfa;X;10.00", "1;Beta;X;11.00"])
+    _escribir(salida / "Comp A.top3.csv", [CABECERA + ";cliente", "1;Alfa;X;10.00;Comp A"])
+    (salida / "resumen.json").write_text("{}", encoding="utf-8")
+
+    out, total = _medir(capsys, salida)
+    assert total[2] == "2/2"
+    assert "sin esperado" not in out
+
+    _, total = _medir(capsys, salida, "--variante", "top3")
+    assert total[2] == "1/2"
+
+
+def test_nombre_acortado_coincide_por_prefijo(ref, salida, capsys):
+    largo = "Comparativa N 168 Faltas Ocasa MEDICAMENTOS y NUTROTERAPICOS Septiembre"
+    _esperado(ref, largo, ["1;Alfa;X;10.00"])
+    _escribir(salida / f"{largo[:60].rstrip()}.csv", [CABECERA, "1;Alfa;X;10.00"])
+
+    out, total = _medir(capsys, salida)
+
+    assert total[2] == "1/1"
+    assert "sin salida" not in out
+    assert _reporte(salida)["documentos"][0]["documento"] == largo
+
+
+def test_reporte_json_por_documento_y_ruta_elegida(ref, salida, tmp_path, capsys):
+    _esperado(ref, "doc", ["1;Alfa;X;10.00", "1;Beta;X;11.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Alfa;X;10.00", "2;Gamma;X;1.00"])
+    destino = tmp_path / "otro" / "reporte.json"
+
+    _medir(capsys, salida, "--reporte", str(destino))
+
+    assert not (salida / "medicion.json").exists()
+    reporte = json.loads(destino.read_text(encoding="utf-8"))
+    doc = reporte["documentos"][0]
+    assert doc["documento"] == "doc"
+    assert doc["archivo_salida"] == "doc.csv"
+    for campo, valor in {
+        "renglones_esperados": 1, "renglones_recuperados": 1, "ofertas_esperadas": 2,
+        "ofertas_correctas": 1, "marcas_correctas": 1, "ofertas_faltantes": 1,
+        "ofertas_inventadas": 1, "ofertas_precio_distinto": 0,
+    }.items():
+        assert doc[campo] == valor, campo
+    assert doc["pct_ofertas"] == 50.0
+    assert doc["pct_marcas"] == 100.0
+    assert [f["proveedor"] for f in doc["faltantes"]] == ["Beta"]
+    assert [f["proveedor"] for f in doc["inventadas"]] == ["Gamma"]
+    assert reporte["total"]["ofertas_correctas"] == 1
