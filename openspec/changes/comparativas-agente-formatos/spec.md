@@ -28,7 +28,10 @@ El sistema MUST NOT entregar un resultado incompleto como si fuera completo.
 ### Requisito: resultado completo (DEC-3)
 
 - El extractor MUST guardar todas las ofertas con precio válido, no solo las 3 más baratas.
-- El extractor MUST NOT aplicar filtros ni órdenes de carácter comercial.
+- El extractor MUST NOT aplicar filtros ni órdenes de carácter comercial. Los criterios de oferta
+  válida (sección siguiente) no son un filtro del modelo: los aplica el post-proceso en código y la
+  oferta excluida se guarda igual, con su motivo.
+- El CSV y lo que recibe `presupuestacion` MUST llevar solo las ofertas incluidas.
 - El orden por precio y cualquier límite de cantidad MUST vivir en `presupuestacion`.
 - `presupuestacion` MUST entregar a la pantalla de validación y materializar en `ofertas_items`
   solo las 3 ofertas más baratas de cada renglón (PA-1, opción B).
@@ -45,6 +48,55 @@ El sistema MUST NOT entregar un resultado incompleto como si fuera completo.
   **Then** las filas se muestran agrupadas por renglón en varias páginas y todas siguen siendo
   editables.
 
+### Requisito: criterios de oferta válida
+
+El modelo extrae; el post-proceso determinístico decide. Cada oferta del JSON de resultado lleva
+`incluida` y, si no lo está, `motivo_exclusion`. Los criterios están versionados en código
+(`CRITERIOS_OFERTA_V<n>`) y cada extracción registra la versión usada. Son los mismos criterios con
+los que se armaron los esperados del set de referencia.
+
+| ID | Criterio | Resultado |
+|---|---|---|
+| CO-1 | Una celda sin precio, con precio 0 o "no cotiza" | No es oferta |
+| CO-2 | Oferta alternativa (ALT) | Excluida (`alt`), salvo que sea la adjudicada en una planilla de preadjudicación o adjudicación |
+| CO-3 | Dos precios con dos marcas en la misma fila del mismo proveedor, sin rótulo ALT | Se incluye el primero; el segundo es `alt` |
+| CO-4 | Oferta desestimada o rechazada en el documento | Excluida (`desestimada`) |
+| CO-5 | El texto propio de la oferta (marca u observación de ese proveedor en ese renglón) dice VTO, VENC, vencimiento, SIN CANJE o SIN DEVOLUCION, con cualquier fecha o sin fecha | Excluida (`vencimiento`) |
+| CO-6 | Fecha futura suelta en la observación del proveedor ("31/7/2027.", "v. 7/26", "10/26") o precio marcado con `*` como corto vencimiento | Excluida (`vencimiento`) |
+| CO-7 | "+ de 1 año"; una nota a nivel renglón ("1° OFERTA CORTO VTO"); la descripción del comprador; encabezados del documento ("Vencimiento: 29/05/2026" = cierre) | No cuentan para CO-5/CO-6 |
+| CO-8 | Si el primer precio de un proveedor se excluye por vencimiento y en la misma fila hay otro precio sin nota | El segundo precio es su oferta |
+| CO-9 | Fila de proveedor repetida en un renglón cuyo precio copia el de un renglón vecino | Excluida (`duplicada`) |
+| CO-10 | Renglón con cantidad 0 o con nota de "no se compra" | Sus ofertas se incluyen |
+| CO-11 | Precio muy lejos del resto del renglón | Se incluye tal cual (puede ser precio por caja); solo genera advertencia de escala |
+
+Normalizaciones del post-proceso (no excluyen, corrigen):
+
+- Precio tal cual el documento, con 2 decimales y redondeo half-up.
+- Proveedor con el nombre completo del encabezado.
+- Marca solo desde la columna Marca/Laboratorio, o desde Observaciones si no hay columna Marca.
+  Si tampoco hay Observaciones, `sin marca`: la marca no se infiere de la descripción del producto.
+- Marca corta: sin sufijos de empresa ni texto de presentación (QUIMICA LUAR → LUAR). Con varias
+  marcas en la celda, la primera. Si la celda trae la descripción de un producto, el laboratorio.
+  Una lista de 10 o más laboratorios → `sin marca`.
+- Errores de tipeo de marca corregidos contra un mapa versionado (DENVAER → DENVER).
+- Marca vacía → `sin marca`; nunca un campo vacío.
+
+Un informe de adjudicación (una oferta ganadora por renglón) es una comparativa válida. Los
+renglones sin adjudicar no cuentan como faltantes para el validador de cobertura.
+
+- **Given** un renglón donde el proveedor X escribe "Vto 4/27" junto a su precio
+  **When** corre el post-proceso
+  **Then** el JSON guarda la oferta con `incluida = false` y `motivo_exclusion = vencimiento`, y el
+  CSV no la lleva.
+
+- **Given** una oferta con observación "+ de 1 año"
+  **When** corre el post-proceso
+  **Then** la oferta queda incluida.
+
+- **Given** un documento sin columna Marca ni Observaciones
+  **When** corre el post-proceso
+  **Then** todas las ofertas llevan `sin marca`.
+
 ### Requisito: análisis de estructura
 
 - Antes de extraer, el sistema MUST producir un `PerfilEstructura` del documento.
@@ -52,6 +104,8 @@ El sistema MUST NOT entregar un resultado incompleto como si fuera completo.
   su perfil sin llamar al modelo.
 - El corte en bloques MUST usar el patrón de renglón del perfil y MUST NOT separar un renglón de
   sus proveedores.
+
+- El parseo de Excel MUST leer todas las hojas, incluidas las filas y columnas ocultas.
 
 - **Given** una comparativa con renglones identificados como "R1", "R2"
   **When** se divide en bloques
@@ -138,7 +192,7 @@ El sistema MUST NOT entregar un resultado incompleto como si fuera completo.
 |---|---|---|
 | Parseo | Un string de Markdown | Bloques con procedencia (páginas, hoja, rango de renglones) |
 | Extracción | Prompt genérico por chunk | Prompt por capas por bloque |
-| Resultado | CSV con top 3 | JSON completo con advertencias, más CSV con todas las ofertas |
+| Resultado | CSV con top 3 | JSON completo con advertencias y ofertas excluidas con su motivo, más CSV con todas las ofertas incluidas |
 | Estado | `completed` aunque falten datos | `partial` con advertencias cuando falta algo |
 | Validación | Filas corregidas se materializan | Además se guarda la diferencia |
 | Validación (pantalla) | Top 3 que dejó el extractor | Top 3 calculado por `presupuestacion`, agrupado por renglón y paginado |

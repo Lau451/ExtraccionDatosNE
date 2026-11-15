@@ -7,21 +7,27 @@
 
 ## Antes de empezar
 
-- [ ] 0.0 Reunir 15 a 20 comparativas reales que hoy fallan (largas y de estructura compleja) y sus
-      resultados correctos. Sin esto no se puede arrancar.
+- [x] 0.0 Reunir 15 a 20 comparativas reales que hoy fallan (largas y de estructura compleja) y sus
+      resultados correctos. Sin esto no se puede arrancar. Hecho: 21 archivos con esperado.
 - [x] 0.0b Resolver los puntos abiertos PA-1 (límite de 500 filas editables) y PA-3 (dónde se
       guarda el set de referencia) de `design.md`. PA-1: opción B. PA-3: carpeta local (DEC-7).
 
 ## Etapa 0 — Base
 
 - [ ] 0.1 Armar la carpeta local fuera del repo (`COMPARATIVAS_REFERENCIA_DIR`, DEC-7) con cada
-      archivo y su resultado esperado completo. Documentar la variable en `.env.example`.
-- [ ] 0.1b Correr `scripts/linea_base_comparativas.py` sobre la carpeta: guarda la salida actual
+      archivo y su resultado esperado completo. Carpeta y 21 esperados listos; falta documentar la
+      variable (no hay `.env.example` del backend: decidir dónde).
+- [ ] 0.1c Pasar la corrección de errores de tipeo de marca a los esperados armados antes de esa
+      regla, para que la métrica de marcas no tenga ruido.
+- [x] 0.1d Escribir los criterios de oferta válida en la spec (CO-1 a CO-11) y el post-proceso en
+      el design (sección 3.7).
+- [x] 0.1b Correr `scripts/linea_base_comparativas.py` sobre la carpeta: guarda la salida actual
       (completa y top 3) en `linea_base/<fecha>/` y deja un borrador por archivo en `esperado/`, que
       el usuario corrige a mano. Los originales no se tocan. Ruta local actual:
       `Escritorio\ejemplos-comparativas`; se cambia al pasar al servidor de la empresa.
 - [ ] 0.2 Escribir `scripts/medir_comparativas.py`: renglones recuperados, ofertas correctas, marcas
-      correctas, ofertas inventadas. Guardar la línea de base.
+      correctas, ofertas inventadas. Guardar la línea de base. Compara solo las ofertas incluidas
+      (design §8).
 - [ ] 0.3 Agregar la variable `COMPARATIVAS_AGENTE` en `services/extraccion/config.py` (default
       `off`).
 - [ ] 0.4 Test + cambio: un chunk fallido deja de reemplazarse por vacío; se registra como problema
@@ -52,6 +58,8 @@
       `parse_document` para los otros pipelines.
 - [ ] 1.4 Test + cambio en `parsers.py`: conservar el texto fuera de las tablas en páginas con tablas.
 - [ ] 1.5 Test + cambio en `parsers.py`: leer todas las hojas de Excel/ODS.
+- [ ] 1.5b Test + cambio en `parsers.py`: leer filas y columnas ocultas de Excel (c10150 falló por
+       esto).
 - [ ] 1.6 Test + cambio en `parsers.py`: `is_scanned_pdf` muestrea páginas repartidas, no solo las 3
       primeras.
 - [ ] 1.7 Test + `analizador.py`: muestra del documento, llamada con `response_schema`, cálculo de
@@ -60,6 +68,8 @@
 - [ ] 1.9 Test + `prompt_builder.py`: capas 1, 2, 3 y 6, con tope de tokens por capa.
 - [ ] 1.10 Test + `extractor.py` y unión entre bloques (normalización de proveedor y de renglón,
        secciones con numeración reiniciada).
+- [ ] 1.10b Test + `postproceso.py`: criterios CO-1 a CO-11 y normalizaciones, con un caso por
+       criterio; versión registrada en la traza.
 - [ ] 1.11 Test + `orquestador.py` mínimo y fachada en `robot_comparativas.py` detrás de
        `COMPARATIVAS_AGENTE`.
 - [ ] 1.12 Medición contra la etapa 0.

@@ -44,6 +44,7 @@ services/extraccion/comparativas_agente/
     prompt_builder.py
     extractor.py
     validadores.py
+    postproceso.py     # criterios de oferta válida y normalizaciones (CRITERIOS_OFERTA_V<n>)
     orquestador.py
     aprendizaje.py
 ```
@@ -144,8 +145,12 @@ Capas en orden fijo, cada una con tope de tokens:
   que cotizan, `response_schema` y `temperature=0`.
 
 ```json
-{"renglones": [{"renglon": "12", "ofertas": [{"p": 0, "precio": "12.50", "marca": "ELEA"}]}]}
+{"renglones": [{"renglon": "12", "ofertas": [{"p": 0, "precio": "12.50", "marca": "ELEA", "nota": "Vto 4/27", "alt": false, "desestimada": false}]}]}
 ```
+
+- `marca` es el texto crudo de la celda y `nota` el texto propio de esa oferta (observación del
+  proveedor en ese renglón), sin interpretar. `alt` y `desestimada` solo reflejan lo que dice el
+  documento. El modelo no excluye ni normaliza: eso es del post-proceso (sección 3.7).
 
 ### 3.5 Extractor
 
@@ -168,7 +173,20 @@ Capas en orden fijo, cada una con tope de tokens:
 
 Cada problema lleva `bloque`, `renglon`, `tipo` y `detalle`.
 
-### 3.7 Orquestador y reproceso
+### 3.7 Post-proceso determinístico
+
+Corre después de unir los bloques y antes de los validadores de escala y desplazamiento. Es código
+puro, sin IA, y aplica los criterios CO-1 a CO-11 y las normalizaciones de la spec.
+
+- Entrada: ofertas crudas del modelo (`marca`, `nota`, `alt`, `desestimada`) y el `PerfilEstructura`
+  (si hay columna Marca u Observaciones, si es un informe de adjudicación).
+- Salida: cada oferta con `incluida`, `motivo_exclusion` (`alt`, `desestimada`, `vencimiento`,
+  `duplicada`) y la marca normalizada. Las excluidas quedan en el JSON para revisarlas.
+- Los criterios viven en `CRITERIOS_OFERTA_V<n>` y el mapa de errores de tipeo de marca en un
+  archivo versionado en el repo. La traza registra ambas versiones.
+- Cambiar un criterio no exige volver a extraer: se re-aplica el post-proceso sobre el JSON.
+
+### 3.8 Orquestador y reproceso
 
 - Reprocesa solo los bloques con problemas, agregando el problema a la capa 6.
 - Máximo 2 rondas por bloque.
@@ -318,7 +336,9 @@ flowchart LR
 - `tests/fixtures/` solo guarda ejemplos sintéticos para los tests unitarios, nunca archivos reales.
 - `scripts/medir_comparativas.py`: corre el pipeline y reporta, por documento y en total,
   renglones recuperados, ofertas correctas (renglón + proveedor + precio), marcas correctas y
-  ofertas inventadas.
+  ofertas inventadas. Compara las ofertas **incluidas** contra el esperado, que ya aplica los
+  criterios de oferta válida. Una oferta del esperado que el sistema excluyó cuenta como faltante y
+  se informa con su `motivo_exclusion`.
 - No corre en CI (usa la API real). Los tests unitarios siguen con Gemini simulado.
 - Cada etapa se acepta solo si mejora la línea de base sin empeorar ningún documento.
 
@@ -345,3 +365,5 @@ Se mantiene `_MAX_PARALLEL_CHUNKS = 3` y el semáforo global de `main.py`.
 | PA-3 | Dónde guardar el set de referencia | **Resuelto:** carpeta local fuera del repo, `COMPARATIVAS_REFERENCIA_DIR` (DEC-7) |
 | PA-4 | Si el presupuesto de "thinking" de gemini-2.5-flash consume del límite de salida | Verificar en la documentación y fijarlo explícitamente |
 | PA-5 | pgvector disponible en el proyecto Supabase | Verificar contra la base real; no se pudo consultar al escribir este diseño |
+| PA-6 | El mapa de errores de tipeo de marca es global o por droguería | Arranca como archivo versionado en el repo; pasarlo a la memoria por droguería en la etapa 3 si crece |
+| PA-7 | Los ejemplos reales viven bajo OneDrive y se sincronizan a la nube de Microsoft | Elegir otra ruta para `COMPARATIVAS_REFERENCIA_DIR` antes de pasar al servidor de la empresa |
