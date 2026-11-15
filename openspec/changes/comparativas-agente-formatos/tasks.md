@@ -17,8 +17,9 @@
 - [ ] 0.1 Armar la carpeta local fuera del repo (`COMPARATIVAS_REFERENCIA_DIR`, DEC-7) con cada
       archivo y su resultado esperado completo. Carpeta y 21 esperados listos; falta documentar la
       variable (no hay `.env.example` del backend: decidir dónde).
-- [ ] 0.1c Pasar la corrección de errores de tipeo de marca a los esperados armados antes de esa
-      regla, para que la métrica de marcas no tenga ruido.
+- [x] 0.1c Pasar la corrección de errores de tipeo de marca a los esperados armados antes de esa
+      regla, para que la métrica de marcas no tenga ruido. Hecho: 183 filas en 8 archivos (primera
+      marca, sin sufijo de empresa, mapa de tipeos); las mayúsculas quedan como están escritas.
 - [x] 0.1d Escribir los criterios de oferta válida en la spec (CO-1 a CO-11) y el post-proceso en
       el design (sección 3.7).
 - [x] 0.1b Correr `scripts/linea_base_comparativas.py` sobre la carpeta: guarda la salida actual
@@ -27,7 +28,7 @@
       `Escritorio\ejemplos-comparativas`; se cambia al pasar al servidor de la empresa.
 - [ ] 0.2 Escribir `scripts/medir_comparativas.py`: renglones recuperados, ofertas correctas, marcas
       correctas, ofertas inventadas. Guardar la línea de base. Compara solo las ofertas incluidas
-      (design §8).
+      (design §8) y las marcas sin distinguir mayúsculas.
 - [ ] 0.3 Agregar la variable `COMPARATIVAS_AGENTE` en `services/extraccion/config.py` (default
       `off`).
 - [ ] 0.4 Test + cambio: un chunk fallido deja de reemplazarse por vacío; se registra como problema
