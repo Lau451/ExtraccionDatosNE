@@ -229,13 +229,15 @@ def test_claves_duplicadas_se_emparejan_uno_a_uno(ref, salida, capsys):
 
 def test_archivos_sin_pareja_se_informan(ref, salida, capsys):
     _esperado(ref, "doc", ["1;Alfa;X;10.00"])
-    _esperado(ref, "fallo", ["1;Alfa;X;10.00"])
+    _esperado(ref, "fallo", ["1;Alfa;X;10.00", "2;Beta;Y;5.00"])
     _escribir(salida / "doc.csv", [CABECERA, "1;Alfa;X;10.00"])
     _escribir(salida / "extra.csv", [CABECERA, "1;Alfa;X;10.00"])
 
     out, total = _medir(capsys, salida)
 
-    assert total[2] == "1/1"  # unmatched files do not count in TOTAL
+    # a document without output counts as fully missing; an output without expected does not count
+    assert total[1:4] == ["1/3", "1/3", "33.3%"]
+    assert total[-3:] == ["2", "0", "0"]
     assert "sin salida: fallo" in out
     assert "sin esperado: extra.csv" in out
     reporte = _reporte(salida)

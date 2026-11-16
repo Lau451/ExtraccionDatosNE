@@ -23,8 +23,9 @@ It does not run the pipeline or call Gemini. Per document and in total it report
     precio      renglon + proveedor match but the price differs
 
 Offers with the same renglon + proveedor are paired one to one, so expected =
-correct + precio + faltan, and output = correct + precio + invent. Documents
-without output or without expected result are listed and left out of TOTAL.
+correct + precio + faltan, and output = correct + precio + invent. A document
+without output (the pipeline failed on it) is listed and counts in TOTAL as fully
+missing; an output without expected result is listed and left out of TOTAL.
 The JSON report (default SALIDA_DIR/medicion.json) carries the metrics and the
 offending offers of each document. Exit code is 0 whatever the metrics are.
 """
@@ -271,6 +272,14 @@ def medir(salida_dir: Path, ref_dir: Path, variante: str = "completo") -> dict:
         documentos.append({**doc, "estado": "ok", "filas_ignoradas": ignoradas, **resultado})
         for m in METRICAS:
             total[m] += resultado[m]
+    for stem in sin_salida:
+        try:
+            esperadas, _ = leer_ofertas(ref_dir / "esperado" / f"{stem}.csv")
+        except (ValueError, UnicodeDecodeError):
+            continue
+        faltante = comparar(esperadas, [])
+        for m in METRICAS:
+            total[m] += faltante[m]
     return {
         "salida_dir": str(salida_dir), "referencia_dir": str(ref_dir), "variante": variante,
         "total": {**total, **_porcentajes(total)},
