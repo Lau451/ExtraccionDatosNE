@@ -14,7 +14,8 @@ Extracts price comparison documents using Gemini with two chunking strategies:
     2. If small: single Gemini call. If large: split into markdown chunks of
        _CHUNK_SIZE renglones each, call Gemini per chunk, merge results.
 
-  3. Filter: Keep only top 3 providers per renglon (Python, no API call).
+  3. Write every offer with a valid price and the warnings to a JSON next to the CSV.
+  4. Filter: Keep only top 3 providers per renglon (Python, no API call).
 
 Public API (signature unchanged from prior version):
   procesar_comparativa(ruta_archivo, nombre_original) -> ResultadoComparativa
@@ -912,11 +913,73 @@ def _extraer_comparativa_por_paginas(
     return {"proveedores": providers, "renglones": all_renglones, "advertencias": advertencias}
 
 
+def _ofertas_con_precio(all_data: dict) -> list[dict]:
+    """Every offer with a valid price, grouped by renglon in reading order.
+
+    Groups all providers for the same renglon number (handles duplicates from
+    page-overlap chunking: the same provider in two chunks keeps the first value).
+    An empty renglon is numbered by its position. Prices go through
+    _limpiar_precio; offers without a valid price are left out.
+
+    Args:
+        all_data: Dict with "proveedores" and "renglones" keys.
+
+    Returns:
+        List of dicts with keys renglon, proveedor, marca, precio, the values the
+        CSV gets (";" removed, "sin proveedor" / "sin marca" when empty).
+    """
+    renglon_providers: dict = {}
+
+    for idx, renglon_data in enumerate(all_data.get("renglones", []), start=1):
+        renglon = renglon_data.get("renglon", "")
+        if not renglon or str(renglon).strip() == "":
+            renglon = idx
+
+        proveedores_precios: dict = renglon_data.get("proveedores_precios", {})
+        if not proveedores_precios:
+            continue
+
+        por_proveedor = renglon_providers.setdefault(renglon, {})
+        for proveedor, datos in proveedores_precios.items():
+            por_proveedor.setdefault(proveedor, datos)
+
+    ofertas: list[dict] = []
+
+    for renglon, proveedores_precios in renglon_providers.items():
+        # Supports both new format {"precio": "12.50", "marca": "BRAND"} and
+        # legacy format where the value is a plain price string "12.50".
+        validas: list[dict] = []
+        for proveedor, datos in proveedores_precios.items():
+            if isinstance(datos, dict):
+                precio_raw = datos.get("precio", "")
+                marca_proveedor = datos.get("marca", "")
+            else:
+                precio_raw = datos
+                marca_proveedor = ""
+
+            precio_limpio = _limpiar_precio(str(precio_raw))
+            if not precio_limpio:
+                continue
+            validas.append({
+                "renglon": renglon,
+                "proveedor": str(proveedor).replace(";", "").strip() or "sin proveedor",
+                "marca": str(marca_proveedor).replace(";", "").strip() or "sin marca",
+                "precio": precio_limpio,
+            })
+
+        if not validas:
+            logger.warning("Renglon %s has no valid prices from any provider, skipping", renglon)
+            continue
+        ofertas.extend(validas)
+
+    return ofertas
+
+
 def _filtrar_top_3_por_renglon(all_data: dict, cliente: str) -> list[dict]:
     """Filter extracted data to keep only top 3 providers per renglon by price.
 
-    First groups all providers for the same renglon number (handles duplicates
-    from page-overlap chunking), then sorts by price and keeps the top 3.
+    Takes the offers of _ofertas_con_precio, sorts each renglon by price and
+    keeps the top 3.
 
     Args:
         all_data: Dict with "proveedores" and "renglones" keys.
@@ -929,74 +992,18 @@ def _filtrar_top_3_por_renglon(all_data: dict, cliente: str) -> list[dict]:
     """
     cliente_clean = str(cliente).replace(";", "")
 
-    # Group providers by renglon number, preserving first-appearance order.
-    # This merges duplicate renglones that appear in multiple chunks due to
-    # page overlap — same provider in two chunks keeps the first value.
-    renglon_providers: dict = {}
-    renglon_order: list = []
-
-    for idx, renglon_data in enumerate(all_data.get("renglones", []), start=1):
-        renglon = renglon_data.get("renglon", "")
-        if not renglon or str(renglon).strip() == "":
-            renglon = idx
-
-        proveedores_precios: dict = renglon_data.get("proveedores_precios", {})
-        if not proveedores_precios:
-            continue
-
-        if renglon not in renglon_providers:
-            renglon_providers[renglon] = {}
-            renglon_order.append(renglon)
-
-        for proveedor, datos in proveedores_precios.items():
-            if proveedor not in renglon_providers[renglon]:
-                renglon_providers[renglon][proveedor] = datos
+    por_renglon: dict = {}
+    for oferta in _ofertas_con_precio(all_data):
+        por_renglon.setdefault(oferta["renglon"], []).append(oferta)
 
     rows: list[dict] = []
 
-    for renglon in renglon_order:
-        proveedores_precios = renglon_providers[renglon]
+    for renglon, ofertas in por_renglon.items():
+        top_3 = sorted(ofertas, key=lambda o: float(o["precio"]))[:3]
 
-        # Parse and validate each provider's price.
-        # Supports both new format {"precio": "12.50", "marca": "BRAND"} and
-        # legacy format where the value is a plain price string "12.50".
-        provider_price_list: list[tuple[str, str, str, float]] = []
-        for proveedor, datos in proveedores_precios.items():
-            if isinstance(datos, dict):
-                precio_raw = datos.get("precio", "")
-                marca_proveedor = str(datos.get("marca", "")).replace(";", "")
-            else:
-                precio_raw = datos
-                marca_proveedor = ""
+        logger.debug("Renglon %s: top 3 providers %s", renglon, [o["proveedor"] for o in top_3])
 
-            precio_limpio = _limpiar_precio(str(precio_raw))
-            if not precio_limpio:
-                continue
-            try:
-                precio_num = float(precio_limpio)
-                provider_price_list.append((proveedor, precio_limpio, marca_proveedor, precio_num))
-            except ValueError:
-                continue
-
-        if not provider_price_list:
-            logger.warning("Renglon %s has no valid prices from any provider, skipping", renglon)
-            continue
-
-        provider_price_list.sort(key=lambda x: x[3])
-        top_3 = provider_price_list[:3]
-
-        logger.debug("Renglon %s: top 3 providers %s", renglon, [p[0] for p in top_3])
-
-        for proveedor, precio, marca_proveedor, _ in top_3:
-            proveedor_clean = str(proveedor).replace(";", "").strip() or "sin proveedor"
-            marca_clean = str(marca_proveedor).replace(";", "").strip() or "sin marca"
-            rows.append({
-                "renglon": renglon,
-                "proveedor": proveedor_clean,
-                "marca": marca_clean,
-                "precio": precio,
-                "cliente": cliente_clean,
-            })
+        rows.extend({**oferta, "cliente": cliente_clean} for oferta in top_3)
 
     logger.info(
         "Filter: %d rows after top-3-per-renglon filter for cliente '%s'",
@@ -1007,8 +1014,60 @@ def _filtrar_top_3_por_renglon(all_data: dict, cliente: str) -> list[dict]:
 
 
 # ======================
-# CSV WRITING
+# CSV AND FULL RESULT WRITING
 # ======================
+
+# Version of the full-result JSON format below; bump it when the shape changes.
+RESULTADO_JSON_VERSION = 1
+
+
+def _escribir_resultado_json(
+    all_data: dict,
+    csv_path: Path,
+    nombre_archivo: str,
+    cliente: str,
+) -> Optional[Path]:
+    """Write the full extraction result next to the CSV (same folder and name, .json).
+
+    Unlike the CSV it keeps every offer with a valid price, not only the top 3
+    (DEC-3), plus the warnings. UTF-8, without ASCII escapes:
+
+        {"version": 1, "tipo_documento": "comparativa",
+         "archivo": <original filename>, "cliente": <cliente>,
+         "proveedores": [<every provider read>],
+         "advertencias": [<parts that could not be extracted>],
+         "ofertas": [{"renglon": "1", "proveedor": ..., "marca": ..., "precio": "12.50"}]}
+
+    "ofertas" come from _ofertas_con_precio, in reading order; renglon is a string.
+
+    A write error is logged and returns None: the CSV is still the extraction's
+    output, so losing the JSON must not fail it.
+
+    Returns:
+        Path to the JSON, or None if it could not be written.
+    """
+    resultado_path = csv_path.with_suffix(".json")
+    resultado = {
+        "version": RESULTADO_JSON_VERSION,
+        "tipo_documento": "comparativa",
+        "archivo": nombre_archivo,
+        "cliente": cliente,
+        "proveedores": all_data.get("proveedores", []),
+        "advertencias": all_data.get("advertencias", []),
+        "ofertas": [
+            {**oferta, "renglon": str(oferta["renglon"])}
+            for oferta in _ofertas_con_precio(all_data)
+        ],
+    }
+    try:
+        with open(resultado_path, "w", encoding="utf-8") as f:
+            json.dump(resultado, f, ensure_ascii=False, indent=2)
+    except (OSError, TypeError, ValueError) as exc:
+        logger.error("Could not write the full result %s: %s", resultado_path, exc)
+        return None
+
+    logger.info("Full result written: %s (%d offers)", resultado_path, len(resultado["ofertas"]))
+    return resultado_path
 
 
 def _escribir_csv(rows: list[dict], nombre_base: str, cliente: str) -> Path:
@@ -1076,10 +1135,12 @@ def _mover_a_procesados(ruta_archivo: Path, nombre_base: str, extension: str, cl
 @dataclass
 class ResultadoComparativa:
     """CSV written by procesar_comparativa plus the parts of the document that could not be
-    extracted (fixed Spanish messages, empty when nothing was lost)."""
+    extracted (fixed Spanish messages, empty when nothing was lost) and the full-result
+    JSON (see _escribir_resultado_json; None if it could not be written)."""
 
     csv_path: Path
     advertencias: list[str] = field(default_factory=list)
+    resultado_path: Optional[Path] = None
 
 
 def procesar_comparativa(
@@ -1098,7 +1159,7 @@ def procesar_comparativa(
       3. Extract cliente from filename via obtener_cliente().
       4. Unified extraction: _extraer_comparativa() in 1 Gemini call.
       5. Filter: _filtrar_top_3_por_renglon() keeps top 3 per item (Python, no API).
-      6. Write CSV to output directory.
+      6. Write CSV to output directory, and the full-result JSON next to it.
       7. Move original file to Procesados/ directory.
 
     API calls: 1 total (unified extraction), regardless of how many providers
@@ -1111,8 +1172,9 @@ def procesar_comparativa(
             ruta_archivo.name if not provided.
 
     Returns:
-        ResultadoComparativa with the generated CSV and one warning per chunk that
-        could not be extracted (the extraction then ends in 'partial').
+        ResultadoComparativa with the generated CSV, one warning per chunk that
+        could not be extracted (the extraction then ends in 'partial') and the
+        full-result JSON path (None if writing it failed).
 
     Raises:
         NoProvidersDetectedError: If no providers are detected.
@@ -1195,8 +1257,15 @@ def procesar_comparativa(
 
     # 5. Write CSV
     csv_path = _escribir_csv(rows, nombre_base, cliente)
+    resultado_path = _escribir_resultado_json(
+        all_data, csv_path, nombre_original or ruta_archivo.name, cliente
+    )
 
     # 6. Move original to Procesados
     _mover_a_procesados(ruta_archivo, nombre_base, extension, cliente)
 
-    return ResultadoComparativa(csv_path=csv_path, advertencias=all_data.get("advertencias", []))
+    return ResultadoComparativa(
+        csv_path=csv_path,
+        advertencias=all_data.get("advertencias", []),
+        resultado_path=resultado_path,
+    )

@@ -730,6 +730,47 @@ class TestProcesarComparativaConBloquesFallidos:
         assert response.status_code == 202
         assert mock_schedule.await_args.kwargs["advertencias"] == []
 
+    def test_resultado_path_de_la_comparativa_llega_a_la_persistencia(
+        self, client, headers_json, xlsx_bytes, tmp_path, mocker
+    ):
+        """Tarea 0.8: la ruta del JSON de resultado completo llega a schedule_persist_output."""
+        mock_schedule = self._mockear_entorno(mocker)
+        csv_path = _mock_csv_output(tmp_path)
+        resultado_path = csv_path.with_suffix(".json")
+        mocker.patch(
+            "services.extraccion.main.procesar_comparativa",
+            return_value=ResultadoComparativa(
+                csv_path=csv_path, advertencias=[], resultado_path=resultado_path,
+            ),
+        )
+
+        response = client.post(
+            "/procesar",
+            data={"tipo": "comparativas"},
+            files={"archivo": ("comparativa.xlsx", io.BytesIO(xlsx_bytes),
+                               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            headers=headers_json,
+        )
+
+        assert response.status_code == 202
+        assert mock_schedule.await_args.kwargs["resultado_path"] == resultado_path
+
+    def test_licitacion_no_tiene_resultado_path(
+        self, client, headers_json, pdf_bytes, tmp_path, mocker
+    ):
+        mock_schedule = self._mockear_entorno(mocker)
+        mocker.patch("services.extraccion.main.procesar_archivo", return_value=str(_mock_csv_output(tmp_path)))
+
+        response = client.post(
+            "/procesar",
+            data={"tipo": "licitaciones"},
+            files={"archivo": ("licitacion.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+            headers=headers_json,
+        )
+
+        assert response.status_code == 202
+        assert mock_schedule.await_args.kwargs["resultado_path"] is None
+
 
 # ---------------------------------------------------------------------------
 # SC-23 — licitacion_id válido → propagado a schedule_persist_output

@@ -230,6 +230,7 @@ async def persistir_output_final(
     licitacion_id: str | None = None,
     grupo_id: str | None = None,
     advertencias: list[str] | None = None,
+    resultado_path: Path | None = None,
 ) -> UUID | None:
     """
     Actualiza a status='completed' (o 'partial' si hay advertencias) la fila de extraction_results que
@@ -291,6 +292,9 @@ async def persistir_output_final(
         advertencias:    Partes del documento que no se pudieron extraer (mensajes
                           fijos en español del robot). Si hay alguna, la fila queda en
                           'partial' con `mensaje_extraccion_incompleta` en error_msg.
+        resultado_path:  JSON en disco con el resultado completo (solo comparativas,
+                          ver robot_comparativas._escribir_resultado_json). Se guarda
+                          en `resultado_path` solo si viene; si no, la columna no se toca.
 
     Returns:
         El mismo extraction_id recibido si el UPDATE afectó una fila, o None si
@@ -337,6 +341,8 @@ async def persistir_output_final(
     }
     if advertencias:
         payload["error_msg"] = mensaje_extraccion_incompleta(advertencias)
+    if resultado_path is not None:
+        payload["resultado_path"] = str(resultado_path)
     if licitacion_id:
         payload["proceso_comercial_id"] = licitacion_id
     if grupo_id:

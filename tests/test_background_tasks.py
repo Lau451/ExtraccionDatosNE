@@ -316,3 +316,40 @@ class TestSchedulePersistOutputAdvertencias:
         await schedule_persist_output(bg_mock, **kwargs_base, advertencias=advertencias)
 
         assert bg_mock.add_task.call_args.kwargs["advertencias"] == advertencias
+
+
+class TestResultadoPath:
+    """La ruta del JSON de resultado completo de la comparativa (tarea 0.8) llega a
+    persistir_output_final y se conserva en los reintentos."""
+
+    @pytest.mark.asyncio
+    async def test_schedule_persist_output_pasa_el_resultado_path(self, kwargs_base, tmp_path):
+        bg_mock = MagicMock(spec=BackgroundTasks)
+        resultado_path = tmp_path / "resultado.json"
+
+        await schedule_persist_output(bg_mock, **kwargs_base, resultado_path=resultado_path)
+
+        assert bg_mock.add_task.call_args.kwargs["resultado_path"] == resultado_path
+
+    @pytest.mark.asyncio
+    async def test_schedule_persist_output_sin_resultado_path_pasa_none(self, kwargs_base):
+        bg_mock = MagicMock(spec=BackgroundTasks)
+
+        await schedule_persist_output(bg_mock, **kwargs_base)
+
+        assert bg_mock.add_task.call_args.kwargs["resultado_path"] is None
+
+    @pytest.mark.asyncio
+    async def test_retry_persist_reintento_conserva_el_resultado_path(self, kwargs_base, tmp_path, mocker):
+        resultado_path = tmp_path / "resultado.json"
+        mock_persistir = mocker.patch(
+            "services.extraccion.background_tasks.persistir_output_final",
+            new_callable=AsyncMock,
+            side_effect=[RuntimeError("temporal"), kwargs_base["extraction_id"]],
+        )
+        mocker.patch("services.extraccion.background_tasks.asyncio.sleep", new_callable=AsyncMock)
+        mocker.patch("services.extraccion.background_tasks.cerrar_sesion", new_callable=AsyncMock)
+
+        await _retry_persist(**kwargs_base, resultado_path=resultado_path, attempt=0, max_attempts=3)
+
+        assert [c.kwargs["resultado_path"] for c in mock_persistir.await_args_list] == [resultado_path] * 2

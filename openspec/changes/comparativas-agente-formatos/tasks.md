@@ -62,8 +62,17 @@
 - [x] 0.7 Migración: `extraction_results.resultado_path` (+ `.down.sql`, esquema y RLS en `docs/schema/`).
       `0048_extraction_results_resultado_path`: columna `TEXT NULL`; RLS sin cambios (políticas por fila).
       Falta aplicarla en Supabase.
-- [ ] 0.8 Test + cambio: guardar el JSON de resultado completo con advertencias
+- [x] 0.8 Test + cambio: guardar el JSON de resultado completo con advertencias
       (`persistent_output.py`).
+      El robot escribe `<csv>.json` junto al CSV (misma carpeta y nombre): `version` (1),
+      `tipo_documento`, `archivo`, `cliente`, `proveedores`, `advertencias` y `ofertas`
+      (`renglon`, `proveedor`, `marca`, `precio`): todas las ofertas con precio válido, en orden
+      de lectura, con la misma limpieza y numeración que el CSV. `ResultadoComparativa.resultado_path`
+      llega por `main.py` y `_retry_persist` a `persistir_output_final`, que lo guarda en
+      `extraction_results.resultado_path` (licitaciones y órdenes no lo mandan). Si el JSON no se
+      puede escribir se registra el error y la extracción sigue igual, sin `resultado_path`.
+      El CSV sigue con el top 3 hasta 0.9. `linea_base_comparativas.py` no cambia: el JSON queda
+      en su carpeta temporal.
 - [ ] 0.9 Test + cambio: sacar `_filtrar_top_3_por_renglon` del extractor; el CSV lleva todas las
       ofertas ordenadas por renglón y precio (DEC-3).
 - [ ] 0.10 Test + cambio en `presupuestacion/extraccion`: `GET /extracciones/{id}/filas` y la

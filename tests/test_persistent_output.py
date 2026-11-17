@@ -587,6 +587,61 @@ class TestPersistirOutputFinalConAdvertencias:
         assert "error_msg" not in payload
 
 
+class TestPersistirOutputFinalConResultadoPath:
+    """La comparativa guarda la ruta del JSON de resultado completo en
+    extraction_results.resultado_path (comparativas-agente-formatos, tarea 0.8)."""
+
+    @pytest.mark.asyncio
+    async def test_resultado_path_va_en_el_update(self, mock_supabase_client_update, tmp_path):
+        mock, extraction_uuid = mock_supabase_client_update
+        csv_path = tmp_path / "resultado.csv"
+        csv_path.touch()
+        resultado_path = tmp_path / "resultado.json"
+
+        await persistent_output.persistir_output_final(
+            extraction_id=UUID(extraction_uuid),
+            session_id=None,
+            doc_type="comparativa",
+            rows=[{"dato": "valor"}],
+            csv_path=csv_path,
+            client_id="cliente_a",
+            source_filename="doc.pdf",
+            source_sha256="m" * 64,
+            drogueria_id="drogueria-1",
+            resultado_path=resultado_path,
+        )
+
+        payload = mock.table.return_value.update.call_args[0][0]
+        assert payload == {
+            "status": "completed",
+            "row_count": 1,
+            "csv_disk_path": str(csv_path),
+            "resultado_path": str(resultado_path),
+        }
+
+    @pytest.mark.asyncio
+    async def test_sin_resultado_path_el_update_no_lo_incluye(self, mock_supabase_client_update, tmp_path):
+        """Licitaciones y órdenes no escriben JSON: el payload queda como antes."""
+        mock, extraction_uuid = mock_supabase_client_update
+        csv_path = tmp_path / "resultado.csv"
+        csv_path.touch()
+
+        await persistent_output.persistir_output_final(
+            extraction_id=UUID(extraction_uuid),
+            session_id=None,
+            doc_type="licitacion",
+            rows=[{"dato": "valor"}],
+            csv_path=csv_path,
+            client_id="cliente_a",
+            source_filename="doc.pdf",
+            source_sha256="n" * 64,
+            drogueria_id="drogueria-1",
+        )
+
+        payload = mock.table.return_value.update.call_args[0][0]
+        assert payload == {"status": "completed", "row_count": 1, "csv_disk_path": str(csv_path)}
+
+
 # ---------------------------------------------------------------------------
 # Tests de marcar_extraccion_fallida (carga-asincrona, T1)
 # ---------------------------------------------------------------------------

@@ -57,6 +57,7 @@ async def _retry_persist(
     licitacion_id: str | None = None,
     grupo_id: str | None = None,
     advertencias: list[str] | None = None,
+    resultado_path: Path | None = None,
     attempt: int = 0,
     max_attempts: int = _MAX_ATTEMPTS,
 ) -> None:
@@ -82,6 +83,7 @@ async def _retry_persist(
         source_sha256:   SHA256 del archivo original.
         advertencias:    Partes que el robot no pudo extraer; con alguna, la fila y la
                           sesion quedan en 'partial'.
+        resultado_path:  JSON con el resultado completo de la comparativa (o None).
         attempt:         Numero de intento actual (base 0, uso interno).
         max_attempts:    Maximo de intentos permitidos.
     """
@@ -100,6 +102,7 @@ async def _retry_persist(
                 licitacion_id=licitacion_id,
                 grupo_id=grupo_id,
                 advertencias=advertencias,
+                resultado_path=resultado_path,
             ),
             timeout=60.0,
         )
@@ -188,6 +191,7 @@ async def _retry_persist(
             licitacion_id=licitacion_id,
             grupo_id=grupo_id,
             advertencias=advertencias,
+            resultado_path=resultado_path,
             attempt=siguiente_intento,
             max_attempts=max_attempts,
         )
@@ -208,6 +212,7 @@ async def schedule_persist_output(
     licitacion_id: str | None = None,
     grupo_id: str | None = None,
     advertencias: list[str] | None = None,
+    resultado_path: Path | None = None,
 ) -> None:
     """
     Registra la persistencia del resultado final como BackgroundTask de FastAPI.
@@ -235,6 +240,8 @@ async def schedule_persist_output(
         client_id:       Identificador del cliente/origen.
         source_filename: Nombre original del archivo subido.
         source_sha256:   SHA256 calculado del archivo original.
+        advertencias:    Partes que el robot no pudo extraer (ver _retry_persist).
+        resultado_path:  JSON con el resultado completo de la comparativa (o None).
     """
     bg.add_task(
         _retry_persist,
@@ -250,6 +257,7 @@ async def schedule_persist_output(
         licitacion_id=licitacion_id,
         grupo_id=grupo_id,
         advertencias=advertencias,
+        resultado_path=resultado_path,
         attempt=0,
         max_attempts=_MAX_ATTEMPTS,
     )
