@@ -69,8 +69,8 @@ principal (`service.py:45,260-262`) — una para resolver/validar el
 | Columna | Origen/uso en este módulo |
 |---|---|
 | `proceso_comercial_id`, `drogueria_id`, `extraction_id` | Igual criterio que en `items_proceso` (`service.py:161-163`). |
-| `cantidad_proveedores` | `len({proveedores únicos del CSV})` (`service.py:157,164`). |
-| `items_analizados` | `len({renglones únicos del CSV})` (`service.py:158,165`). |
+| `cantidad_proveedores` | `len({proveedores únicos de las filas materializadas})`: el top 3 por renglón del CSV, o las filas editadas (`service.py:157,164`). |
+| `items_analizados` | `len({renglones únicos de las filas materializadas})` (`service.py:158,165`). |
 | `version_numero` | `1` por defecto (columna con `DEFAULT 1` en el schema); si hay una vigente previa, `vigente_previa["version_numero"] + 1` (`service.py:168`). |
 | `reemplaza_id` | Solo si hay reemplazo: el `id` de la comparativa vigente anterior (`service.py:169`). |
 | `motivo_version` | Solo si hay reemplazo: literal `"nueva extracción validada"` (`service.py:170`). |

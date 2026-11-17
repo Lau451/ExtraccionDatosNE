@@ -109,14 +109,18 @@ Pasos 1-3 idénticos al Flujo 1 (verificación de droguería, búsqueda de extra
 resolución de `proceso_comercial_id`). A partir de ahí (`_materializar_comparativa`,
 `service.py:137-241`):
 
-4. Lee el CSV fuente (`service.py:145`).
+4. Lee el CSV fuente (`service.py:145`). El CSV trae todas las ofertas con precio válido;
+   sin filas editadas se materializan las 3 más baratas por renglón (`_top_3_por_renglon`,
+   la misma selección que muestra `GET /extracciones/{id}/filas`, donde el tope de
+   `MAX_FILAS_EDITABLES` se mide sobre ese top 3). Las filas editadas se materializan tal cual.
 5. Arma un mapa `numero_renglon -> item_proceso_id` a partir de los
    `items_proceso` ya materializados del mismo proceso comercial
    (`repo.listar_items_proceso_por_proceso`, `service.py:147-152`) — típicamente
    creados antes por el Flujo 1, sobre la extracción de licitación/cotización del
    mismo proceso.
 6. Busca si hay una comparativa vigente para el proceso (`service.py:154-155`).
-7. Arma la fila de `comparativas`: cuenta proveedores y renglones únicos del CSV
+7. Arma la fila de `comparativas`: cuenta proveedores y renglones únicos de las filas a
+   materializar (el top 3 o las editadas)
    (`service.py:157-158,164-165`); si hay reemplazo, agrega `version_numero`,
    `reemplaza_id`, `motivo_version` (`service.py:167-170`, ver
    RN-EXTRACCIONVALIDACION-007).
@@ -126,7 +130,7 @@ resolución de `proceso_comercial_id`). A partir de ahí (`_materializar_compara
    registra el cambio de campo `es_vigente: True -> False` en auditoría
    (`registrar_cambio`, `service.py:185-196`, con un `batch_id` propio generado
    por `uuid.uuid4()`).
-10. Por cada fila del CSV, arma la fila de `ofertas_items`: intenta vincular
+10. Por cada fila a materializar, arma la fila de `ofertas_items`: intenta vincular
     `item_proceso_id` por número de renglón (RN-EXTRACCIONVALIDACION-009),
     `es_drogueria_propia` siempre `False` (RN-EXTRACCIONVALIDACION-005),
     `descripcion` reusando la columna `marca` (RN-EXTRACCIONVALIDACION-006)

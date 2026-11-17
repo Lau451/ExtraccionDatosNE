@@ -82,6 +82,32 @@ def _leer_filas_csv(csv_disk_path: str | None) -> list[dict[str, str]]:
     return filas
 
 
+def _precio_para_orden(fila: dict[str, str]) -> Decimal:
+    try:
+        return Decimal((fila.get("precio") or "").strip().replace(",", "."))
+    except InvalidOperation:
+        # El extractor solo escribe precios válidos; un CSV tocado a mano no
+        # rompe la lectura, la fila queda al final de su renglón.
+        return Decimal("Infinity")
+
+
+def _top_3_por_renglon(filas: list[dict[str, str]]) -> list[dict[str, str]]:
+    """PA-1 opción B (comparativas-agente-formatos, DEC-3): el CSV de
+    comparativa trae todas las ofertas; la pantalla de validación y
+    `ofertas_items` llevan las 3 más baratas por renglón. Misma regla que
+    aplicaba el extractor antes de 0.9: precio numérico ascendente, empates en
+    orden de lectura, renglones en el orden en que aparecen. Un CSV viejo (que
+    ya trae solo el top 3) queda igual."""
+    por_renglon: dict[str, list[dict[str, str]]] = {}
+    for fila in filas:
+        por_renglon.setdefault((fila.get("renglon") or "").strip(), []).append(fila)
+    return [
+        fila
+        for ofertas in por_renglon.values()
+        for fila in sorted(ofertas, key=_precio_para_orden)[:3]
+    ]
+
+
 def _nombre_completo_usuario(usuario_embed: dict[str, Any]) -> str | None:
     """T1 (validar-extraccion-organizacion) -- "nombre apellido" a partir del
     embed `usuarios(nombre, apellido)` de `repository.listar_extracciones`.
@@ -240,6 +266,10 @@ def leer_filas_extraccion(
         )
 
     columnas, filas_completas = _leer_filas_csv_con_columnas(extraction["csv_disk_path"])
+    if document_type == "comparativa":
+        # PA-1 opción B: se muestran las 3 más baratas por renglón, y el tope de
+        # MAX_FILAS_EDITABLES mira esas filas, no todas las ofertas del CSV.
+        filas_completas = _top_3_por_renglon(filas_completas)
     filas_leidas = len(filas_completas)
     editable = filas_leidas <= MAX_FILAS_EDITABLES
 
@@ -1294,6 +1324,11 @@ def _materializar_comparativa(
     filas_override: list[dict[str, str]] | None,
 ) -> tuple[str, int, bool]:
     filas_csv = _filas_a_materializar(extraction, filas_override)
+    if filas_override is None:
+        # PA-1 opción B: desde el CSV se materializa el mismo top 3 por renglón que
+        # muestra GET .../filas. Las filas editadas ya son ese top 3 corregido por
+        # el usuario y se materializan tal cual.
+        filas_csv = _top_3_por_renglon(filas_csv)
 
     items_por_renglon = {
         item["numero_renglon"]: item["id"]

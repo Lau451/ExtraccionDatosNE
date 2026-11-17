@@ -83,9 +83,17 @@
       filtro: arma `.completo.csv` desde el JSON de resultado y `.top3.csv` con el mismo corte de
       antes sobre el CSV del pipeline, con el mismo formato.
       Hasta que esté 0.10 la pantalla de validación muestra todas las ofertas: 0.9 y 0.10 salen juntas.
-- [ ] 0.10 Test + cambio en `presupuestacion/extraccion`: `GET /extracciones/{id}/filas` y la
+- [x] 0.10 Test + cambio en `presupuestacion/extraccion`: `GET /extracciones/{id}/filas` y la
        materialización aplican el top 3 por renglón sobre todas las ofertas; confirmar que
        `_computar_posiciones` sigue correcto (PA-1, opción B).
+       `_top_3_por_renglon` (service.py) aplica la misma regla que el extractor antes de 0.9 (precio
+       numérico ascendente, empates en orden de lectura, renglones en orden de aparición). GET
+       `.../filas` la usa solo para comparativas y `filas_leidas`/`editable` miden el top 3. La
+       materialización desde el CSV inserta ese top 3; las filas editadas se materializan tal cual.
+       `cantidad_proveedores` e `items_analizados` cuentan las filas materializadas (proveedores
+       del top 3, como antes de 0.9). `_computar_posiciones` no cambia. Los CSV viejos (solo top 3)
+       dan lo mismo que antes. Todavía no hay diferencia de correcciones (sección 6). Pendiente en
+       0.11: la pantalla bloquea por `row_count` (todas las ofertas) antes de pedir las filas.
 - [ ] 0.11 Frontend: `validar-extraccion` muestra el top 3 agrupado por renglón y pagina cuando
        supera `MAX_FILAS_EDITABLES` (PA-1, opción B).
 - [ ] 0.12 Correr la medición y comparar contra la línea de base.
