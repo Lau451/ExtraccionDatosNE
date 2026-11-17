@@ -40,8 +40,11 @@
       por bloque (flujo markdown) o rango de páginas (flujo por páginas) fallido. Con advertencias,
       `extraction_results` y la sesión quedan en `partial` con "Extracción incompleta. ..." en
       `error_msg` (decisión del usuario; migración 0047 solo cambia el comentario de la columna).
-- [ ] 0.5 Test + cambio: división recursiva ante truncamiento, también en el flujo por páginas
+- [x] 0.5 Test + cambio: división recursiva ante truncamiento, también en el flujo por páginas
       (`_procesar_chunk_pdf`), conservando el contexto en ambas mitades.
+      `_extraer_con_division` divide en mitades hasta un renglón; cada mitad lleva encabezados y
+      lista de proveedores. Si una parte de un renglón sigue truncada se conservan las demás y se
+      avisa "Se extrajo solo parte del bloque/de las páginas ..."; si no salió ninguna, falla (0.4).
 - [ ] 0.6 Test + cambio: salida compacta del modelo (proveedores por índice, solo los que cotizan),
       `response_schema`, `temperature=0`. Verificar PA-4.
 - [ ] 0.7 Migración: `extraction_results.resultado_path` (+ `.down.sql`, esquema y RLS en `docs/schema/`).

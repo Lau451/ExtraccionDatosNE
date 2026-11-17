@@ -314,8 +314,33 @@ def _split_markdown_chunks(markdown: str, chunk_size: int = _CHUNK_SIZE) -> list
         return [markdown]
 
     md_header = lines[:2]   # column names + separator
-    data_lines = lines[2:]
+    context, items = _group_items(lines[2:])
 
+    if not items:
+        return [markdown]
+
+    # Build chunks: each chunk contains up to chunk_size complete Items
+    chunks = []
+    for i in range(0, len(items), chunk_size):
+        chunk_items = items[i : i + chunk_size]
+        chunk_lines = md_header + context + [line for item in chunk_items for line in item]
+        chunk = "\n".join(chunk_lines)
+        chunks.append(chunk)
+
+    return chunks
+
+
+def _group_items(data_lines: list[str]) -> tuple[list[str], list[list[str]]]:
+    """Separate the document context from the Items of a markdown table body.
+
+    Args:
+        data_lines: Table lines after the column names + separator.
+
+    Returns:
+        (context, items): the lines before the first Item (table headers,
+        provider list) and the Items, each a list of lines (header row + its
+        provider rows). items is empty when there is no body.
+    """
     # Detect table header repetitions (|---|---|---|...)
     # and extract document context (everything before first actual item)
     context_end = 0
@@ -335,7 +360,7 @@ def _split_markdown_chunks(markdown: str, chunk_size: int = _CHUNK_SIZE) -> list
     body = data_lines[context_end:]
 
     if not body:
-        return [markdown]
+        return context, []
 
     # Group body lines into Items. An Item starts with a row where the first
     # cell is a number >= 1. All following rows (providers) belong to that Item
@@ -373,9 +398,6 @@ def _split_markdown_chunks(markdown: str, chunk_size: int = _CHUNK_SIZE) -> list
     if current_item:
         items.append(current_item)
 
-    if not items:
-        return [markdown]
-
     # In flat-text format (no | delimiters), the splitter mistakes quantities for
     # item headers, producing "orphan" items that are just a single number line
     # (the real renglon number) followed by a separate item starting with the
@@ -396,23 +418,16 @@ def _split_markdown_chunks(markdown: str, chunk_size: int = _CHUNK_SIZE) -> list
                 pass
         merged.append(item)
         i += 1
-    items = merged
 
-    # Build chunks: each chunk contains up to chunk_size complete Items
-    chunks = []
-    for i in range(0, len(items), chunk_size):
-        chunk_items = items[i : i + chunk_size]
-        chunk_lines = md_header + context + [line for item in chunk_items for line in item]
-        chunk = "\n".join(chunk_lines)
-        chunks.append(chunk)
-
-    return chunks
+    return context, merged
 
 
 def _split_chunk_in_half(chunk: str) -> list[str]:
     """Split a markdown chunk into two halves by item count.
 
     Used as fallback when a chunk is too large for Gemini's output limit.
+    Both halves keep the column header and the context before the first
+    Item (table headers, provider list).
     Returns [chunk] unchanged if the chunk can't be split (≤1 item).
     """
     lines = chunk.split("\n")
@@ -420,29 +435,7 @@ def _split_chunk_in_half(chunk: str) -> list[str]:
         return [chunk]
 
     md_header = lines[:2]
-    data_lines = lines[2:]
-    items: list[list[str]] = []
-    current_item: list[str] = []
-
-    for line in data_lines:
-        cells = [c.strip() for c in line.split("|") if c.strip()]
-        if not cells or cells[0] == "---":
-            if current_item:
-                current_item.append(line)
-            continue
-        is_item_header = False
-        try:
-            if float(cells[0]) > 0:
-                is_item_header = True
-        except ValueError:
-            pass
-        if is_item_header and current_item:
-            items.append(current_item)
-            current_item = [line]
-        else:
-            current_item.append(line)
-    if current_item:
-        items.append(current_item)
+    context, items = _group_items(lines[2:])
 
     if len(items) <= 1:
         return [chunk]
@@ -450,43 +443,73 @@ def _split_chunk_in_half(chunk: str) -> list[str]:
     mid = max(1, len(items) // 2)
 
     def _build(item_list: list[list[str]]) -> str:
-        return "\n".join(md_header + [ln for item in item_list for ln in item])
+        return "\n".join(md_header + context + [ln for item in item_list for ln in item])
 
     return [_build(items[:mid]), _build(items[mid:])]
 
 
-def _process_chunk(prompt: str, chunk: str, chunk_idx: int, total: int) -> dict:
-    """Process a single chunk; split in half automatically on truncation.
+def _extraer_partes(prompt: str, chunk: str, label: str) -> tuple[dict, int, int]:
+    """Extract a chunk via Gemini, splitting it recursively on truncation.
 
-    On GeminiTruncationError: logs the event, splits the chunk in half,
-    processes each half independently, and merges the results.
+    On GeminiTruncationError the chunk is split in half and each half is
+    processed the same way, down to a single renglón. A part that still
+    truncates and cannot be split counts as failed; its siblings are kept.
+    Providers are merged without duplicates and renglones in original order.
+    Recursion is bounded: each half has fewer Items than its parent.
+
+    Returns:
+        (result, extracted parts, failed parts).
     """
     try:
-        return _llamar_gemini_json(prompt, chunk)
+        return _llamar_gemini_json(prompt, chunk), 1, 0
     except GeminiTruncationError:
-        logger.info(
-            "Chunk %d/%d truncado — dividiendo en 2 subchunks",
-            chunk_idx, total,
-        )
         sub_chunks = _split_chunk_in_half(chunk)
         if len(sub_chunks) < 2:
-            logger.warning("Chunk %d no se pudo dividir — se reporta como fallido", chunk_idx)
-            raise
-        r1 = _llamar_gemini_json(prompt, sub_chunks[0])
-        r2 = _llamar_gemini_json(prompt, sub_chunks[1])
+            logger.warning("Chunk %s truncado y no se pudo dividir — parte sin extraer", label)
+            return {"proveedores": [], "renglones": []}, 0, 1
+        logger.info("Chunk %s truncado — dividiendo en 2 subchunks", label)
+        r1, ok1, fail1 = _extraer_partes(prompt, sub_chunks[0], f"{label}.1")
+        r2, ok2, fail2 = _extraer_partes(prompt, sub_chunks[1], f"{label}.2")
         merged_providers = list(dict.fromkeys(
             r1.get("proveedores", []) + r2.get("proveedores", [])
         ))
         logger.info(
-            "Subchunks de chunk %d resueltos: %d + %d renglones",
-            chunk_idx,
+            "Subchunks de chunk %s resueltos: %d + %d renglones",
+            label,
             len(r1.get("renglones", [])),
             len(r2.get("renglones", [])),
         )
-        return {
+        merged = {
             "proveedores": merged_providers,
             "renglones": r1.get("renglones", []) + r2.get("renglones", []),
         }
+        return merged, ok1 + ok2, fail1 + fail2
+
+
+def _extraer_con_division(prompt: str, chunk: str, label: str) -> dict:
+    """Extract a chunk with recursive splitting (see _extraer_partes).
+
+    When some parts could not be extracted, the result carries their count
+    under "partes_fallidas"; callers must pop it before merging or saving.
+
+    Raises:
+        GeminiTruncationError: No part of the chunk could be extracted.
+    """
+    result, extraidas, fallidas = _extraer_partes(prompt, chunk, label)
+    if extraidas == 0:
+        raise GeminiTruncationError(f"Chunk {label}: ninguna parte se pudo extraer")
+    if fallidas:
+        logger.warning("Chunk %s incompleto: %d partes sin extraer", label, fallidas)
+        result["partes_fallidas"] = fallidas
+    return result
+
+
+def _process_chunk(prompt: str, chunk: str, chunk_idx: int, total: int) -> dict:
+    """Process a single chunk; split recursively on truncation.
+
+    See _extraer_con_division.
+    """
+    return _extraer_con_division(prompt, chunk, f"{chunk_idx}/{total}")
 
 
 def _extraer_comparativa(
@@ -514,7 +537,8 @@ def _extraer_comparativa(
 
     Returns:
         Dict with keys "proveedores" (list[str]), "renglones" (list[dict]) and
-        "advertencias" (list[str], one per chunk that failed after its retries).
+        "advertencias" (list[str], one per chunk that failed after its retries
+        or was only partially extracted).
 
     Raises:
         NoProvidersDetectedError: If no providers detected across all chunks.
@@ -538,6 +562,7 @@ def _extraer_comparativa(
         )
 
     results: list[Optional[dict]] = [None] * total
+    incompletos: set[int] = set()
     workers = min(_MAX_PARALLEL_CHUNKS, total)
 
     with ThreadPoolExecutor(max_workers=workers) as executor:
@@ -549,6 +574,8 @@ def _extraer_comparativa(
             idx = future_to_idx[future]
             try:
                 results[idx] = future.result()
+                if results[idx].pop("partes_fallidas", 0):
+                    incompletos.add(idx)
                 logger.info(
                     "Chunk %d/%d completado: %d renglones",
                     idx + 1, total,
@@ -558,8 +585,9 @@ def _extraer_comparativa(
                 logger.error("Chunk %d/%d falló definitivamente: %s", idx + 1, total, exc)
 
     advertencias = [
-        f"No se pudo extraer el bloque {idx + 1} de {total}."
-        for idx, result in enumerate(results) if result is None
+        f"No se pudo extraer el bloque {idx + 1} de {total}." if result is None
+        else f"Se extrajo solo parte del bloque {idx + 1} de {total}."
+        for idx, result in enumerate(results) if result is None or idx in incompletos
     ]
     all_renglones: list[dict] = []
     providers: list[str] = []
@@ -652,6 +680,8 @@ def _split_pdf_by_pages(
 def _procesar_chunk_pdf(chunk_path: Path, chunk_idx: int, total: int, prompt: str = _PROMPT_UNIFIED) -> dict:
     """Parse a PDF page-chunk to Markdown and extract via Gemini JSON.
 
+    Splits recursively on truncation (see _extraer_con_division).
+
     Args:
         chunk_path: Path to the temp PDF chunk.
         chunk_idx: 1-based index for logging.
@@ -667,7 +697,7 @@ def _procesar_chunk_pdf(chunk_path: Path, chunk_idx: int, total: int, prompt: st
     markdown = parse_document(chunk_path)
     markdown = _comprimir_markdown(markdown)
     logger.info("PDF chunk %d/%d parsed: %d chars", chunk_idx, total, len(markdown))
-    return _llamar_gemini_json(prompt, markdown)
+    return _extraer_con_division(prompt, markdown, f"PDF {chunk_idx}/{total}")
 
 
 def _extraer_comparativa_por_paginas(
@@ -693,7 +723,8 @@ def _extraer_comparativa_por_paginas(
 
     Returns:
         Dict with "proveedores" (list[str]), "renglones" (list[dict]) and
-        "advertencias" (list[str], one per page-chunk that failed, with its pages).
+        "advertencias" (list[str], one per page-chunk that failed or was only
+        partially extracted, with its pages).
 
     Raises:
         NoProvidersDetectedError: If no providers detected across all chunks.
@@ -713,6 +744,7 @@ def _extraer_comparativa_por_paginas(
     workers = min(_MAX_PARALLEL_CHUNKS, total)
 
     results: list[Optional[dict]] = [None] * total
+    incompletos: set[int] = set()
 
     with ThreadPoolExecutor(max_workers=workers) as executor:
         future_to_idx = {
@@ -723,6 +755,8 @@ def _extraer_comparativa_por_paginas(
             idx = future_to_idx[future]
             try:
                 results[idx] = future.result()
+                if results[idx].pop("partes_fallidas", 0):
+                    incompletos.add(idx)
                 logger.info(
                     "PDF chunk %d/%d completado: %d renglones",
                     idx + 1, total,
@@ -737,8 +771,10 @@ def _extraer_comparativa_por_paginas(
                     pass
 
     advertencias = [
-        f"No se pudieron extraer las páginas {primera} a {ultima}."
-        for (_, primera, ultima), result in zip(chunks, results) if result is None
+        f"No se pudieron extraer las páginas {primera} a {ultima}." if result is None
+        else f"Se extrajo solo parte de las páginas {primera} a {ultima}."
+        for idx, ((_, primera, ultima), result) in enumerate(zip(chunks, results))
+        if result is None or idx in incompletos
     ]
     all_renglones: list[dict] = []
     providers: list[str] = []
