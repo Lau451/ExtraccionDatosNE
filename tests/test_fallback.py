@@ -139,3 +139,15 @@ def test_fallback_config_no_cambia_la_llamada_primaria():
     client.models.generate_content.assert_called_once_with(
         model=PRIMARY_MODEL, contents="contenido", config=config
     )
+
+
+def test_llamada_posicional_sin_config_como_parsers():
+    """parsers.py llama generate_with_fallback(client, [prompt, archivo]) sin config: el
+    fallback recibe exactamente los mismos argumentos que antes de fallback_config."""
+    respuesta = MagicMock()
+    client = _mock_client([Exception("503"), respuesta])
+    assert generate_with_fallback(client, ["prompt", "archivo"]) is respuesta
+    assert client.models.generate_content.call_args_list == [
+        call(model=PRIMARY_MODEL, contents=["prompt", "archivo"]),
+        call(model=FALLBACK_MODEL, contents=["prompt", "archivo"]),
+    ]

@@ -238,6 +238,9 @@ def _expandir_ofertas(result: dict) -> dict:
     renglones = []
     for renglon_data in result.get("renglones") or []:
         renglon = renglon_data.get("renglon", "")
+        if isinstance(renglon, str):
+            # "12 " and "12" must group as one renglon across overlapping chunks.
+            renglon = renglon.strip()
         proveedores_precios: dict = {}
         for oferta in renglon_data.get("ofertas") or []:
             p = oferta.get("p")

@@ -176,3 +176,44 @@ def test_dos_bloques_con_listas_locales_distintas_se_unen(gemini):
         ],
         "advertencias": [],
     }
+
+
+def test_renglon_with_surrounding_spaces_is_the_same_renglon():
+    datos = rc._expandir_ofertas({
+        "proveedores": ["Farmex"],
+        "renglones": [{"renglon": " 12 ", "ofertas": [{"p": 0, "precio": "10", "marca": "KLONAL"}]}],
+    })
+    assert datos["renglones"][0]["renglon"] == "12"
+
+
+def test_overlap_keeps_the_offer_the_first_chunk_did_not_see(gemini):
+    respuestas = {
+        "c1": {"proveedores": ["Farmex", "Sur"], "renglones": [
+            {"renglon": "12", "ofertas": [{"p": 0, "precio": "10,00", "marca": "KLONAL"}]}]},
+        "c2": {"proveedores": ["Sur", "Farmex"], "renglones": [
+            {"renglon": "12 ", "ofertas": [{"p": 0, "precio": "9.50", "marca": "BAGO"},
+                                           {"p": 1, "precio": "99", "marca": "OTRA"}]}]},
+    }
+    gemini.side_effect = lambda _c, contents, **_k: _respuesta(respuestas[contents.rsplit("\n\n", 1)[1]])
+    with patch.object(rc, "_split_markdown_chunks", return_value=["c1", "c2"]):
+        datos = rc._extraer_comparativa("x" * (rc._CHUNK_THRESHOLD + 1), Path("d.pdf"))
+    filas = rc._filtrar_top_3_por_renglon(datos, "CLI")
+    assert [(f["renglon"], f["proveedor"], f["precio"]) for f in filas] == [
+        ("12", "Sur", "9.50"), ("12", "Farmex", "10.00")]
+
+
+def test_configs_serialize_for_the_sdk():
+    from google.genai import types
+    for config in (rc._JSON_CONFIG, rc._JSON_CONFIG_FALLBACK):
+        types.GenerateContentConfig.model_validate(config.model_dump(mode="json", exclude_none=True))
+
+
+def test_prompt_example_matches_the_schema():
+    import re
+    ejemplo = json.loads(
+        re.search(r"Return ONLY valid JSON:\n(\{.*?\n\})\n", rc._PROMPT_UNIFIED, re.S).group(1)
+    )
+    renglon = rc._RESPONSE_SCHEMA.properties["renglones"].items
+    assert set(ejemplo) == set(rc._RESPONSE_SCHEMA.properties)
+    assert set(ejemplo["renglones"][0]) == set(renglon.properties)
+    assert set(ejemplo["renglones"][0]["ofertas"][0]) == set(renglon.properties["ofertas"].items.properties)
