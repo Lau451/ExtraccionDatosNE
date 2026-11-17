@@ -29,6 +29,7 @@ from services.extraccion.auth import UsuarioPerfil, get_current_user
 from services.extraccion.gemini_errors import GeminiAPIError
 from services.extraccion.main import app
 from services.extraccion.parsers import ParserError
+from services.extraccion.robot_comparativas import ResultadoComparativa
 
 # Auth obligatoria (extraccion-multi-tenant, T1): /procesar y /api/documentos ya no
 # aceptan caller anónimo -- el HTML viejo que lo hacía se retira en T2. Estos tests
@@ -646,7 +647,7 @@ class TestProcesarComparativaChunksSavings:
         # Robot de comparativas retorna CSV exitosamente
         mocker.patch(
             "services.extraccion.main.procesar_comparativa",
-            return_value=str(csv_path),
+            return_value=ResultadoComparativa(csv_path=csv_path, advertencias=[]),
         )
         mock_schedule = mocker.patch(
             "services.extraccion.main.schedule_persist_output",
@@ -675,6 +676,59 @@ class TestProcesarComparativaChunksSavings:
         kwargs = mock_schedule.await_args.kwargs
         assert kwargs["doc_type"] == "comparativa"
         assert kwargs["session_id"] == session_uuid
+
+
+class TestProcesarComparativaConBloquesFallidos:
+    """Tarea 0.4 (comparativas-agente-formatos): las advertencias del robot llegan a la
+    persistencia para que la extracción termine en 'partial'."""
+
+    def _mockear_entorno(self, mocker):
+        mocker.patch("services.extraccion.main.calcular_sha256", return_value="e" * 64)
+        mocker.patch("services.extraccion.main.buscar_duplicado_con_lock", new_callable=AsyncMock, return_value=None)
+        mocker.patch("services.extraccion.main.crear_sesion", new_callable=AsyncMock, return_value=uuid.uuid4())
+        mocker.patch("services.extraccion.main.crear_extraction_processing", new_callable=AsyncMock, return_value=uuid.uuid4())
+        return mocker.patch("services.extraccion.main.schedule_persist_output", new_callable=AsyncMock)
+
+    def test_advertencias_de_la_comparativa_llegan_a_la_persistencia(
+        self, client, headers_json, xlsx_bytes, tmp_path, mocker
+    ):
+        mock_schedule = self._mockear_entorno(mocker)
+        advertencias = ["No se pudo extraer el bloque 2 de 3."]
+        csv_path = _mock_csv_output(tmp_path)
+        mocker.patch(
+            "services.extraccion.main.procesar_comparativa",
+            return_value=ResultadoComparativa(csv_path=csv_path, advertencias=advertencias),
+        )
+
+        response = client.post(
+            "/procesar",
+            data={"tipo": "comparativas"},
+            files={"archivo": ("comparativa.xlsx", io.BytesIO(xlsx_bytes),
+                               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            headers=headers_json,
+        )
+
+        assert response.status_code == 202
+        kwargs = mock_schedule.await_args.kwargs
+        assert kwargs["advertencias"] == advertencias
+        assert kwargs["csv_path"] == csv_path
+        assert len(kwargs["rows"]) == 2
+
+    def test_licitacion_sigue_sin_advertencias(
+        self, client, headers_json, pdf_bytes, tmp_path, mocker
+    ):
+        mock_schedule = self._mockear_entorno(mocker)
+        mocker.patch("services.extraccion.main.procesar_archivo", return_value=str(_mock_csv_output(tmp_path)))
+
+        response = client.post(
+            "/procesar",
+            data={"tipo": "licitaciones"},
+            files={"archivo": ("licitacion.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+            headers=headers_json,
+        )
+
+        assert response.status_code == 202
+        assert mock_schedule.await_args.kwargs["advertencias"] == []
 
 
 # ---------------------------------------------------------------------------
@@ -1632,7 +1686,7 @@ class TestProcesarFormatoCliente:
         mocks = _mockear_pipeline_procesar(mocker, tmp_path)
         mock_comparativa = mocker.patch(
             "services.extraccion.main.procesar_comparativa",
-            return_value=str(_mock_csv_output(tmp_path)),
+            return_value=ResultadoComparativa(csv_path=_mock_csv_output(tmp_path), advertencias=[]),
         )
 
         response = client.post(

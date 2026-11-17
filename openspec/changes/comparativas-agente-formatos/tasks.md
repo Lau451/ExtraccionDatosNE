@@ -34,8 +34,12 @@
       22.5%. Reproceso `20261112-114800` (2 docs): ofertas 297/537 (55.3%), marcas 86.9%.
 - [x] 0.3 Agregar la variable `COMPARATIVAS_AGENTE` en `services/extraccion/config.py` (default
       `off`). Se lee con `comparativas_agente_activo()` en cada llamada; un valor desconocido queda en `off` con aviso.
-- [ ] 0.4 Test + cambio: un chunk fallido deja de reemplazarse por vacío; se registra como problema
+- [x] 0.4 Test + cambio: un chunk fallido deja de reemplazarse por vacío; se registra como problema
       y la extracción termina en `partial`.
+      `procesar_comparativa` devuelve `ResultadoComparativa(csv_path, advertencias)`: una advertencia
+      por bloque (flujo markdown) o rango de páginas (flujo por páginas) fallido. Con advertencias,
+      `extraction_results` y la sesión quedan en `partial` con "Extracción incompleta. ..." en
+      `error_msg` (decisión del usuario; migración 0047 solo cambia el comentario de la columna).
 - [ ] 0.5 Test + cambio: división recursiva ante truncamiento, también en el flujo por páginas
       (`_procesar_chunk_pdf`), conservando el contexto en ambas mitades.
 - [ ] 0.6 Test + cambio: salida compacta del modelo (proveedores por índice, solo los que cotizan),

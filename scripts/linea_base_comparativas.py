@@ -101,7 +101,7 @@ def _procesar_real(copia: Path, nombre_original: str, trabajo: Path) -> tuple[di
 
     rc._filtrar_top_3_por_renglon = capturar
     try:
-        csv_top3 = rc.procesar_comparativa(copia, nombre_original)
+        csv_top3 = rc.procesar_comparativa(copia, nombre_original).csv_path
     finally:
         rc._filtrar_top_3_por_renglon = filtro_original
     return capturado["data"], csv_top3

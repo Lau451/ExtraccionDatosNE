@@ -470,7 +470,7 @@ def pipeline(tmp_path):
 
 def test_pipeline_retorna_ruta_csv(pipeline):
     resultado = procesar_comparativa(pipeline["archivo"], "CLI_comparativa.pdf")
-    assert resultado == pipeline["csv_destino"]
+    assert resultado.csv_path == pipeline["csv_destino"]
 
 
 def test_pipeline_llama_parse_document(pipeline):

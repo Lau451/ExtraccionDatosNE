@@ -17,7 +17,7 @@ Extracts price comparison documents using Gemini with two chunking strategies:
   3. Filter: Keep only top 3 providers per renglon (Python, no API call).
 
 Public API (signature unchanged from prior version):
-  procesar_comparativa(ruta_archivo, nombre_original) -> Path
+  procesar_comparativa(ruta_archivo, nombre_original) -> ResultadoComparativa
 
 Custom Exceptions:
   NoProvidersDetectedError  -- No providers detected in the document.
@@ -31,6 +31,7 @@ import re
 import shutil
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 from uuid import UUID
@@ -469,8 +470,8 @@ def _process_chunk(prompt: str, chunk: str, chunk_idx: int, total: int) -> dict:
         )
         sub_chunks = _split_chunk_in_half(chunk)
         if len(sub_chunks) < 2:
-            logger.warning("Chunk %d no se pudo dividir — renglones vacíos", chunk_idx)
-            return {"proveedores": [], "renglones": []}
+            logger.warning("Chunk %d no se pudo dividir — se reporta como fallido", chunk_idx)
+            raise
         r1 = _llamar_gemini_json(prompt, sub_chunks[0])
         r2 = _llamar_gemini_json(prompt, sub_chunks[1])
         merged_providers = list(dict.fromkeys(
@@ -512,7 +513,8 @@ def _extraer_comparativa(
         prompt: Prompt a usar (default: _PROMPT_UNIFIED). Ver _procesar_chunk_pdf.
 
     Returns:
-        Dict with keys "proveedores" (list[str]) and "renglones" (list[dict]).
+        Dict with keys "proveedores" (list[str]), "renglones" (list[dict]) and
+        "advertencias" (list[str], one per chunk that failed after its retries).
 
     Raises:
         NoProvidersDetectedError: If no providers detected across all chunks.
@@ -554,8 +556,11 @@ def _extraer_comparativa(
                 )
             except Exception as exc:
                 logger.error("Chunk %d/%d falló definitivamente: %s", idx + 1, total, exc)
-                results[idx] = {"proveedores": [], "renglones": []}
 
+    advertencias = [
+        f"No se pudo extraer el bloque {idx + 1} de {total}."
+        for idx, result in enumerate(results) if result is None
+    ]
     all_renglones: list[dict] = []
     providers: list[str] = []
 
@@ -586,7 +591,7 @@ def _extraer_comparativa(
         "Detected %d providers in '%s': %s", len(providers), filepath.name, providers,
     )
     logger.info("Total renglones extracted: %d from %d chunks", len(all_renglones), total)
-    return {"proveedores": providers, "renglones": all_renglones}
+    return {"proveedores": providers, "renglones": all_renglones, "advertencias": advertencias}
 
 
 # ======================
@@ -598,7 +603,7 @@ def _split_pdf_by_pages(
     ruta_pdf: Path,
     pages_per_chunk: int = _PAGE_CHUNK_SIZE,
     overlap: int = _PAGE_OVERLAP,
-) -> list[Path]:
+) -> list[tuple[Path, int, int]]:
     """Split a PDF into overlapping page-range temp files using pypdf.
 
     Each chunk contains `pages_per_chunk` pages. Consecutive chunks share
@@ -611,14 +616,15 @@ def _split_pdf_by_pages(
         overlap: Pages shared between consecutive chunks.
 
     Returns:
-        List of temp PDF paths. Caller is responsible for deleting them.
+        List of (temp PDF path, first page, last page), pages 1-based and inclusive.
+        Caller is responsible for deleting the files.
     """
     from pypdf import PdfReader, PdfWriter  # noqa: PLC0415
 
     reader = PdfReader(str(ruta_pdf))
     total = len(reader.pages)
     step = max(1, pages_per_chunk - overlap)
-    chunks: list[Path] = []
+    chunks: list[tuple[Path, int, int]] = []
 
     for start in range(0, total, step):
         end = min(start + pages_per_chunk, total)
@@ -631,7 +637,7 @@ def _split_pdf_by_pages(
         tmp_path = Path(tmp_str)
         with open(tmp_path, "wb") as f:
             writer.write(f)
-        chunks.append(tmp_path)
+        chunks.append((tmp_path, start + 1, end))
 
         if end >= total:
             break
@@ -686,7 +692,8 @@ def _extraer_comparativa_por_paginas(
         prompt: Prompt a usar (default: _PROMPT_UNIFIED). Ver _procesar_chunk_pdf.
 
     Returns:
-        Dict with "proveedores" (list[str]) and "renglones" (list[dict]).
+        Dict with "proveedores" (list[str]), "renglones" (list[dict]) and
+        "advertencias" (list[str], one per page-chunk that failed, with its pages).
 
     Raises:
         NoProvidersDetectedError: If no providers detected across all chunks.
@@ -700,7 +707,8 @@ def _extraer_comparativa_por_paginas(
             "(persistencia de chunks en Supabase) — no hay fallback silencioso."
         )
 
-    chunk_paths = _split_pdf_by_pages(ruta_pdf)
+    chunks = _split_pdf_by_pages(ruta_pdf)
+    chunk_paths = [ruta for ruta, _, _ in chunks]
     total = len(chunk_paths)
     workers = min(_MAX_PARALLEL_CHUNKS, total)
 
@@ -722,13 +730,16 @@ def _extraer_comparativa_por_paginas(
                 )
             except Exception as exc:
                 logger.error("PDF chunk %d/%d falló: %s", idx + 1, total, exc)
-                results[idx] = {"proveedores": [], "renglones": []}
             finally:
                 try:
                     chunk_paths[idx].unlink(missing_ok=True)
                 except Exception:
                     pass
 
+    advertencias = [
+        f"No se pudieron extraer las páginas {primera} a {ultima}."
+        for (_, primera, ultima), result in zip(chunks, results) if result is None
+    ]
     all_renglones: list[dict] = []
     providers: list[str] = []
 
@@ -759,7 +770,7 @@ def _extraer_comparativa_por_paginas(
         "Page-chunks: %d providers, %d renglones from %d chunks",
         len(providers), len(all_renglones), total,
     )
-    return {"proveedores": providers, "renglones": all_renglones}
+    return {"proveedores": providers, "renglones": all_renglones, "advertencias": advertencias}
 
 
 def _filtrar_top_3_por_renglon(all_data: dict, cliente: str) -> list[dict]:
@@ -923,6 +934,15 @@ def _mover_a_procesados(ruta_archivo: Path, nombre_base: str, extension: str, cl
 # ======================
 
 
+@dataclass
+class ResultadoComparativa:
+    """CSV written by procesar_comparativa plus the parts of the document that could not be
+    extracted (fixed Spanish messages, empty when nothing was lost)."""
+
+    csv_path: Path
+    advertencias: list[str] = field(default_factory=list)
+
+
 def procesar_comparativa(
     ruta_archivo: Path,
     nombre_original: Optional[str] = None,
@@ -930,7 +950,7 @@ def procesar_comparativa(
     session_id: Optional[UUID] = None,
     drogueria_id: Optional[str] = None,
     instrucciones_extra: Optional[str] = None,  # §8: formato por cliente, ver v_formato_para_prompt
-) -> Path:
+) -> ResultadoComparativa:
     """Process a price comparison document using optimized single-extraction flow.
 
     Pipeline:
@@ -952,7 +972,8 @@ def procesar_comparativa(
             ruta_archivo.name if not provided.
 
     Returns:
-        Path to the generated CSV file.
+        ResultadoComparativa with the generated CSV and one warning per chunk that
+        could not be extracted (the extraction then ends in 'partial').
 
     Raises:
         NoProvidersDetectedError: If no providers are detected.
@@ -1039,4 +1060,4 @@ def procesar_comparativa(
     # 6. Move original to Procesados
     _mover_a_procesados(ruta_archivo, nombre_base, extension, cliente)
 
-    return csv_path
+    return ResultadoComparativa(csv_path=csv_path, advertencias=all_data.get("advertencias", []))

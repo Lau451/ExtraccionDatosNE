@@ -211,6 +211,11 @@ async def crear_extraction_processing(
         return None
 
 
+def mensaje_extraccion_incompleta(advertencias: list[str]) -> str:
+    """error_msg de una extracción 'partial': lo ve el usuario en GET /api/documentos."""
+    return "Extracción incompleta. " + " ".join(advertencias)
+
+
 async def persistir_output_final(
     *,
     extraction_id: UUID | None,
@@ -224,9 +229,10 @@ async def persistir_output_final(
     drogueria_id: str,
     licitacion_id: str | None = None,
     grupo_id: str | None = None,
+    advertencias: list[str] | None = None,
 ) -> UUID | None:
     """
-    Actualiza a status='completed' la fila de extraction_results que
+    Actualiza a status='completed' (o 'partial' si hay advertencias) la fila de extraction_results que
     `crear_extraction_processing` ya insertó en 'processing' antes de correr el
     robot (carga-asincrona, T1 -- antes de la migración 0028 esta función hacía
     el INSERT completo; ahora la fila ya existe y esto es un UPDATE por id).
@@ -282,6 +288,9 @@ async def persistir_output_final(
                           orden_compra como una sola OC lógica (D13). Se persiste tal
                           cual, solo si viene. Ignorado para doc_type != "orden_compra"
                           por el llamador (main.py), no por esta funcion.
+        advertencias:    Partes del documento que no se pudieron extraer (mensajes
+                          fijos en español del robot). Si hay alguna, la fila queda en
+                          'partial' con `mensaje_extraccion_incompleta` en error_msg.
 
     Returns:
         El mismo extraction_id recibido si el UPDATE afectó una fila, o None si
@@ -322,10 +331,12 @@ async def persistir_output_final(
 
     # --- UPDATE en extraction_results (solo metadata, ver docstring) ---
     payload: dict = {
-        "status": "completed",
+        "status": "partial" if advertencias else "completed",
         "row_count": len(rows),
         "csv_disk_path": str(csv_path),
     }
+    if advertencias:
+        payload["error_msg"] = mensaje_extraccion_incompleta(advertencias)
     if licitacion_id:
         payload["proceso_comercial_id"] = licitacion_id
     if grupo_id:
@@ -350,7 +361,8 @@ async def persistir_output_final(
             return None
 
         logger.info(
-            "extraction_results actualizado a 'completed' — extraction_id=%s row_count=%d doc_type=%s",
+            "extraction_results actualizado a '%s' — extraction_id=%s row_count=%d doc_type=%s",
+            payload["status"],
             extraction_id,
             len(rows),
             doc_type,

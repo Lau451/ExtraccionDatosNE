@@ -247,3 +247,72 @@ class TestRetryPersist:
         assert mock_persistir.await_count == 3
         # Se durmió 2 veces antes de reintentar
         assert mock_sleep.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_retry_persist_con_advertencias_cierra_la_sesion_en_partial(self, kwargs_base, mocker):
+        """Comparativa con bloques sin extraer (tarea 0.4): las advertencias llegan a
+        persistir_output_final y la sesión se cierra en 'partial' con el mismo mensaje."""
+        advertencias = ["No se pudo extraer el bloque 2 de 3."]
+        mock_persistir = mocker.patch(
+            "services.extraccion.background_tasks.persistir_output_final",
+            new_callable=AsyncMock,
+            return_value=kwargs_base["extraction_id"],
+        )
+        mock_cerrar_sesion = mocker.patch(
+            "services.extraccion.background_tasks.cerrar_sesion",
+            new_callable=AsyncMock,
+        )
+
+        await _retry_persist(**kwargs_base, advertencias=advertencias, attempt=0, max_attempts=3)
+
+        assert mock_persistir.await_args.kwargs["advertencias"] == advertencias
+        mock_cerrar_sesion.assert_awaited_once()
+        assert mock_cerrar_sesion.await_args.kwargs["status"] == "partial"
+        assert mock_cerrar_sesion.await_args.kwargs["error_msg"] == (
+            "Extracción incompleta. No se pudo extraer el bloque 2 de 3."
+        )
+
+    @pytest.mark.asyncio
+    async def test_retry_persist_sin_advertencias_cierra_la_sesion_en_completed(self, kwargs_base, mocker):
+        mocker.patch(
+            "services.extraccion.background_tasks.persistir_output_final",
+            new_callable=AsyncMock,
+            return_value=kwargs_base["extraction_id"],
+        )
+        mock_cerrar_sesion = mocker.patch(
+            "services.extraccion.background_tasks.cerrar_sesion",
+            new_callable=AsyncMock,
+        )
+
+        await _retry_persist(**kwargs_base, attempt=0, max_attempts=3)
+
+        mock_cerrar_sesion.assert_awaited_once()
+        assert mock_cerrar_sesion.await_args.kwargs == {
+            "session_id": kwargs_base["session_id"], "status": "completed",
+        }
+
+    @pytest.mark.asyncio
+    async def test_retry_persist_reintento_conserva_las_advertencias(self, kwargs_base, mocker):
+        advertencias = ["No se pudieron extraer las páginas 14 a 28."]
+        mock_persistir = mocker.patch(
+            "services.extraccion.background_tasks.persistir_output_final",
+            new_callable=AsyncMock,
+            side_effect=[RuntimeError("temporal"), kwargs_base["extraction_id"]],
+        )
+        mocker.patch("services.extraccion.background_tasks.asyncio.sleep", new_callable=AsyncMock)
+        mocker.patch("services.extraccion.background_tasks.cerrar_sesion", new_callable=AsyncMock)
+
+        await _retry_persist(**kwargs_base, advertencias=advertencias, attempt=0, max_attempts=3)
+
+        assert [c.kwargs["advertencias"] for c in mock_persistir.await_args_list] == [advertencias] * 2
+
+
+class TestSchedulePersistOutputAdvertencias:
+    @pytest.mark.asyncio
+    async def test_schedule_persist_output_pasa_las_advertencias(self, kwargs_base):
+        bg_mock = MagicMock(spec=BackgroundTasks)
+        advertencias = ["No se pudo extraer el bloque 1 de 2."]
+
+        await schedule_persist_output(bg_mock, **kwargs_base, advertencias=advertencias)
+
+        assert bg_mock.add_task.call_args.kwargs["advertencias"] == advertencias

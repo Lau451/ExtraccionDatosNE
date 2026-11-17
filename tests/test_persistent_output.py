@@ -519,8 +519,72 @@ class TestPersistirOutputFinal:
         tabla.update.assert_called_once()
         payload = tabla.update.call_args[0][0]
         assert payload["status"] == "completed"
+        assert "error_msg" not in payload
         tabla.update.return_value.eq.assert_any_call("id", extraction_uuid)
         tabla.update.return_value.eq.return_value.eq.assert_any_call("drogueria_id", "drogueria-1")
+
+
+class TestPersistirOutputFinalConAdvertencias:
+    """Una comparativa con bloques que no se pudieron extraer queda en 'partial' con
+    las advertencias en error_msg (comparativas-agente-formatos, tarea 0.4)."""
+
+    @pytest.mark.asyncio
+    async def test_advertencias_dejan_la_extraccion_en_partial_con_error_msg(
+        self, mock_supabase_client_update, tmp_path
+    ):
+        mock, extraction_uuid = mock_supabase_client_update
+        csv_path = tmp_path / "resultado.csv"
+        csv_path.touch()
+
+        resultado = await persistent_output.persistir_output_final(
+            extraction_id=UUID(extraction_uuid),
+            session_id=None,
+            doc_type="comparativa",
+            rows=[{"dato": "valor"}],
+            csv_path=csv_path,
+            client_id="cliente_a",
+            source_filename="doc.pdf",
+            source_sha256="k" * 64,
+            drogueria_id="drogueria-1",
+            advertencias=[
+                "No se pudo extraer el bloque 2 de 3.",
+                "No se pudo extraer el bloque 3 de 3.",
+            ],
+        )
+
+        assert str(resultado) == extraction_uuid
+        payload = mock.table.return_value.update.call_args[0][0]
+        assert payload["status"] == "partial"
+        assert payload["error_msg"] == (
+            "Extracción incompleta. No se pudo extraer el bloque 2 de 3. "
+            "No se pudo extraer el bloque 3 de 3."
+        )
+        assert payload["row_count"] == 1
+
+    @pytest.mark.asyncio
+    async def test_lista_de_advertencias_vacia_deja_completed(
+        self, mock_supabase_client_update, tmp_path
+    ):
+        mock, extraction_uuid = mock_supabase_client_update
+        csv_path = tmp_path / "resultado.csv"
+        csv_path.touch()
+
+        await persistent_output.persistir_output_final(
+            extraction_id=UUID(extraction_uuid),
+            session_id=None,
+            doc_type="licitacion",
+            rows=[{"dato": "valor"}],
+            csv_path=csv_path,
+            client_id="cliente_a",
+            source_filename="doc.pdf",
+            source_sha256="l" * 64,
+            drogueria_id="drogueria-1",
+            advertencias=[],
+        )
+
+        payload = mock.table.return_value.update.call_args[0][0]
+        assert payload["status"] == "completed"
+        assert "error_msg" not in payload
 
 
 # ---------------------------------------------------------------------------

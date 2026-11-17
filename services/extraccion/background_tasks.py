@@ -31,7 +31,11 @@ from uuid import UUID
 from fastapi import BackgroundTasks
 
 from services.extraccion.persistent_chunking import cerrar_sesion
-from services.extraccion.persistent_output import marcar_extraccion_fallida, persistir_output_final
+from services.extraccion.persistent_output import (
+    marcar_extraccion_fallida,
+    mensaje_extraccion_incompleta,
+    persistir_output_final,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +56,7 @@ async def _retry_persist(
     drogueria_id: str,
     licitacion_id: str | None = None,
     grupo_id: str | None = None,
+    advertencias: list[str] | None = None,
     attempt: int = 0,
     max_attempts: int = _MAX_ATTEMPTS,
 ) -> None:
@@ -75,6 +80,8 @@ async def _retry_persist(
         client_id:       Identificador del cliente.
         source_filename: Nombre del archivo original.
         source_sha256:   SHA256 del archivo original.
+        advertencias:    Partes que el robot no pudo extraer; con alguna, la fila y la
+                          sesion quedan en 'partial'.
         attempt:         Numero de intento actual (base 0, uso interno).
         max_attempts:    Maximo de intentos permitidos.
     """
@@ -92,6 +99,7 @@ async def _retry_persist(
                 drogueria_id=drogueria_id,
                 licitacion_id=licitacion_id,
                 grupo_id=grupo_id,
+                advertencias=advertencias,
             ),
             timeout=60.0,
         )
@@ -106,7 +114,14 @@ async def _retry_persist(
                 session_id,
             )
             if session_id is not None:
-                await cerrar_sesion(session_id=session_id, status="completed")
+                if advertencias:
+                    await cerrar_sesion(
+                        session_id=session_id,
+                        status="partial",
+                        error_msg=mensaje_extraccion_incompleta(advertencias),
+                    )
+                else:
+                    await cerrar_sesion(session_id=session_id, status="completed")
             return
 
         # persistir_output_final retorno None sin exception (error interno logueado ahi)
@@ -172,6 +187,7 @@ async def _retry_persist(
             drogueria_id=drogueria_id,
             licitacion_id=licitacion_id,
             grupo_id=grupo_id,
+            advertencias=advertencias,
             attempt=siguiente_intento,
             max_attempts=max_attempts,
         )
@@ -191,6 +207,7 @@ async def schedule_persist_output(
     drogueria_id: str,
     licitacion_id: str | None = None,
     grupo_id: str | None = None,
+    advertencias: list[str] | None = None,
 ) -> None:
     """
     Registra la persistencia del resultado final como BackgroundTask de FastAPI.
@@ -232,6 +249,7 @@ async def schedule_persist_output(
         drogueria_id=drogueria_id,
         licitacion_id=licitacion_id,
         grupo_id=grupo_id,
+        advertencias=advertencias,
         attempt=0,
         max_attempts=_MAX_ATTEMPTS,
     )

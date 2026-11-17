@@ -352,14 +352,17 @@ async def _procesar_documento_background(
                 _latir_periodicamente(extraction_id=extraction_id, drogueria_id=drogueria_id)
             )
 
+        advertencias: list[str] = []
         async with _GEMINI_SEMAPHORE:
             if tipo == "comparativas":
-                csv_generado = await asyncio.to_thread(
+                resultado_comparativa = await asyncio.to_thread(
                     procesar_comparativa, destino, nombre_original,
                     session_id=session_id,
                     drogueria_id=drogueria_id,
                     instrucciones_extra=instrucciones_prompt,
                 )
+                csv_generado = resultado_comparativa.csv_path
+                advertencias = resultado_comparativa.advertencias
             elif tipo == "ordenes":
                 csv_generado = await asyncio.to_thread(
                     procesar_orden_compra, destino, nombre_original,
@@ -403,6 +406,7 @@ async def _procesar_documento_background(
             drogueria_id=drogueria_id,
             licitacion_id=licitacion_id,
             grupo_id=grupo_id,
+            advertencias=advertencias,
         )
         await persist_bg()
 

@@ -588,7 +588,7 @@ CREATE TABLE extraction_results (
 COMMENT ON COLUMN extraction_results.validado IS 'FALSE = extracción cruda sin revisar. TRUE = un humano validó y los datos se materializaron en las tablas de negocio (items_proceso / comparativas / ordenes_compra).';
 COMMENT ON COLUMN extraction_results.archivo_path IS 'El documento original. Los datos documentales viven acá, NO en las tablas de negocio.';
 COMMENT ON COLUMN extraction_results.grupo_id IS 'NULL = extracción suelta (caso normal). No NULL = esta fila es una parte de un documento repartido en varios archivos; todas las filas con el mismo grupo_id se validan juntas y producen UNA sola orden_compra (design.md D13). Agregada en 0025.';
-COMMENT ON COLUMN extraction_results.error_msg IS 'Mensaje de error legible (español) cuando status=''failed''. NULL en cualquier otro estado. Agregada en 0028 (procesamiento asíncrono).';
+COMMENT ON COLUMN extraction_results.error_msg IS 'Mensaje legible (español): el error cuando status=''failed'', o las partes que no se pudieron extraer cuando status=''partial''. NULL en cualquier otro estado. Agregada en 0028 (procesamiento asíncrono); uso en partial desde 0047.';
 
 CREATE TABLE chunk_results (
     id              UUID            NOT NULL DEFAULT gen_random_uuid(),
