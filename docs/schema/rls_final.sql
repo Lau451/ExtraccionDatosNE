@@ -283,6 +283,7 @@ CREATE POLICY ps_upd ON processing_sessions FOR UPDATE USING ((select get_rol())
 CREATE POLICY ps_del ON processing_sessions FOR DELETE USING ((select es_superadmin()));
 
 ALTER TABLE extraction_results ENABLE ROW LEVEL SECURITY;
+-- resultado_path (0048) queda cubierta por estas políticas por fila; no hay permisos por columna.
 CREATE POLICY er_sel ON extraction_results FOR SELECT USING ((select mismo_tenant(drogueria_id)));
 CREATE POLICY er_ins ON extraction_results FOR INSERT WITH CHECK ((select get_rol()) IN ('admin','gerencia','lider_comercial','comercial','compras') AND (select mismo_tenant(drogueria_id)));
 CREATE POLICY er_upd ON extraction_results FOR UPDATE USING ((select get_rol()) IN ('admin','gerencia','lider_comercial','comercial','compras') AND (select mismo_tenant(drogueria_id))) WITH CHECK ((select get_rol()) IN ('admin','gerencia','lider_comercial','comercial','compras') AND (select mismo_tenant(drogueria_id)));

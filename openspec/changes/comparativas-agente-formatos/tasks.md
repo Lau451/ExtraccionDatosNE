@@ -59,7 +59,9 @@
       línea de base 73/79), Muni Rivadavia c1449 258/258 (100 %), 51 s en total (antes ~220 s). La
       primera corrida dio 0/258 en Rivadavia: sin número de renglón en el documento, el modelo puso la
       descripción; `_numero_de_renglon` deja solo números de ítem y el resto se numera por posición.
-- [ ] 0.7 Migración: `extraction_results.resultado_path` (+ `.down.sql`, esquema y RLS en `docs/schema/`).
+- [x] 0.7 Migración: `extraction_results.resultado_path` (+ `.down.sql`, esquema y RLS en `docs/schema/`).
+      `0048_extraction_results_resultado_path`: columna `TEXT NULL`; RLS sin cambios (políticas por fila).
+      Falta aplicarla en Supabase.
 - [ ] 0.8 Test + cambio: guardar el JSON de resultado completo con advertencias
       (`persistent_output.py`).
 - [ ] 0.9 Test + cambio: sacar `_filtrar_top_3_por_renglon` del extractor; el CSV lleva todas las

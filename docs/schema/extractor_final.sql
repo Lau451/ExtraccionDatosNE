@@ -570,6 +570,7 @@ CREATE TABLE extraction_results (
     source_sha256           TEXT            NOT NULL,
     row_count               INTEGER         NOT NULL DEFAULT 0,
     csv_disk_path           TEXT            NULL,
+    resultado_path          TEXT            NULL,
     archivo_path            TEXT            NULL,
     status                  TEXT            NOT NULL DEFAULT 'completed',
     error_msg               TEXT            NULL,
@@ -589,6 +590,7 @@ COMMENT ON COLUMN extraction_results.validado IS 'FALSE = extracción cruda sin 
 COMMENT ON COLUMN extraction_results.archivo_path IS 'El documento original. Los datos documentales viven acá, NO en las tablas de negocio.';
 COMMENT ON COLUMN extraction_results.grupo_id IS 'NULL = extracción suelta (caso normal). No NULL = esta fila es una parte de un documento repartido en varios archivos; todas las filas con el mismo grupo_id se validan juntas y producen UNA sola orden_compra (design.md D13). Agregada en 0025.';
 COMMENT ON COLUMN extraction_results.error_msg IS 'Mensaje legible (español): el error cuando status=''failed'', o las partes que no se pudieron extraer cuando status=''partial''. NULL en cualquier otro estado. Agregada en 0028 (procesamiento asíncrono); uso en partial desde 0047.';
+COMMENT ON COLUMN extraction_results.resultado_path IS 'Ruta al JSON en disco (junto al CSV) con el resultado completo: todas las ofertas y las advertencias. NULL si el tipo de documento no lo genera o la extracción es anterior a 0048. Agregada en 0048.';
 
 CREATE TABLE chunk_results (
     id              UUID            NOT NULL DEFAULT gen_random_uuid(),
