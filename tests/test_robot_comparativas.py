@@ -5,7 +5,7 @@ Cubre:
   - NoProvidersDetectedError
   - _limpiar_precio
   - _comprimir_markdown
-  - _filtrar_top_3_por_renglon
+  - _filas_csv
   - _split_markdown_chunks
   - _llamar_gemini_json
   - _extraer_comparativa
@@ -24,7 +24,7 @@ from services.extraccion.robot_comparativas import (
     NoProvidersDetectedError,
     _limpiar_precio,
     _comprimir_markdown,
-    _filtrar_top_3_por_renglon,
+    _filas_csv,
     _split_markdown_chunks,
     _llamar_gemini_json,
     _extraer_comparativa,
@@ -127,7 +127,7 @@ def test_comprimir_reduce_el_tamano():
 
 
 # =============================
-# _filtrar_top_3_por_renglon
+# _filas_csv
 # =============================
 
 def _renglones(*items: dict) -> dict:
@@ -145,15 +145,15 @@ def _item(renglon, **precios) -> dict:
     }
 
 
-def test_filtrar_devuelve_maximo_3_por_renglon():
+def test_filtrar_devuelve_todas_las_ofertas_del_renglon():
     data = _renglones(_item(1, A="10.00", B="20.00", C="30.00", D="40.00"))
-    rows = _filtrar_top_3_por_renglon(data, "CLI")
-    assert len([r for r in rows if r["renglon"] == 1]) == 3
+    rows = _filas_csv(data, "CLI")
+    assert len([r for r in rows if r["renglon"] == 1]) == 4
 
 
 def test_filtrar_ordena_por_precio_ascendente():
     data = _renglones(_item(1, Caro="100.00", Barato="10.00", Medio="50.00"))
-    rows = _filtrar_top_3_por_renglon(data, "CLI")
+    rows = _filas_csv(data, "CLI")
     precios = [float(r["precio"]) for r in rows]
     assert precios == sorted(precios)
     assert precios[0] == 10.0
@@ -169,7 +169,7 @@ def test_filtrar_omite_proveedores_sin_precio():
             "No cotiza":  {"precio": "no cotiza", "marca": ""},
         },
     })
-    rows = _filtrar_top_3_por_renglon(data, "CLI")
+    rows = _filas_csv(data, "CLI")
     proveedores = [r["proveedor"] for r in rows]
     assert "Sin precio" not in proveedores
     assert "No cotiza" not in proveedores
@@ -185,7 +185,7 @@ def test_filtrar_omite_renglon_sin_ningun_precio_valido():
             "B": {"precio": "-", "marca": ""},
         },
     })
-    rows = _filtrar_top_3_por_renglon(data, "CLI")
+    rows = _filas_csv(data, "CLI")
     assert rows == []
 
 
@@ -195,7 +195,7 @@ def test_filtrar_genera_renglon_incremental_si_falta_el_campo():
         "descripcion": "Sin número",
         "proveedores_precios": {"A": {"precio": "5.00", "marca": ""}},
     })
-    rows = _filtrar_top_3_por_renglon(data, "CLI")
+    rows = _filas_csv(data, "CLI")
     assert len(rows) == 1
     assert rows[0]["renglon"] == 1
 
@@ -206,7 +206,7 @@ def test_filtrar_soporta_formato_legacy_precio_string():
         "descripcion": "Producto",
         "proveedores_precios": {"A": "15.00", "B": "25.00"},
     })
-    rows = _filtrar_top_3_por_renglon(data, "CLI")
+    rows = _filas_csv(data, "CLI")
     assert len(rows) == 2
     assert rows[0]["precio"] == "15.00"
 
@@ -219,7 +219,7 @@ def test_filtrar_incluye_marca_del_proveedor():
             "Farmex": {"precio": "12.00", "marca": "BAYER"},
         },
     })
-    rows = _filtrar_top_3_por_renglon(data, "CLI")
+    rows = _filas_csv(data, "CLI")
     assert rows[0]["marca"] == "BAYER"
 
 
@@ -231,7 +231,7 @@ def test_filtrar_sanitiza_punto_y_coma_en_todos_los_campos():
             "Prov;A": {"precio": "10.00", "marca": "Mar;ca"},
         },
     })
-    rows = _filtrar_top_3_por_renglon(data, "CLI;A")
+    rows = _filas_csv(data, "CLI;A")
     for campo in ("proveedor", "marca", "cliente"):
         assert ";" not in rows[0][campo]
 
@@ -241,13 +241,13 @@ def test_filtrar_multiples_renglones_independientes():
         _item(1, A="10.00", B="20.00"),
         _item(2, A="30.00"),
     )
-    rows = _filtrar_top_3_por_renglon(data, "CLI")
+    rows = _filas_csv(data, "CLI")
     assert len([r for r in rows if r["renglon"] == 1]) == 2
     assert len([r for r in rows if r["renglon"] == 2]) == 1
 
 
 def test_filtrar_sin_renglones_retorna_lista_vacia():
-    rows = _filtrar_top_3_por_renglon({"renglones": []}, "CLI")
+    rows = _filas_csv({"renglones": []}, "CLI")
     assert rows == []
 
 

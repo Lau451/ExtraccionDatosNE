@@ -11,8 +11,10 @@ openspec/changes/comparativas-agente-formatos). Every supported file at the top
 level of that folder is processed one at a time with real Gemini calls. Output:
 
     <ref>/linea_base/<YYYYmmdd-HHMMSS>/
-        <stem>.completo.csv   every offer the extractor read (renglon;proveedor;marca;precio)
-        <stem>.top3.csv       the CSV the current pipeline produces
+        <stem>.completo.csv   every offer the extractor read (renglon;proveedor;marca;precio),
+                              from the full-result JSON, in reading order
+        <stem>.top3.csv       the 3 cheapest offers per renglon of the pipeline CSV, the
+                              cut the pipeline itself made before task 0.9
         markdown/<stem>.md    parser output, for debugging
         resumen.json          status, duration and counts per file
     <ref>/esperado/<stem>.csv draft of the expected result, copied from the full result
@@ -21,7 +23,8 @@ level of that folder is processed one at a time with real Gemini calls. Output:
 The originals are copied before processing and are never moved or modified.
 Nothing is written to Supabase or to the configured OUTPUT_BASE_DIR. The pipeline's
 intermediate files go to a short temporary directory: nested under the reference
-folder, long file names exceed the Windows 260-character path limit.
+folder, long file names exceed the Windows 260-character path limit. The full-result
+JSON stays there too.
 """
 
 from __future__ import annotations
@@ -44,46 +47,35 @@ CAMPOS = ["renglon", "proveedor", "marca", "precio"]
 # Windows path limit for long names. Only the name handed to the pipeline is cut.
 MAX_STEM = 60
 
-# (copy of the file, original name, work dir) -> (full extractor data, top-3 CSV path)
-Procesar = Callable[[Path, str, Path], tuple[dict, Path]]
+# (copy of the file, original name, work dir) -> (full-result JSON path, pipeline CSV path)
+Procesar = Callable[[Path, str, Path], tuple[Path, Path]]
 
 
-def filas_completas(all_data: dict) -> list[dict]:
-    """Flatten the extractor result into one row per offer, without the top-3 cut.
+def filas_de_resultado(resultado_path: Path) -> list[dict]:
+    """Every offer of the extractor's full-result JSON, in reading order."""
+    with open(resultado_path, encoding="utf-8") as f:
+        ofertas = json.load(f)["ofertas"]
+    return [{campo: oferta[campo] for campo in CAMPOS} for oferta in ofertas]
 
-    Mirrors _filtrar_top_3_por_renglon: duplicate renglones keep the first value
-    per provider, and offers without a valid price are dropped.
+
+def top3_por_renglon(filas: list[dict]) -> list[dict]:
+    """The 3 cheapest rows of each renglon, renglones in first-seen order.
+
+    The cut the extractor made before task 0.9 (equal prices keep the input order),
+    kept here so `medir_comparativas --variante top3` measures the same thing.
     """
-    from services.extraccion.robot_comparativas import _limpiar_precio  # noqa: PLC0415
-
     por_renglon: dict = {}
-    for idx, renglon_data in enumerate(all_data.get("renglones", []), start=1):
-        renglon = str(renglon_data.get("renglon", "")).strip() or str(idx)
-        proveedores = por_renglon.setdefault(renglon, {})
-        for proveedor, datos in (renglon_data.get("proveedores_precios") or {}).items():
-            proveedores.setdefault(proveedor, datos)
-
-    filas = []
-    for renglon, proveedores in por_renglon.items():
-        for proveedor, datos in proveedores.items():
-            if isinstance(datos, dict):
-                precio_raw, marca = datos.get("precio", ""), datos.get("marca", "")
-            else:
-                precio_raw, marca = datos, ""
-            precio = _limpiar_precio(str(precio_raw))
-            if not precio:
-                continue
-            filas.append({
-                "renglon": renglon,
-                "proveedor": str(proveedor).replace(";", "").strip() or "sin proveedor",
-                "marca": str(marca).replace(";", "").strip() or "sin marca",
-                "precio": precio,
-            })
-    return filas
+    for fila in filas:
+        por_renglon.setdefault(fila["renglon"], []).append(fila)
+    return [
+        fila
+        for ofertas in por_renglon.values()
+        for fila in sorted(ofertas, key=lambda f: float(f["precio"]))[:3]
+    ]
 
 
-def _procesar_real(copia: Path, nombre_original: str, trabajo: Path) -> tuple[dict, Path]:
-    """Run the production pipeline on a copy, capturing the data before the top-3 cut."""
+def _procesar_real(copia: Path, nombre_original: str, trabajo: Path) -> tuple[Path, Path]:
+    """Run the production pipeline on a copy; its output stays in the work dir."""
     os.environ["OUTPUT_BASE_DIR"] = str(trabajo / "salida")
     from services.extraccion import robot_comparativas as rc  # noqa: PLC0415
     from services.extraccion import config  # noqa: PLC0415
@@ -92,24 +84,15 @@ def _procesar_real(copia: Path, nombre_original: str, trabajo: Path) -> tuple[di
     rc.COMPARATIVAS_OUTPUT_BASE = trabajo / "salida" / "comparativas"
     config.COMPARATIVAS_OUTPUT_BASE = rc.COMPARATIVAS_OUTPUT_BASE
     rc.DATA_DIR = trabajo / "markdown"
-    capturado: dict = {}
-    filtro_original = rc._filtrar_top_3_por_renglon
-
-    def capturar(all_data: dict, cliente: str) -> list[dict]:
-        capturado["data"] = all_data
-        return filtro_original(all_data, cliente)
-
-    rc._filtrar_top_3_por_renglon = capturar
-    try:
-        csv_top3 = rc.procesar_comparativa(copia, nombre_original).csv_path
-    finally:
-        rc._filtrar_top_3_por_renglon = filtro_original
-    return capturado["data"], csv_top3
+    resultado = rc.procesar_comparativa(copia, nombre_original)
+    if resultado.resultado_path is None:
+        raise RuntimeError("El extractor no pudo escribir el JSON de resultado completo.")
+    return resultado.resultado_path, resultado.csv_path
 
 
-def _escribir_filas(path: Path, filas: list[dict]) -> None:
+def _escribir_filas(path: Path, filas: list[dict], campos: list[str] = CAMPOS) -> None:
     with open(path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=CAMPOS, delimiter=";")
+        writer = csv.DictWriter(f, fieldnames=campos, delimiter=";")
         writer.writeheader()
         writer.writerows(filas)
 
@@ -151,7 +134,12 @@ def correr(ref_dir: Path, procesar: Optional[Procesar] = None,
             copia = trabajo / f"original{original.suffix.lower()}"
             shutil.copy2(original, copia)
             try:
-                data, csv_top3 = procesar(copia, nombre_pipeline, trabajo)
+                resultado_path, csv_pipeline = procesar(copia, nombre_pipeline, trabajo)
+                filas = filas_de_resultado(resultado_path)
+                with open(csv_pipeline, encoding="utf-8", newline="") as f:
+                    lector = csv.DictReader(f, delimiter=";")
+                    filas_top3 = top3_por_renglon(list(lector))
+                    campos_top3 = list(lector.fieldnames or [])
             except Exception as exc:  # noqa: BLE001 - one bad file must not stop the run
                 resultados.append({
                     "archivo": original.name, "estado": "error",
@@ -162,24 +150,20 @@ def correr(ref_dir: Path, procesar: Optional[Procesar] = None,
                 print(f"    error: {type(exc).__name__}: {exc}", flush=True)
                 continue
 
-            top3 = run_dir / f"{stem}.top3.csv"
-            shutil.copy2(csv_top3, top3)
+            _escribir_filas(run_dir / f"{stem}.top3.csv", filas_top3, campos_top3)
             for md in (trabajo / "markdown").rglob("*.md"):
                 shutil.copy2(md, run_dir / "markdown" / f"{stem}.md")
 
-        filas = filas_completas(data)
         completo = run_dir / f"{stem}.completo.csv"
         _escribir_filas(completo, filas)
         esperado = esperado_dir / f"{stem}.csv"
         if not esperado.exists():
             shutil.copy2(completo, esperado)
 
-        with open(top3, encoding="utf-8", newline="") as f:
-            ofertas_top3 = sum(1 for _ in csv.DictReader(f, delimiter=";"))
         resultados.append({
             "archivo": original.name, "estado": "ok",
             "renglones": len({f["renglon"] for f in filas}),
-            "ofertas": len(filas), "ofertas_top3": ofertas_top3,
+            "ofertas": len(filas), "ofertas_top3": len(filas_top3),
             "segundos": round(time.monotonic() - inicio, 1),
             **_anotar_nombre(original.name, nombre_pipeline),
         })

@@ -73,8 +73,16 @@
       puede escribir se registra el error y la extracción sigue igual, sin `resultado_path`.
       El CSV sigue con el top 3 hasta 0.9. `linea_base_comparativas.py` no cambia: el JSON queda
       en su carpeta temporal.
-- [ ] 0.9 Test + cambio: sacar `_filtrar_top_3_por_renglon` del extractor; el CSV lleva todas las
+- [x] 0.9 Test + cambio: sacar `_filtrar_top_3_por_renglon` del extractor; el CSV lleva todas las
       ofertas ordenadas por renglón y precio (DEC-3).
+      `_filas_csv` reemplaza al filtro: todas las ofertas de `_ofertas_con_precio` (mismas columnas
+      y limpieza), renglones en el orden del documento (números como "12", "3.1" o "12-A" no se
+      ordenan bien como texto ni como número) y, dentro de cada renglón, por precio ascendente
+      (empates en orden de lectura). Sin ofertas válidas falla con `json.JSONDecodeError`
+      "No offer with a valid price in the document". `linea_base_comparativas.py` ya no reemplaza el
+      filtro: arma `.completo.csv` desde el JSON de resultado y `.top3.csv` con el mismo corte de
+      antes sobre el CSV del pipeline, con el mismo formato.
+      Hasta que esté 0.10 la pantalla de validación muestra todas las ofertas: 0.9 y 0.10 salen juntas.
 - [ ] 0.10 Test + cambio en `presupuestacion/extraccion`: `GET /extracciones/{id}/filas` y la
        materialización aplican el top 3 por renglón sobre todas las ofertas; confirmar que
        `_computar_posiciones` sigue correcto (PA-1, opción B).

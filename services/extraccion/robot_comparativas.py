@@ -7,15 +7,16 @@ Extracts price comparison documents using Gemini with two chunking strategies:
     1. Split PDF into overlapping page-range chunks (_PAGE_CHUNK_SIZE pages,
        _PAGE_OVERLAP overlap) using pypdf.
     2. Parse each chunk to Markdown via docling, compress, call Gemini per chunk.
-    3. Merge results grouping providers by renglon number before top-3 filter.
+    3. Merge results grouping providers by renglon number.
 
   Other formats / small PDFs (markdown > _CHUNK_THRESHOLD chars):
     1. Parse document to Markdown, compress to reduce tokens.
     2. If small: single Gemini call. If large: split into markdown chunks of
        _CHUNK_SIZE renglones each, call Gemini per chunk, merge results.
 
-  3. Write every offer with a valid price and the warnings to a JSON next to the CSV.
-  4. Filter: Keep only top 3 providers per renglon (Python, no API call).
+  3. Write every offer with a valid price to the CSV, by renglon and price (Python,
+     no API call; the top 3 per renglon is applied in presupuestacion, DEC-3).
+  4. Write the same offers and the warnings to a JSON next to the CSV.
 
 Public API (signature unchanged from prior version):
   procesar_comparativa(ruta_archivo, nombre_original) -> ResultadoComparativa
@@ -975,11 +976,13 @@ def _ofertas_con_precio(all_data: dict) -> list[dict]:
     return ofertas
 
 
-def _filtrar_top_3_por_renglon(all_data: dict, cliente: str) -> list[dict]:
-    """Filter extracted data to keep only top 3 providers per renglon by price.
+def _filas_csv(all_data: dict, cliente: str) -> list[dict]:
+    """CSV rows: every offer of _ofertas_con_precio, sorted by renglon and price.
 
-    Takes the offers of _ofertas_con_precio, sorts each renglon by price and
-    keeps the top 3.
+    Renglones keep the order they first appear in the document (item numbers such
+    as "12", "3.1" or "12-A" do not sort as text or as numbers). Within a renglon
+    offers go by ascending price; equal prices keep the reading order. No offer is
+    left out: how many to show or use is decided in presupuestacion (DEC-3).
 
     Args:
         all_data: Dict with "proveedores" and "renglones" keys.
@@ -987,8 +990,7 @@ def _filtrar_top_3_por_renglon(all_data: dict, cliente: str) -> list[dict]:
 
     Returns:
         List of row dicts with keys: renglon, proveedor, marca,
-        precio, cliente — ready for csv.DictWriter. At most 3 rows
-        per renglon, ordered by ascending price.
+        precio, cliente — ready for csv.DictWriter.
     """
     cliente_clean = str(cliente).replace(";", "")
 
@@ -997,19 +999,11 @@ def _filtrar_top_3_por_renglon(all_data: dict, cliente: str) -> list[dict]:
         por_renglon.setdefault(oferta["renglon"], []).append(oferta)
 
     rows: list[dict] = []
+    for ofertas in por_renglon.values():
+        ofertas_por_precio = sorted(ofertas, key=lambda o: float(o["precio"]))
+        rows.extend({**oferta, "cliente": cliente_clean} for oferta in ofertas_por_precio)
 
-    for renglon, ofertas in por_renglon.items():
-        top_3 = sorted(ofertas, key=lambda o: float(o["precio"]))[:3]
-
-        logger.debug("Renglon %s: top 3 providers %s", renglon, [o["proveedor"] for o in top_3])
-
-        rows.extend({**oferta, "cliente": cliente_clean} for oferta in top_3)
-
-    logger.info(
-        "Filter: %d rows after top-3-per-renglon filter for cliente '%s'",
-        len(rows),
-        cliente,
-    )
+    logger.info("CSV rows: %d offers in %d renglones for cliente '%s'", len(rows), len(por_renglon), cliente)
     return rows
 
 
@@ -1029,8 +1023,8 @@ def _escribir_resultado_json(
 ) -> Optional[Path]:
     """Write the full extraction result next to the CSV (same folder and name, .json).
 
-    Unlike the CSV it keeps every offer with a valid price, not only the top 3
-    (DEC-3), plus the warnings. UTF-8, without ASCII escapes:
+    Keeps every offer with a valid price, as the CSV does (DEC-3), plus the
+    warnings. UTF-8, without ASCII escapes:
 
         {"version": 1, "tipo_documento": "comparativa",
          "archivo": <original filename>, "cliente": <cliente>,
@@ -1038,7 +1032,8 @@ def _escribir_resultado_json(
          "advertencias": [<parts that could not be extracted>],
          "ofertas": [{"renglon": "1", "proveedor": ..., "marca": ..., "precio": "12.50"}]}
 
-    "ofertas" come from _ofertas_con_precio, in reading order; renglon is a string.
+    "ofertas" come from _ofertas_con_precio, in reading order (not sorted by price
+    like the CSV); renglon is a string.
 
     A write error is logged and returns None: the CSV is still the extraction's
     output, so losing the JSON must not fail it.
@@ -1077,7 +1072,7 @@ def _escribir_csv(rows: list[dict], nombre_base: str, cliente: str) -> Path:
     Applies nombre_unico() to avoid filename collisions.
 
     Args:
-        rows: List of row dicts from _filtrar_top_3_por_renglon().
+        rows: List of row dicts from _filas_csv().
         nombre_base: Stem of the original filename (no extension).
         cliente: Client identifier used to select the output subdirectory.
 
@@ -1158,7 +1153,9 @@ def procesar_comparativa(
       2. Compress Markdown to reduce tokens.
       3. Extract cliente from filename via obtener_cliente().
       4. Unified extraction: _extraer_comparativa() in 1 Gemini call.
-      5. Filter: _filtrar_top_3_por_renglon() keeps top 3 per item (Python, no API).
+      5. Rows: _filas_csv() keeps every offer with a valid price, by renglon
+         (document order) and ascending price (Python, no API). No top 3 here:
+         presupuestacion applies it (DEC-3).
       6. Write CSV to output directory, and the full-result JSON next to it.
       7. Move original file to Procesados/ directory.
 
@@ -1178,7 +1175,8 @@ def procesar_comparativa(
 
     Raises:
         NoProvidersDetectedError: If no providers are detected.
-        json.JSONDecodeError: If Gemini returns unparseable JSON after retries.
+        json.JSONDecodeError: If Gemini returns unparseable JSON after retries,
+            or no offer with a valid price is left.
         UnsupportedFormatError: If the file extension is not supported by
             the parser router.
         ParserError: If document parsing fails at the format layer.
@@ -1245,12 +1243,12 @@ def procesar_comparativa(
             0,
         )
 
-    # 4. Filter: keep only top 3 per renglon (Python, no API call)
-    rows = _filtrar_top_3_por_renglon(all_data, cliente)
+    # 4. Rows: every offer with a valid price, by renglon and price (Python, no API call)
+    rows = _filas_csv(all_data, cliente)
 
     if not rows:
         raise json.JSONDecodeError(
-            "No valid data after filtering top 3 per item",
+            "No offer with a valid price in the document",
             "",
             0,
         )

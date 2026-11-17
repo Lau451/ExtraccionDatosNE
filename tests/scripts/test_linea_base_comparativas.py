@@ -17,38 +17,38 @@ def _leer_csv(path: Path) -> list[dict]:
         return list(csv.DictReader(f, delimiter=";"))
 
 
-def _all_data(n_proveedores: int = 5) -> dict:
-    return {
-        "proveedores": [f"P{i}" for i in range(n_proveedores)],
-        "renglones": [
-            {
-                "renglon": "1",
-                "proveedores_precios": {
-                    f"P{i}": {"precio": f"{100 - i},50", "marca": f"M{i}"}
-                    for i in range(n_proveedores)
-                },
-            }
-        ],
-    }
+def _ofertas(n_proveedores: int = 5) -> list[dict]:
+    """Offers of renglon 1 in reading order, the most expensive first."""
+    return [
+        {"renglon": "1", "proveedor": f"P{i}", "marca": f"M{i}", "precio": f"{100 - i}.50"}
+        for i in range(n_proveedores)
+    ]
 
 
-def _fake_procesar(datos_por_archivo: dict):
-    """Fake extractor: returns preset data, or raises when the value is an exception."""
+def _fake_procesar(ofertas_por_archivo: dict):
+    """Fake extractor: writes the full-result JSON and the pipeline CSV (every offer,
+    cheapest first) into the work dir, or raises when the value is an exception."""
     llamadas = []
 
     def procesar(copia: Path, nombre_original: str, trabajo: Path):
         llamadas.append((copia, nombre_original, trabajo))
-        datos = datos_por_archivo[nombre_original]
-        if isinstance(datos, Exception):
-            raise datos
+        ofertas = ofertas_por_archivo[nombre_original]
+        if isinstance(ofertas, Exception):
+            raise ofertas
         md = trabajo / "markdown" / "Salida" / "docling_output" / "cli" / "x.md"
         md.parent.mkdir(parents=True, exist_ok=True)
         md.write_text("# parsed", encoding="utf-8")
-        top3 = trabajo / "salida" / f"{Path(nombre_original).stem}.csv"
-        top3.parent.mkdir(parents=True, exist_ok=True)
-        top3.write_text("renglon;proveedor;marca;precio;cliente\n1;P4;M4;96.50;x\n", encoding="utf-8")
+        salida = trabajo / "salida" / f"{Path(nombre_original).stem}.csv"
+        salida.parent.mkdir(parents=True, exist_ok=True)
+        with open(salida, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=["renglon", "proveedor", "marca", "precio", "cliente"],
+                                    delimiter=";")
+            writer.writeheader()
+            writer.writerows({**o, "cliente": "x"} for o in sorted(ofertas, key=lambda o: float(o["precio"])))
+        resultado = salida.with_suffix(".json")
+        resultado.write_text(json.dumps({"version": 1, "ofertas": ofertas}), encoding="utf-8")
         copia.unlink()  # the real pipeline moves the file away
-        return datos, top3
+        return resultado, salida
 
     procesar.llamadas = llamadas
     return procesar
@@ -79,37 +79,34 @@ def test_carpeta_inexistente_corta_con_mensaje(monkeypatch, tmp_path, capsys):
 
 
 # ---------------------------------------------------------------------------
-# Full result (no top-3 cut)
+# Full result and top 3
 # ---------------------------------------------------------------------------
 
-def test_filas_completas_conserva_mas_de_tres_proveedores():
-    filas = lb.filas_completas(_all_data(5))
+def test_filas_de_resultado_lee_todas_las_ofertas_del_json(tmp_path):
+    resultado = tmp_path / "r.json"
+    resultado.write_text(json.dumps({"version": 1, "ofertas": [
+        {"renglon": "2", "proveedor": "Droguería Sur", "marca": "sin marca", "precio": "1234.56"},
+        {"renglon": "1", "proveedor": "A", "marca": "X", "precio": "10.00"},
+    ]}, ensure_ascii=False), encoding="utf-8")
 
-    assert [f["proveedor"] for f in filas] == ["P0", "P1", "P2", "P3", "P4"]
-    assert filas[0] == {"renglon": "1", "proveedor": "P0", "marca": "M0", "precio": "100.50"}
-
-
-def test_filas_completas_descarta_precio_invalido_y_marca_vacia_queda_sin_marca():
-    data = {"renglones": [{"renglon": "2", "proveedores_precios": {
-        "A": {"precio": "no cotiza", "marca": "X"},
-        "B": {"precio": "$ 1.234,56", "marca": ""},
-    }}]}
-
-    assert lb.filas_completas(data) == [
-        {"renglon": "2", "proveedor": "B", "marca": "sin marca", "precio": "1234.56"},
+    assert lb.filas_de_resultado(resultado) == [
+        {"renglon": "2", "proveedor": "Droguería Sur", "marca": "sin marca", "precio": "1234.56"},
+        {"renglon": "1", "proveedor": "A", "marca": "X", "precio": "10.00"},
     ]
 
 
-def test_filas_completas_renglon_repetido_conserva_el_primer_valor():
-    data = {"renglones": [
-        {"renglon": "3", "proveedores_precios": {"A": {"precio": "10", "marca": "X"}}},
-        {"renglon": "3", "proveedores_precios": {
-            "A": {"precio": "99", "marca": "Y"}, "B": {"precio": "20", "marca": "Z"}}},
-    ]}
+def test_top3_por_renglon_deja_las_tres_mas_baratas_en_el_orden_de_los_renglones():
+    filas = [
+        {"renglon": "12", "proveedor": "A", "precio": "40.00", "cliente": "x"},
+        {"renglon": "3.1", "proveedor": "A", "precio": "9.00", "cliente": "x"},
+        {"renglon": "12", "proveedor": "B", "precio": "10.00", "cliente": "x"},
+        {"renglon": "12", "proveedor": "C", "precio": "30.00", "cliente": "x"},
+        {"renglon": "12", "proveedor": "D", "precio": "10.00", "cliente": "x"},
+        {"renglon": "12", "proveedor": "E", "precio": "20.00", "cliente": "x"},
+    ]
 
-    assert lb.filas_completas(data) == [
-        {"renglon": "3", "proveedor": "A", "marca": "X", "precio": "10.00"},
-        {"renglon": "3", "proveedor": "B", "marca": "Z", "precio": "20.00"},
+    assert [(f["renglon"], f["proveedor"]) for f in lb.top3_por_renglon(filas)] == [
+        ("12", "B"), ("12", "D"), ("12", "E"), ("3.1", "A"),
     ]
 
 
@@ -119,7 +116,7 @@ def test_filas_completas_renglon_repetido_conserva_el_primer_valor():
 
 def test_corrida_no_toca_originales_y_escribe_salidas(tmp_path):
     (tmp_path / "Comp A.PDF").write_bytes(b"pdf-a")
-    procesar = _fake_procesar({"Comp A.PDF": _all_data(5)})
+    procesar = _fake_procesar({"Comp A.PDF": _ofertas(5)})
 
     run_dir = lb.correr(tmp_path, procesar=procesar, ahora=AHORA)
 
@@ -130,9 +127,59 @@ def test_corrida_no_toca_originales_y_escribe_salidas(tmp_path):
     assert copia.parent != tmp_path and copia.suffix == ".pdf"
     assert tmp_path not in trabajo.parents  # intermediate files stay out of the long OneDrive path
     assert (run_dir / "markdown" / "Comp A.md").read_text(encoding="utf-8") == "# parsed"
-    assert len(_leer_csv(run_dir / "Comp A.completo.csv")) == 5
-    assert len(_leer_csv(run_dir / "Comp A.top3.csv")) == 1
+    assert (run_dir / "Comp A.completo.csv").read_bytes() == (
+        b"renglon;proveedor;marca;precio\r\n"
+        b"1;P0;M0;100.50\r\n1;P1;M1;99.50\r\n1;P2;M2;98.50\r\n1;P3;M3;97.50\r\n1;P4;M4;96.50\r\n"
+    )
+    assert (run_dir / "Comp A.top3.csv").read_bytes() == (
+        b"renglon;proveedor;marca;precio;cliente\r\n"
+        b"1;P4;M4;96.50;x\r\n1;P3;M3;97.50;x\r\n1;P2;M2;98.50;x\r\n"
+    )
     assert _leer_csv(tmp_path / "esperado" / "Comp A.csv") == _leer_csv(run_dir / "Comp A.completo.csv")
+    # The full-result JSON stays in the temporary work dir.
+    assert [p.name for p in tmp_path.rglob("*.json")] == ["resumen.json"]
+
+
+def test_procesar_real_devuelve_el_json_y_el_csv_del_pipeline(monkeypatch, tmp_path):
+    from services.extraccion import config
+    from services.extraccion import robot_comparativas as rc
+
+    monkeypatch.setenv("OUTPUT_BASE_DIR", "sin-cambios")
+    monkeypatch.setattr(rc, "COMPARATIVAS_OUTPUT_BASE", rc.COMPARATIVAS_OUTPUT_BASE)
+    monkeypatch.setattr(config, "COMPARATIVAS_OUTPUT_BASE", config.COMPARATIVAS_OUTPUT_BASE)
+    monkeypatch.setattr(rc, "DATA_DIR", rc.DATA_DIR)
+    llamadas = []
+
+    def procesar_comparativa(copia, nombre_original):
+        llamadas.append((copia, nombre_original, rc.COMPARATIVAS_OUTPUT_BASE))
+        return rc.ResultadoComparativa(csv_path=tmp_path / "c.csv", resultado_path=tmp_path / "c.json")
+
+    monkeypatch.setattr(rc, "procesar_comparativa", procesar_comparativa)
+
+    assert lb._procesar_real(tmp_path / "copia.pdf", "a.pdf", tmp_path) == (
+        tmp_path / "c.json", tmp_path / "c.csv")
+    assert llamadas == [(tmp_path / "copia.pdf", "a.pdf", tmp_path / "salida" / "comparativas")]
+
+
+def test_sin_json_de_resultado_el_archivo_queda_con_error(monkeypatch, tmp_path):
+    from services.extraccion import config
+    from services.extraccion import robot_comparativas as rc
+
+    monkeypatch.setenv("OUTPUT_BASE_DIR", "sin-cambios")
+    monkeypatch.setattr(rc, "COMPARATIVAS_OUTPUT_BASE", rc.COMPARATIVAS_OUTPUT_BASE)
+    monkeypatch.setattr(config, "COMPARATIVAS_OUTPUT_BASE", config.COMPARATIVAS_OUTPUT_BASE)
+    monkeypatch.setattr(rc, "DATA_DIR", rc.DATA_DIR)
+    monkeypatch.setattr(rc, "procesar_comparativa", lambda copia, nombre: rc.ResultadoComparativa(
+        csv_path=tmp_path / "c.csv", resultado_path=None))
+    (tmp_path / "d.pdf").write_bytes(b"x")
+
+    run_dir = lb.correr(tmp_path, ahora=AHORA)
+
+    resumen = json.loads((run_dir / "resumen.json").read_text(encoding="utf-8"))
+    assert resumen["archivos"][0]["estado"] == "error"
+    assert resumen["archivos"][0]["error"] == (
+        "RuntimeError: El extractor no pudo escribir el JSON de resultado completo."
+    )
 
 
 def test_corrida_no_pisa_un_esperado_existente(tmp_path):
@@ -141,7 +188,7 @@ def test_corrida_no_pisa_un_esperado_existente(tmp_path):
     esperado.parent.mkdir()
     esperado.write_text("corregido a mano\n", encoding="utf-8")
 
-    lb.correr(tmp_path, procesar=_fake_procesar({"b.xlsx": _all_data(2)}), ahora=AHORA)
+    lb.correr(tmp_path, procesar=_fake_procesar({"b.xlsx": _ofertas(2)}), ahora=AHORA)
 
     assert esperado.read_text(encoding="utf-8") == "corregido a mano\n"
 
@@ -150,7 +197,7 @@ def test_nombre_largo_se_acorta_para_el_pipeline_y_queda_en_el_resumen(tmp_path)
     largo = "L" * 100 + ".xlsx"
     (tmp_path / largo).write_bytes(b"x")
     corto = "L" * lb.MAX_STEM + ".xlsx"
-    procesar = _fake_procesar({corto: _all_data(2)})
+    procesar = _fake_procesar({corto: _ofertas(2)})
 
     run_dir = lb.correr(tmp_path, procesar=procesar, ahora=AHORA)
 
@@ -163,7 +210,7 @@ def test_nombre_largo_se_acorta_para_el_pipeline_y_queda_en_el_resumen(tmp_path)
 
 def test_nombre_corto_no_se_modifica_ni_se_anota(tmp_path):
     (tmp_path / "c.pdf").write_bytes(b"x")
-    procesar = _fake_procesar({"c.pdf": _all_data(1)})
+    procesar = _fake_procesar({"c.pdf": _ofertas(1)})
 
     run_dir = lb.correr(tmp_path, procesar=procesar, ahora=AHORA)
 
@@ -175,7 +222,7 @@ def test_nombre_corto_no_se_modifica_ni_se_anota(tmp_path):
 def test_corrida_con_nombres_procesa_solo_esos_archivos(tmp_path):
     (tmp_path / "a.pdf").write_bytes(b"x")
     (tmp_path / "b.xlsx").write_bytes(b"x")
-    procesar = _fake_procesar({"b.xlsx": _all_data(2)})
+    procesar = _fake_procesar({"b.xlsx": _ofertas(2)})
 
     run_dir = lb.correr(tmp_path, procesar=procesar, ahora=AHORA, solo=["b.xlsx"])
 
@@ -201,7 +248,7 @@ def test_corrida_registra_errores_y_sigue_con_los_demas(tmp_path):
     (tmp_path / "notas.txt").write_bytes(b"x")
     procesar = _fake_procesar({
         "falla.pdf": ValueError("Gemini cortó la respuesta"),
-        "anda.html": _all_data(3),
+        "anda.html": _ofertas(3),
     })
 
     run_dir = lb.correr(tmp_path, procesar=procesar, ahora=AHORA)
@@ -215,4 +262,4 @@ def test_corrida_registra_errores_y_sigue_con_los_demas(tmp_path):
     assert por_archivo["anda.html"]["estado"] == "ok"
     assert por_archivo["anda.html"]["renglones"] == 1
     assert por_archivo["anda.html"]["ofertas"] == 3
-    assert por_archivo["anda.html"]["ofertas_top3"] == 1
+    assert por_archivo["anda.html"]["ofertas_top3"] == 3

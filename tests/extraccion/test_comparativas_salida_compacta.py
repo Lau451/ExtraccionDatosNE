@@ -86,7 +86,7 @@ def test_renglon_sin_ofertas_queda_con_proveedores_precios_vacio(gemini):
 
     assert resultado["renglones"][0] == {"renglon": "1", "proveedores_precios": {}}
     # As today when nobody quotes: the renglón produces no CSV rows.
-    assert [f["renglon"] for f in rc._filtrar_top_3_por_renglon(resultado, "CLI")] == ["2"]
+    assert [f["renglon"] for f in rc._filas_csv(resultado, "CLI")] == ["2"]
 
 
 def test_config_lleva_schema_temperatura_cero_y_thinking_explicito(gemini):
@@ -197,7 +197,7 @@ def test_overlap_keeps_the_offer_the_first_chunk_did_not_see(gemini):
     gemini.side_effect = lambda _c, contents, **_k: _respuesta(respuestas[contents.rsplit("\n\n", 1)[1]])
     with patch.object(rc, "_split_markdown_chunks", return_value=["c1", "c2"]):
         datos = rc._extraer_comparativa("x" * (rc._CHUNK_THRESHOLD + 1), Path("d.pdf"))
-    filas = rc._filtrar_top_3_por_renglon(datos, "CLI")
+    filas = rc._filas_csv(datos, "CLI")
     assert [(f["renglon"], f["proveedor"], f["precio"]) for f in filas] == [
         ("12", "Sur", "9.50"), ("12", "Farmex", "10.00")]
 
@@ -235,7 +235,7 @@ def test_empty_renglones_are_numbered_by_position_across_chunks(gemini):
     gemini.side_effect = lambda _c, contents, **_k: _respuesta(respuestas[contents.rsplit("\n\n", 1)[1]])
     with patch.object(rc, "_split_markdown_chunks", return_value=["c1", "c2"]):
         datos = rc._extraer_comparativa("x" * (rc._CHUNK_THRESHOLD + 1), Path("d.pdf"))
-    filas = rc._filtrar_top_3_por_renglon(datos, "CLI")
+    filas = rc._filas_csv(datos, "CLI")
     assert [(f["renglon"], f["precio"]) for f in filas] == [(1, "10.00"), (2, "20.00")]
 
 

@@ -1,5 +1,6 @@
 """The comparativa robot writes the full result (every offer with a valid price and the
-warnings) to a JSON next to the CSV (task 0.8 of comparativas-agente-formatos, DEC-3)."""
+warnings) to a JSON next to the CSV (task 0.8 of comparativas-agente-formatos, DEC-3).
+Since 0.9 the CSV holds the same offers, sorted by renglon and price."""
 import csv
 import json
 import logging
@@ -78,13 +79,14 @@ def test_the_json_lives_next_to_the_csv_with_the_same_name(pipeline):
     assert resultado.resultado_path == pipeline["salida_cliente"] / "CLI_comparativa.json"
 
 
-def test_the_csv_still_keeps_the_top_3_per_renglon(pipeline):
+def test_the_csv_keeps_every_offer_by_renglon_and_price(pipeline):
     resultado = rc.procesar_comparativa(pipeline["archivo"], "CLI_comparativa.pdf")
 
     assert [(f["renglon"], f["proveedor"], f["precio"]) for f in _leer_csv(resultado.csv_path)] == [
         ("1", "Prov D", "10.00"),
         ("1", "Prov C", "12.50"),
         ("1", "Prov E", "30.00"),
+        ("1", "Farmex", "1234.56"),
         ("2", "Droguería Sur", "20.00"),
     ]
     assert resultado.advertencias == ["No se pudo extraer el bloque 2 de 3."]
@@ -100,6 +102,6 @@ def test_a_json_write_error_does_not_fail_the_extraction(pipeline, caplog):
 
     assert resultado.resultado_path is None
     assert resultado.csv_path == pipeline["salida_cliente"] / "CLI_comparativa.csv"
-    assert len(_leer_csv(resultado.csv_path)) == 4
+    assert len(_leer_csv(resultado.csv_path)) == 5
     assert resultado.advertencias == ["No se pudo extraer el bloque 2 de 3."]
     assert any("CLI_comparativa.json" in r.getMessage() for r in caplog.records)
