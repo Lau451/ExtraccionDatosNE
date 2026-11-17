@@ -142,6 +142,7 @@ Return ONLY valid JSON:
 
 RULES:
 - "proveedores": every provider in the document, full name. Use "sin proveedor" if a name cannot be determined
+- "renglon": the item number exactly as written in the document ("12", "3.1"). Never put the product description here. If the document has no item numbers, use an empty string ""
 - "p": index of the provider in "proveedores" (0-based)
 - "ofertas": only providers that quote this renglon. Leave out those that don't quote; use an empty list if nobody quotes
 - "marca": brand name only, no catalog codes (PM/C. numbers). Use "sin marca" if no brand is found
@@ -222,6 +223,23 @@ def _llamar_gemini_json(prompt: str, markdown: str) -> dict:
     return _expandir_ofertas(result)
 
 
+# An item number, optionally after a label: "12", "3.1", "12-A", "Renglón 12", "Nº 7", "R12".
+_RE_NUMERO_RENGLON = re.compile(
+    r"^(?:(?:rengl[oó]n|item|ítem|n[°º]|nro\.?|r)\s*)?(\d+(?:[.\-/]\d+)*(?:-?[a-z])?)$",
+    re.IGNORECASE,
+)
+
+
+def _numero_de_renglon(crudo) -> str:
+    """Item number in the model's renglon, or "" when it is not one (e.g. the product
+    description, seen live on documents without item numbers). Empty renglones are
+    numbered by position downstream."""
+    if not isinstance(crudo, str):
+        return crudo
+    coincidencia = _RE_NUMERO_RENGLON.match(crudo.strip())
+    return coincidencia.group(1) if coincidencia else ""
+
+
 def _expandir_ofertas(result: dict) -> dict:
     """Turn one compact model response into the internal shape.
 
@@ -237,10 +255,7 @@ def _expandir_ofertas(result: dict) -> dict:
     proveedores = result.get("proveedores") or []
     renglones = []
     for renglon_data in result.get("renglones") or []:
-        renglon = renglon_data.get("renglon", "")
-        if isinstance(renglon, str):
-            # "12 " and "12" must group as one renglon across overlapping chunks.
-            renglon = renglon.strip()
+        renglon = _numero_de_renglon(renglon_data.get("renglon", ""))
         proveedores_precios: dict = {}
         for oferta in renglon_data.get("ofertas") or []:
             p = oferta.get("p")

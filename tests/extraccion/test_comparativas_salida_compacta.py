@@ -217,3 +217,40 @@ def test_prompt_example_matches_the_schema():
     assert set(ejemplo) == set(rc._RESPONSE_SCHEMA.properties)
     assert set(ejemplo["renglones"][0]) == set(renglon.properties)
     assert set(ejemplo["renglones"][0]["ofertas"][0]) == set(renglon.properties["ofertas"].items.properties)
+
+
+def test_prompt_asks_for_empty_renglon_when_the_document_has_no_item_numbers():
+    """A document without item numbers (Muni Rivadavia c1449) made the model put the
+    product description in "renglon"; the pipeline numbers empty renglones by position."""
+    assert 'If the document has no item numbers, use an empty string ""' in rc._PROMPT_UNIFIED
+
+
+def test_empty_renglones_are_numbered_by_position_across_chunks(gemini):
+    respuestas = {
+        "c1": {"proveedores": ["Farmex"], "renglones": [
+            {"renglon": "", "ofertas": [{"p": 0, "precio": "10", "marca": "A"}]}]},
+        "c2": {"proveedores": ["Farmex"], "renglones": [
+            {"renglon": "", "ofertas": [{"p": 0, "precio": "20", "marca": "B"}]}]},
+    }
+    gemini.side_effect = lambda _c, contents, **_k: _respuesta(respuestas[contents.rsplit("\n\n", 1)[1]])
+    with patch.object(rc, "_split_markdown_chunks", return_value=["c1", "c2"]):
+        datos = rc._extraer_comparativa("x" * (rc._CHUNK_THRESHOLD + 1), Path("d.pdf"))
+    filas = rc._filtrar_top_3_por_renglon(datos, "CLI")
+    assert [(f["renglon"], f["precio"]) for f in filas] == [(1, "10.00"), (2, "20.00")]
+
+
+@pytest.mark.parametrize("crudo, esperado", [
+    ("12", "12"), (" 12 ", "12"), ("3.1", "3.1"), ("12-A", "12-A"), ("1108", "1108"),
+    ("Renglón 12", "12"), ("Item 4", "4"), ("N° 7", "7"), ("Nº 7", "7"), ("R12", "12"),
+    ("ALPRAZOLAM 2 MG COMP.", ""), ("AMIODARONA  150 MG/3ML AMPOLLA", ""),
+    ("PARACETAMOL 500", ""), ("", ""),
+])
+def test_renglon_keeps_only_an_item_number(crudo, esperado):
+    """Live run on Muni Rivadavia c1449 (no item numbers): the model wrote the product
+    description as renglon even when told not to. Anything that is not an item number
+    becomes "" so the pipeline numbers it by position."""
+    datos = rc._expandir_ofertas({
+        "proveedores": ["Farmex"],
+        "renglones": [{"renglon": crudo, "ofertas": [{"p": 0, "precio": "10", "marca": "A"}]}],
+    })
+    assert datos["renglones"][0]["renglon"] == esperado

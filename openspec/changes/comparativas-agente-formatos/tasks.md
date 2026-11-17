@@ -55,6 +55,10 @@
       gemini-2.5-flash: `temperature=0`, `thinking_budget=0`. Fallback gemini-3-flash-preview
       (`fallback_config`): temperatura por defecto y `thinking_level=MINIMAL`, porque en Gemini 3
       bajar la temperatura puede generar bucles (ver PA-4 en `design.md` con las fuentes).
+      Prueba real (2026-11-17, `linea_base/20261117-131710`): Pliego 461-2026 78/79 ofertas (98,7 %;
+      línea de base 73/79), Muni Rivadavia c1449 258/258 (100 %), 51 s en total (antes ~220 s). La
+      primera corrida dio 0/258 en Rivadavia: sin número de renglón en el documento, el modelo puso la
+      descripción; `_numero_de_renglon` deja solo números de ítem y el resto se numera por posición.
 - [ ] 0.7 Migración: `extraction_results.resultado_path` (+ `.down.sql`, esquema y RLS en `docs/schema/`).
 - [ ] 0.8 Test + cambio: guardar el JSON de resultado completo con advertencias
       (`persistent_output.py`).
