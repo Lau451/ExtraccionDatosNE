@@ -110,7 +110,9 @@ export function RecentCard() {
                     navigate({
                       to: '/validar-extraccion/$extractionId',
                       params: { extractionId: doc.id },
-                      search: { rowCount: doc.row_count },
+                      // A comparativa's row_count counts every offer; the screen shows the top 3
+                      // per renglon and paginates, so the size hint must not block it (0.11).
+                      search: { rowCount: doc.document_type === 'comparativa' ? 0 : doc.row_count },
                     })
                   }
                   className="cursor-pointer rounded-md border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1"

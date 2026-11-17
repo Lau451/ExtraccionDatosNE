@@ -132,6 +132,25 @@ describe('RecentCard — acción Validar', () => {
     })
   })
 
+  it('una comparativa navega con rowCount 0: row_count cuenta todas las ofertas, no el top 3 (0.11)', async () => {
+    vi.mocked(listarDocumentosRecientes).mockResolvedValue({
+      documentos: [
+        documentoReciente({ id: 'ext-comp', status: 'completed', document_type: 'comparativa', row_count: 812 }),
+      ],
+    })
+
+    renderConQueryClient(<RecentCard />)
+
+    const boton = await screen.findByRole('button', { name: /validar/i })
+    boton.click()
+
+    expect(navigateMock).toHaveBeenCalledWith({
+      to: '/validar-extraccion/$extractionId',
+      params: { extractionId: 'ext-comp' },
+      search: { rowCount: 0 },
+    })
+  })
+
   it('una fila "processing" NO ofrece el botón Validar', async () => {
     vi.mocked(listarDocumentosRecientes).mockResolvedValue({
       documentos: [documentoReciente({ status: 'processing' })],
