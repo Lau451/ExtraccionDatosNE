@@ -267,11 +267,12 @@ def leer_filas_extraccion(
 
     columnas, filas_completas = _leer_filas_csv_con_columnas(extraction["csv_disk_path"])
     if document_type == "comparativa":
-        # PA-1 opción B: se muestran las 3 más baratas por renglón, y el tope de
-        # MAX_FILAS_EDITABLES mira esas filas, no todas las ofertas del CSV.
+        # PA-1 opción B: se muestran las 3 más baratas por renglón. La pantalla
+        # las agrupa por renglón y pagina de a MAX_FILAS_EDITABLES (0.11), así que
+        # el tope no bloquea la edición de comparativas.
         filas_completas = _top_3_por_renglon(filas_completas)
     filas_leidas = len(filas_completas)
-    editable = filas_leidas <= MAX_FILAS_EDITABLES
+    editable = document_type == "comparativa" or filas_leidas <= MAX_FILAS_EDITABLES
 
     return FilasExtraccionOut(
         extraction_id=extraction["id"],
@@ -1039,7 +1040,9 @@ def _validar_filas_override(
         return
     if not filas:
         raise ValidationError("La lista de filas no puede estar vacía")
-    if len(filas) > MAX_FILAS_EDITABLES:
+    # Comparativas: la pantalla pagina el top 3 por renglón (0.11) y manda todas
+    # las filas editadas, aunque superen el tope.
+    if document_type != "comparativa" and len(filas) > MAX_FILAS_EDITABLES:
         raise ValidationError(
             f"No se pueden editar más de {MAX_FILAS_EDITABLES} filas en una validación "
             f"(recibidas {len(filas)})"

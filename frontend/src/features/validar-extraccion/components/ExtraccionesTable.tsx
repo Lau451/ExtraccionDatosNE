@@ -82,7 +82,9 @@ function AccionCelda({ extraccion }: { extraccion: ExtraccionResumen }) {
       <Link
         to="/validar-extraccion/$extractionId"
         params={{ extractionId: extraccion.id }}
-        search={{ rowCount: extraccion.row_count }}
+        // 0.11: el row_count de una comparativa cuenta todas las ofertas del
+        // CSV, no el top 3 que se valida -- no sirve para el gate D7.
+        search={{ rowCount: extraccion.document_type === 'comparativa' ? 0 : extraccion.row_count }}
         className="text-sm font-medium text-accent hover:underline"
       >
         Revisar

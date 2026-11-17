@@ -192,3 +192,21 @@ Solo `admin`, `gerencia`, `lider_comercial` (`_ROLES_NOTIFICACION_REEMPLAZO`,
 `service.py:21`) reciben la notificación de reemplazo — **no** incluye `comercial`,
 pese a que ese rol sí puede ejecutar la validación (RN-EXTRACCIONVALIDACION-011).
 Motivo pendiente de definición funcional.
+
+## RN-EXTRACCIONVALIDACION-013 — Tope de filas editables; la comparativa se pagina [IMPLEMENTADO]
+
+`MAX_FILAS_EDITABLES` (500, `models.py:11`) limita la edición de licitación, directa y orden
+de compra: por arriba, `GET /extracciones/{id}/filas` devuelve `editable=false` y `filas=[]`,
+`POST .../validar` rechaza una lista editada más larga (`_validar_filas_override`) y la
+pantalla ofrece solo "Confirmar sin editar" (`DocumentoDemasiadoGrande.tsx`). El listado pasa
+`row_count` como `rowCount` para bloquear antes de pedir las filas.
+
+La comparativa no tiene ese bloqueo (comparativas-agente-formatos 0.11, PA-1 opción B):
+`GET .../filas` devuelve todo el top 3 por renglón con `editable=true` y `POST .../validar`
+acepta la lista editada completa. El listado manda `rowCount=0` (su `row_count` cuenta todas
+las ofertas del CSV, no el top 3). La pantalla agrupa las filas por renglón (encabezado
+"Renglón N · K ofertas"; las filas agregadas van en "Filas agregadas", al final) y, si
+superan `MAX_FILAS_EDITABLES`, las pagina sin partir un renglón: el que no entra pasa entero a
+la página siguiente (`paginacionComparativa.ts`). El tamaño de página es la constante del
+frontend (`constants.ts`), el backend no pagina. Las ediciones se guardan para todas las
+páginas, se confirman todas las filas y la navegación marca las páginas con celdas a corregir.

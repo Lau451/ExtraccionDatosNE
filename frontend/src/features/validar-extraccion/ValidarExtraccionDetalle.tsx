@@ -15,9 +15,11 @@ import { ConfirmarValidacionDialog } from './components/ConfirmarValidacionDialo
 import { DocumentoDemasiadoGrande } from './components/DocumentoDemasiadoGrande'
 import { NuevoProcesoForm, type ClaseProceso } from './components/NuevoProcesoForm'
 import { OrdenCompraSelector } from './components/OrdenCompraSelector'
+import { PaginacionRenglones } from './components/PaginacionRenglones'
 import { ProcesoComercialSelector } from './components/ProcesoComercialSelector'
 import { TablaEditable } from './components/TablaEditable'
 import { MAX_FILAS_EDITABLES } from './constants'
+import { agruparPorRenglon, paginarPorRenglon } from './paginacionComparativa'
 import { useFilasEditables } from './useFilasEditables'
 
 const EXTRACCIONES_KEY = ['extracciones'] as const
@@ -42,7 +44,9 @@ interface Props {
    * decidir el gate D7 SIN llamar a /filas primero (design.md §7: "gate duro
    * antes de pedir las filas"). Si llega en 0 (navegación directa sin pasar
    * por el listado), el backend igual protege: FilasExtraccionOut ya viene con
-   * editable=false + filas=[] cuando filas_leidas > 500. */
+   * editable=false + filas=[] cuando filas_leidas > 500. Una comparativa llega
+   * con 0 (0.11): su row_count cuenta todas las ofertas del CSV, la pantalla
+   * muestra el top 3 por renglón y lo pagina en vez de bloquearlo. */
   rowCountHint: number
 }
 
@@ -66,6 +70,10 @@ export function ValidarExtraccionDetalle({ extractionId, rowCountHint }: Props) 
   const [claseNueva, setClaseNueva] = useState<ClaseProceso | null>(null)
   const [clienteNuevo, setClienteNuevo] = useState<Tercero | null>(null)
   const [nombreLicitacion, setNombreLicitacion] = useState('')
+
+  // 0.11 -- página de renglones de una comparativa (se ajusta a la última si
+  // queda fuera de rango, p. ej. al agregar una fila).
+  const [pagina, setPagina] = useState(0)
 
   const bloqueadoPorHint = rowCountHint > MAX_FILAS_EDITABLES
 
@@ -259,6 +267,35 @@ export function ValidarExtraccionDetalle({ extractionId, rowCountHint }: Props) 
       : { clase: 'cotizacion' as const, cliente_id: clienteNuevoId }
   }
 
+  // 0.11 (PA-1, opción B) -- la comparativa se agrupa por el renglón que trajo
+  // la extracción y se pagina de a MAX_FILAS_EDITABLES filas sin partir un
+  // renglón. Las ediciones viven en `hook` para todas las filas: cambiar de
+  // página no pierde nada y se confirman todas.
+  const esComparativa = filasQuery.data.document_type === 'comparativa'
+  const paginas = esComparativa
+    ? paginarPorRenglon(
+        agruparPorRenglon(hook.filas, (fila) =>
+          fila._nueva ? null : (hook.valorOriginal(fila._id, 'renglon') ?? '').trim(),
+        ),
+        MAX_FILAS_EDITABLES,
+      )
+    : []
+  const paginaActual = Math.max(0, Math.min(pagina, paginas.length - 1))
+  const gruposPagina = paginas[paginaActual] ?? []
+  const filasPagina = gruposPagina.flatMap((grupo) => grupo.filas)
+  const filasAntesDePagina = paginas
+    .slice(0, paginaActual)
+    .reduce((total, gruposAnteriores) => total + gruposAnteriores.reduce((n, g) => n + g.filas.length, 0), 0)
+  const filasConError = new Set(Object.keys(hook.erroresPorCelda).map((clave) => clave.split(':')[0]))
+  const resumenPaginas = paginas.map((grupos) => {
+    const renglones = grupos.flatMap((grupo) => (grupo.renglon === null ? [] : [grupo.renglon]))
+    return {
+      primerRenglon: renglones[0] ?? null,
+      ultimoRenglon: renglones[renglones.length - 1] ?? null,
+      tieneErrores: grupos.some((grupo) => grupo.filas.some((fila) => filasConError.has(fila._id))),
+    }
+  })
+
   const motivo = esOrdenCompra ? null : motivoSinConfirmar()
   const puedeConfirmar = esOrdenCompra
     ? !hook.tieneErrores && clienteId !== null && !cabeceraBloqueada
@@ -314,15 +351,38 @@ export function ValidarExtraccionDetalle({ extractionId, rowCountHint }: Props) 
         />
       )}
 
-      <TablaEditable
-        campos={hook.campos}
-        filas={hook.filas}
-        erroresPorCelda={hook.erroresPorCelda}
-        onActualizarCelda={hook.actualizarCelda}
-        onRevertirCelda={hook.revertirCelda}
-        onBorrarFila={hook.borrarFila}
-        onAgregarFila={hook.agregarFila}
-      />
+      {esComparativa ? (
+        <div className="space-y-3">
+          {paginas.length > 1 && (
+            <PaginacionRenglones paginas={resumenPaginas} actual={paginaActual} onCambiar={setPagina} />
+          )}
+          <TablaEditable
+            campos={hook.campos}
+            filas={filasPagina}
+            grupos={gruposPagina}
+            indiceInicial={filasAntesDePagina}
+            erroresPorCelda={hook.erroresPorCelda}
+            onActualizarCelda={hook.actualizarCelda}
+            onRevertirCelda={hook.revertirCelda}
+            onBorrarFila={hook.borrarFila}
+            onAgregarFila={() => {
+              // La fila nueva va al grupo "Filas agregadas", en la última página.
+              hook.agregarFila()
+              setPagina(Number.MAX_SAFE_INTEGER)
+            }}
+          />
+        </div>
+      ) : (
+        <TablaEditable
+          campos={hook.campos}
+          filas={hook.filas}
+          erroresPorCelda={hook.erroresPorCelda}
+          onActualizarCelda={hook.actualizarCelda}
+          onRevertirCelda={hook.revertirCelda}
+          onBorrarFila={hook.borrarFila}
+          onAgregarFila={hook.agregarFila}
+        />
+      )}
 
       {/* T3: barra de acción sticky -- con tablas largas, "Confirmar
        * validación" quedaba fuera de vista sin scrollear hasta el final. */}

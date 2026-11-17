@@ -94,8 +94,14 @@
        del top 3, como antes de 0.9). `_computar_posiciones` no cambia. Los CSV viejos (solo top 3)
        dan lo mismo que antes. Todavía no hay diferencia de correcciones (sección 6). Pendiente en
        0.11: la pantalla bloquea por `row_count` (todas las ofertas) antes de pedir las filas.
-- [ ] 0.11 Frontend: `validar-extraccion` muestra el top 3 agrupado por renglón y pagina cuando
+- [x] 0.11 Frontend: `validar-extraccion` muestra el top 3 agrupado por renglón y pagina cuando
        supera `MAX_FILAS_EDITABLES` (PA-1, opción B).
+       Comparativas: `GET .../filas` devuelve todo el top 3 con `editable=true` y validar acepta
+       listas editadas de más de `MAX_FILAS_EDITABLES`; licitación, directa y orden de compra
+       siguen con el tope. El listado manda `rowCount=0` para comparativas (ya no bloquea por
+       `row_count`). La pantalla agrupa por renglón y pagina de a `MAX_FILAS_EDITABLES` filas
+       (constante del frontend, sin paginación en el backend) sin partir un renglón; las
+       ediciones se conservan entre páginas y se confirman todas.
 - [ ] 0.12 Correr la medición y comparar contra la línea de base.
 
 ## Etapa 1 — Estructura y prompt por capas

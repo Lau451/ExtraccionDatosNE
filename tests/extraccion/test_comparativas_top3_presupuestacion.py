@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from services.presupuestacion.core.exceptions import ValidationError
 from services.presupuestacion.extraccion import repository as repo
 from services.presupuestacion.extraccion import service
 from services.presupuestacion.extraccion.service import (
@@ -15,6 +16,7 @@ from services.presupuestacion.extraccion.service import (
     _leer_filas_csv,
     _materializar_comparativa,
     _materializar_licitacion,
+    _validar_filas_override,
     leer_filas_extraccion,
 )
 
@@ -121,7 +123,8 @@ def test_filas_comparativa_el_tope_de_500_mira_el_top_3_no_todas_las_ofertas(tmp
     assert [f["proveedor"] for f in resultado.filas[:3]] == ["B", "D", "C"]
 
 
-def test_filas_comparativa_top_3_de_mas_de_500_no_es_editable(tmp_path):
+def test_filas_comparativa_top_3_de_mas_de_500_sigue_editable_y_manda_todas(tmp_path):
+    # 0.11: la pantalla agrupa por renglón y pagina; el tope no bloquea comparativas.
     filas = [
         _oferta(str(renglon), proveedor, precio)
         for renglon in range(1, 168)
@@ -129,12 +132,51 @@ def test_filas_comparativa_top_3_de_mas_de_500_no_es_editable(tmp_path):
     ]
     csv_path = _escribir_csv(tmp_path, _COLUMNAS_COMPARATIVA, filas)
 
-    resultado = leer_filas_extraccion(_extraccion(csv_path))
+    resultado = leer_filas_extraccion(_extraccion(csv_path, row_count=668))
+
+    assert resultado.filas_leidas == 501
+    assert resultado.editable is True
+    assert len(resultado.filas) == 501
+    assert resultado.filas[-1] == _oferta("167", "C", "3")
+    assert resultado.columnas == _COLUMNAS_COMPARATIVA
+    assert resultado.row_count == 668
+
+
+@pytest.mark.parametrize("document_type", ["licitacion", "cotizacion"])
+def test_filas_licitacion_y_cotizacion_de_mas_de_500_siguen_sin_ser_editables(
+    tmp_path, document_type
+):
+    filas = [
+        {"item": str(item), "cantidad": "1", "descripcion": f"Item {item}"}
+        for item in range(1, 502)
+    ]
+    csv_path = _escribir_csv(tmp_path, ["item", "cantidad", "descripcion"], filas)
+
+    resultado = leer_filas_extraccion(_extraccion(csv_path, document_type=document_type))
 
     assert resultado.filas_leidas == 501
     assert resultado.editable is False
     assert resultado.filas == []
-    assert resultado.columnas == _COLUMNAS_COMPARATIVA
+
+
+def test_filas_orden_compra_de_mas_de_500_sigue_sin_ser_editable(tmp_path):
+    filas = [
+        {"numero_renglon": str(n), "descripcion": f"Item {n}", "cantidad": "1", "precio_unitario": "1"}
+        for n in range(1, 502)
+    ]
+    csv_path = _escribir_csv(
+        tmp_path, ["numero_renglon", "descripcion", "cantidad", "precio_unitario"], filas
+    )
+
+    resultado = leer_filas_extraccion(
+        _extraccion(
+            csv_path, document_type="orden_compra", source_filename="oc.pdf", grupo_id=None
+        )
+    )
+
+    assert resultado.filas_leidas == 501
+    assert resultado.editable is False
+    assert resultado.filas == []
 
 
 def test_filas_comparativa_csv_viejo_con_top_3_da_lo_mismo_que_antes(tmp_path):
@@ -179,6 +221,43 @@ def test_filas_orden_compra_no_se_recorta(tmp_path):
 
     assert [f["descripcion"] for f in resultado.filas] == ["Item 4", "Item 3", "Item 2", "Item 1"]
     assert resultado.filas_leidas == 4
+
+
+# -- Validar con filas editadas -----------------------------------------------
+
+
+def test_validar_filas_override_comparativa_de_mas_de_500_se_acepta():
+    filas = [
+        {"renglon": str(renglon), "proveedor": proveedor, "marca": "", "precio": "1"}
+        for renglon in range(1, 168)
+        for proveedor in ("A", "B", "C")
+    ]
+
+    assert len(filas) == 501
+    assert _validar_filas_override(filas, document_type="comparativa") is None
+
+
+def test_validar_filas_override_comparativa_de_mas_de_500_sigue_validando_celdas():
+    filas = [
+        {"renglon": str(n), "proveedor": "A", "marca": "", "precio": "1"} for n in range(1, 502)
+    ]
+    filas[500]["precio"] = "abc"
+
+    with pytest.raises(ValidationError, match="fila 501: 'precio' no es un número válido"):
+        _validar_filas_override(filas, document_type="comparativa")
+
+
+@pytest.mark.parametrize("document_type", ["licitacion", "cotizacion"])
+def test_validar_filas_override_licitacion_y_cotizacion_de_mas_de_500_se_rechaza(document_type):
+    filas = [
+        {"item": str(i), "descripcion": f"Item {i}", "cantidad": "1"} for i in range(1, 502)
+    ]
+
+    with pytest.raises(
+        ValidationError,
+        match=r"No se pueden editar más de 500 filas en una validación \(recibidas 501\)",
+    ):
+        _validar_filas_override(filas, document_type=document_type)
 
 
 # -- Materialización en ofertas_items ----------------------------------------

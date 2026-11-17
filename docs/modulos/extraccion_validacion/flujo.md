@@ -111,8 +111,8 @@ resolución de `proceso_comercial_id`). A partir de ahí (`_materializar_compara
 
 4. Lee el CSV fuente (`service.py:145`). El CSV trae todas las ofertas con precio válido;
    sin filas editadas se materializan las 3 más baratas por renglón (`_top_3_por_renglon`,
-   la misma selección que muestra `GET /extracciones/{id}/filas`, donde el tope de
-   `MAX_FILAS_EDITABLES` se mide sobre ese top 3). Las filas editadas se materializan tal cual.
+   la misma selección que muestra `GET /extracciones/{id}/filas`). Las filas editadas se
+   materializan tal cual, aunque superen `MAX_FILAS_EDITABLES` (RN-EXTRACCIONVALIDACION-013).
 5. Arma un mapa `numero_renglon -> item_proceso_id` a partir de los
    `items_proceso` ya materializados del mismo proceso comercial
    (`repo.listar_items_proceso_por_proceso`, `service.py:147-152`) — típicamente

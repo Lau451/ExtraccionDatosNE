@@ -243,6 +243,13 @@ export function useFilasEditables(
     )
   }
 
+  /** Valor que trajo la extracción (`undefined` para una fila agregada). La
+   * comparativa agrupa por el `renglon` original para que una fila no salte de
+   * grupo mientras se edita (0.11). */
+  function valorOriginal(filaId: string, campo: string): string | undefined {
+    return originalesPorId.get(filaId)?.[campo]
+  }
+
   function revertirCelda(filaId: string, campo: string) {
     const original = originalesPorId.get(filaId)
     if (!original) return
@@ -314,5 +321,6 @@ export function useFilasEditables(
     borrarFila,
     agregarFila,
     filasParaEnviar,
+    valorOriginal,
   }
 }

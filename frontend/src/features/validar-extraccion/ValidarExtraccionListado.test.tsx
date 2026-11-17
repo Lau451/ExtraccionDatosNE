@@ -14,16 +14,22 @@ vi.mock('@tanstack/react-router', () => ({
     children,
     to,
     params,
+    search,
   }: {
     children?: React.ReactNode
     to: string
     params?: Record<string, string>
+    search?: { rowCount?: number }
   }) => {
     let href = to
     if (params) {
       for (const [clave, valor] of Object.entries(params)) href = href.replace(`$${clave}`, valor)
     }
-    return <a href={href}>{children}</a>
+    return (
+      <a href={href} data-row-count={search?.rowCount}>
+        {children}
+      </a>
+    )
   },
 }))
 
@@ -303,6 +309,27 @@ describe('ValidarExtraccionListado (T2) — acciones por fila', () => {
 
     const filaError = screen.getByText('oc-error.pdf').closest('tr') as HTMLElement
     expect(within(filaError).queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('"Revisar" de una comparativa no pasa row_count (todas las ofertas) como rowCount; el resto sí (0.11)', async () => {
+    const comparativa: ExtraccionResumen = {
+      ...OC_1,
+      id: 'ex-comp',
+      document_type: 'comparativa',
+      source_filename: 'comp.pdf',
+      row_count: 812,
+    }
+    const licitacionGrande: ExtraccionResumen = { ...LICITACION_1, row_count: 812 }
+    mockListarExtracciones([comparativa, licitacionGrande])
+    renderConQueryClient(<ValidarExtraccionListado />)
+
+    await irATab(/comparativa/i)
+    const filaComparativa = (await screen.findByText('comp.pdf')).closest('tr') as HTMLElement
+    expect(within(filaComparativa).getByRole('link', { name: /revisar/i })).toHaveAttribute('data-row-count', '0')
+
+    await irATab(/licitación/i)
+    const filaLicitacion = (await screen.findByText('lici1.pdf')).closest('tr') as HTMLElement
+    expect(within(filaLicitacion).getByRole('link', { name: /revisar/i })).toHaveAttribute('data-row-count', '812')
   })
 
   it('una OC validada con orden_compra_id muestra el link de matching', async () => {

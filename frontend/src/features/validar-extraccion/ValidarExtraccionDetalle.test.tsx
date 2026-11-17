@@ -891,3 +891,159 @@ describe('ValidarExtraccionDetalle — buscador de cliente (presupuestador-v1 T2
     expect(screen.getByRole('button', { name: /^confirmar validación$/i })).toBeDisabled()
   })
 })
+
+// 0.11 (comparativas-agente-formatos, PA-1 opción B) -- la comparativa trae el
+// top 3 por renglón: la pantalla lo agrupa por renglón y, por arriba de
+// MAX_FILAS_EDITABLES filas, pagina por renglones enteros. Todo sigue editable.
+describe('ValidarExtraccionDetalle — comparativa agrupada por renglón y paginada (0.11)', () => {
+  /** `renglones` renglones con 3 ofertas cada uno (A, B, C). */
+  function filasComparativa(renglones: number) {
+    return Array.from({ length: renglones }, (_, i) =>
+      ['A', 'B', 'C'].map((proveedor, oferta) => ({
+        renglon: String(i + 1),
+        proveedor: `Proveedor ${proveedor}`,
+        marca: '',
+        precio: String(oferta + 1),
+      })),
+    ).flat()
+  }
+
+  function mockComparativa(filas: Record<string, string>[], rowCount = filas.length) {
+    vi.mocked(listarProcesosComerciales).mockResolvedValue([
+      { id: 'proc-1', nombre: 'Hospital Sayago - LIC 14/2026', clase: 'licitacion', estado: 'abierto' },
+    ])
+    vi.mocked(obtenerFilasExtraccion).mockResolvedValue({
+      extraction_id: 'abc',
+      document_type: 'comparativa',
+      row_count: rowCount,
+      filas_leidas: filas.length,
+      editable: true,
+      columnas: ['renglon', 'proveedor', 'marca', 'precio'],
+      filas,
+    })
+  }
+
+  async function elegirProceso() {
+    const selector = (await screen.findAllByRole('combobox'))[0]
+    await within(selector).findByRole('option', { name: 'Hospital Sayago - LIC 14/2026' })
+    fireEvent.change(selector, { target: { value: 'proc-1' } })
+  }
+
+  it('muestra un grupo por renglón con sus ofertas y no pagina hasta 500 filas', async () => {
+    mockComparativa([
+      ...filasComparativa(2),
+      { renglon: '3', proveedor: 'Proveedor Z', marca: '', precio: '9' },
+    ])
+    renderConQueryClient(<ValidarExtraccionDetalle extractionId="abc" rowCountHint={0} />)
+
+    const grupo1 = await screen.findByRole('rowheader', { name: /renglón 1 · 3 ofertas/i })
+    expect(grupo1).toBeInTheDocument()
+    expect(screen.getByRole('rowheader', { name: /renglón 2 · 3 ofertas/i })).toBeInTheDocument()
+    expect(screen.getByRole('rowheader', { name: /renglón 3 · 1 oferta$/i })).toBeInTheDocument()
+    expect(screen.getAllByRole('textbox', { name: /^proveedor fila \d+$/i })).toHaveLength(7)
+    expect(screen.queryByRole('navigation', { name: /páginas/i })).not.toBeInTheDocument()
+  })
+
+  it('con 501 filas pagina por renglones enteros: el renglón que cruza el límite va a la página 2', async () => {
+    mockComparativa(filasComparativa(167), 668)
+    renderConQueryClient(<ValidarExtraccionDetalle extractionId="abc" rowCountHint={0} />)
+
+    const paginacion = await screen.findByRole('navigation', { name: /páginas/i })
+    expect(within(paginacion).getByText('Página 1 de 2 · renglones 1 a 166')).toBeInTheDocument()
+    expect(screen.getAllByRole('textbox', { name: /^proveedor fila \d+$/i })).toHaveLength(498)
+    expect(screen.queryByRole('rowheader', { name: /renglón 167 /i })).not.toBeInTheDocument()
+    expect(screen.queryByText(/documento demasiado grande/i)).not.toBeInTheDocument()
+
+    fireEvent.click(within(paginacion).getByRole('button', { name: 'Siguiente' }))
+
+    expect(within(paginacion).getByText('Página 2 de 2 · renglones 167 a 167')).toBeInTheDocument()
+    expect(screen.getByRole('rowheader', { name: /renglón 167 · 3 ofertas/i })).toBeInTheDocument()
+    expect(
+      screen.getAllByRole('textbox', { name: /^proveedor fila \d+$/i }).map((input) => input.getAttribute('aria-label')),
+    ).toEqual(['Proveedor fila 499', 'Proveedor fila 500', 'Proveedor fila 501'])
+    expect(within(paginacion).getByRole('button', { name: 'Siguiente' })).toBeDisabled()
+  }, 20000)
+
+  it('las ediciones se conservan al cambiar de página y se mandan todas las filas al confirmar', async () => {
+    mockComparativa(filasComparativa(167), 668)
+    renderConQueryClient(<ValidarExtraccionDetalle extractionId="abc" rowCountHint={0} />)
+    await elegirProceso()
+
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Precio fila 1' }), { target: { value: '7' } })
+    const paginacion = screen.getByRole('navigation', { name: /páginas/i })
+    fireEvent.click(within(paginacion).getByRole('button', { name: 'Ir a la página 2' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Precio fila 501' }), { target: { value: '8' } })
+    fireEvent.click(within(paginacion).getByRole('button', { name: 'Anterior' }))
+
+    expect(screen.getByRole('textbox', { name: 'Precio fila 1' })).toHaveValue('7')
+    await abrirYConfirmarDialogo()
+
+    await waitFor(() => expect(validarExtraccion).toHaveBeenCalledTimes(1))
+    const payload = vi.mocked(validarExtraccion).mock.calls[0][1]
+    const esperadas = filasComparativa(167)
+    esperadas[0] = { ...esperadas[0], precio: '7' }
+    esperadas[500] = { ...esperadas[500], precio: '8' }
+    expect(payload).toEqual({ proceso_comercial_id: 'proc-1', filas: esperadas })
+  }, 20000)
+
+  it('marca la página que tiene celdas con errores', async () => {
+    mockComparativa(filasComparativa(167), 668)
+    renderConQueryClient(<ValidarExtraccionDetalle extractionId="abc" rowCountHint={0} />)
+    const paginacion = await screen.findByRole('navigation', { name: /páginas/i })
+
+    fireEvent.click(within(paginacion).getByRole('button', { name: 'Siguiente' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Precio fila 501' }), { target: { value: 'abc' } })
+    fireEvent.click(within(paginacion).getByRole('button', { name: 'Anterior' }))
+
+    expect(within(paginacion).getByRole('button', { name: 'Ir a la página 2 (tiene errores)' })).toBeInTheDocument()
+    expect(within(paginacion).getByRole('button', { name: 'Ir a la página 1' })).toHaveAttribute('aria-current', 'page')
+  }, 20000)
+
+  it('una fila agregada aparece en "Filas agregadas", en la última página', async () => {
+    mockComparativa(filasComparativa(167), 668)
+    renderConQueryClient(<ValidarExtraccionDetalle extractionId="abc" rowCountHint={0} />)
+    await screen.findByRole('navigation', { name: /páginas/i })
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Agregar fila' }))
+
+    expect(screen.getByRole('rowheader', { name: /filas agregadas · 1 fila$/i })).toBeInTheDocument()
+    expect(screen.getByText('Página 2 de 2 · renglones 167 a 167')).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Proveedor fila 502' })).toHaveValue('')
+  }, 20000)
+
+  it('licitación: sin grupos ni paginación, la tabla de siempre', async () => {
+    vi.mocked(obtenerFilasExtraccion).mockResolvedValue({
+      extraction_id: 'abc',
+      document_type: 'licitacion',
+      row_count: 2,
+      filas_leidas: 2,
+      editable: true,
+      columnas: ['item', 'cantidad', 'descripcion'],
+      filas: [
+        { item: '1', cantidad: '1', descripcion: 'Uno' },
+        { item: '2', cantidad: '1', descripcion: 'Dos' },
+      ],
+    })
+    renderConQueryClient(<ValidarExtraccionDetalle extractionId="abc" rowCountHint={2} />)
+
+    expect(await screen.findByRole('textbox', { name: 'Descripción fila 2' })).toHaveValue('Dos')
+    expect(screen.queryByRole('rowheader')).not.toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: /páginas/i })).not.toBeInTheDocument()
+  })
+
+  it('licitación con editable=false del servidor sigue mostrando "documento demasiado grande"', async () => {
+    vi.mocked(obtenerFilasExtraccion).mockResolvedValue({
+      extraction_id: 'abc',
+      document_type: 'licitacion',
+      row_count: 501,
+      filas_leidas: 501,
+      editable: false,
+      columnas: ['item', 'cantidad', 'descripcion'],
+      filas: [],
+    })
+    renderConQueryClient(<ValidarExtraccionDetalle extractionId="abc" rowCountHint={0} />)
+
+    expect(await screen.findByText(/documento demasiado grande/i)).toBeInTheDocument()
+    expect(screen.getByText('501')).toBeInTheDocument()
+  })
+})

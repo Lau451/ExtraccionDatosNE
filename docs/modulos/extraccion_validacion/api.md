@@ -81,3 +81,4 @@ Funciones públicas:
 | `_TIPOS_ITEMS_PROCESO` | `{"licitacion", "cotizacion"}` | `19` | `service.py` |
 | `_ROLES_NOTIFICACION_REEMPLAZO` | `("admin", "gerencia", "lider_comercial")` | `21` | `service.py` |
 | `_ROLES_VALIDAR` | `("admin", "gerencia", "lider_comercial", "comercial")` | `12` | `router.py` |
+| `MAX_FILAS_EDITABLES` | `500` | `11` | `models.py` (espejo en `frontend/src/features/validar-extraccion/constants.ts`) |
