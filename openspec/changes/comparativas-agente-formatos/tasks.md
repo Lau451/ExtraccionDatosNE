@@ -45,8 +45,16 @@
       `_extraer_con_division` divide en mitades hasta un renglón; cada mitad lleva encabezados y
       lista de proveedores. Si una parte de un renglón sigue truncada se conservan las demás y se
       avisa "Se extrajo solo parte del bloque/de las páginas ..."; si no salió ninguna, falla (0.4).
-- [ ] 0.6 Test + cambio: salida compacta del modelo (proveedores por índice, solo los que cotizan),
+- [x] 0.6 Test + cambio: salida compacta del modelo (proveedores por índice, solo los que cotizan),
       `response_schema`, `temperature=0`. Verificar PA-4.
+      El modelo devuelve `renglones[].ofertas` con `p` (índice en los `proveedores` de esa misma
+      respuesta); `_expandir_ofertas` lo vuelve al formato interno (`proveedores_precios`) después de
+      cada llamada, así la unión entre bloques, el top 3, el CSV y la persistencia no cambian. Una
+      oferta con `p` inválido se descarta con aviso. `nota`, `alt` y `desestimada` llegan con la
+      etapa 1 (1.10b). PA-4: el thinking consume de `max_output_tokens`. Primario
+      gemini-2.5-flash: `temperature=0`, `thinking_budget=0`. Fallback gemini-3-flash-preview
+      (`fallback_config`): temperatura por defecto y `thinking_level=MINIMAL`, porque en Gemini 3
+      bajar la temperatura puede generar bucles (ver PA-4 en `design.md` con las fuentes).
 - [ ] 0.7 Migración: `extraction_results.resultado_path` (+ `.down.sql`, esquema y RLS en `docs/schema/`).
 - [ ] 0.8 Test + cambio: guardar el JSON de resultado completo con advertencias
       (`persistent_output.py`).

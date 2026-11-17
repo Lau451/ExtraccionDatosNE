@@ -96,3 +96,46 @@ def test_pasa_contents_correctamente_al_fallback(contents):
 
     _, kwargs = client.models.generate_content.call_args_list[1]
     assert kwargs["contents"] is contents
+
+
+def test_sin_fallback_config_el_fallback_recibe_el_mismo_config():
+    config = MagicMock()
+    respuesta_fallback = MagicMock()
+    client = _mock_client([Exception("503"), respuesta_fallback])
+
+    resultado = generate_with_fallback(client, "contenido", config=config)
+
+    assert resultado is respuesta_fallback
+    assert client.models.generate_content.call_args_list == [
+        call(model=PRIMARY_MODEL, contents="contenido", config=config),
+        call(model=FALLBACK_MODEL, contents="contenido", config=config),
+    ]
+
+
+def test_fallback_config_se_usa_solo_en_el_fallback():
+    config = MagicMock()
+    fallback_config = MagicMock()
+    respuesta_fallback = MagicMock()
+    client = _mock_client([Exception("503"), respuesta_fallback])
+
+    resultado = generate_with_fallback(
+        client, "contenido", config=config, fallback_config=fallback_config
+    )
+
+    assert resultado is respuesta_fallback
+    assert client.models.generate_content.call_args_list == [
+        call(model=PRIMARY_MODEL, contents="contenido", config=config),
+        call(model=FALLBACK_MODEL, contents="contenido", config=fallback_config),
+    ]
+
+
+def test_fallback_config_no_cambia_la_llamada_primaria():
+    config = MagicMock()
+    respuesta = MagicMock()
+    client = _mock_client([respuesta])
+
+    generate_with_fallback(client, "contenido", config=config, fallback_config=MagicMock())
+
+    client.models.generate_content.assert_called_once_with(
+        model=PRIMARY_MODEL, contents="contenido", config=config
+    )

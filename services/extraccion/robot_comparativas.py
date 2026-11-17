@@ -45,9 +45,58 @@ from services.extraccion.persistent_chunking import guardar_chunk
 
 logger = logging.getLogger(__name__)
 
+# Compact model output: providers by index into the response's own "proveedores" list,
+# only the ones that quote. _expandir_ofertas turns it back into the internal shape.
+_OFERTA_SCHEMA = types.Schema(
+    type=types.Type.OBJECT,
+    properties={
+        "p": types.Schema(type=types.Type.INTEGER),
+        "precio": types.Schema(type=types.Type.STRING),
+        "marca": types.Schema(type=types.Type.STRING),
+    },
+    required=["p", "precio", "marca"],
+)
+
+_RESPONSE_SCHEMA = types.Schema(
+    type=types.Type.OBJECT,
+    properties={
+        "proveedores": types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING)),
+        "renglones": types.Schema(
+            type=types.Type.ARRAY,
+            items=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "renglon": types.Schema(type=types.Type.STRING),
+                    "ofertas": types.Schema(type=types.Type.ARRAY, items=_OFERTA_SCHEMA),
+                },
+                required=["renglon", "ofertas"],
+            ),
+        ),
+    },
+    required=["proveedores", "renglones"],
+)
+
+# Thinking tokens count against max_output_tokens (PA-4, design.md). Extraction is
+# transcription, so the whole output budget goes to the JSON. thinking_budget is the
+# 2.5 control (thinking_level is not supported there; sending both is a 400).
+_THINKING_BUDGET = 0
+
 _JSON_CONFIG = types.GenerateContentConfig(
     response_mime_type="application/json",
+    response_schema=_RESPONSE_SCHEMA,
+    temperature=0,
+    thinking_config=types.ThinkingConfig(thinking_budget=_THINKING_BUDGET),
     max_output_tokens=65_536,   # gemini-2.5-flash max; prevents mid-JSON truncation
+)
+
+# FALLBACK_MODEL (Gemini 3) config: Google advises keeping the default temperature (1.0)
+# there, lower values may loop (and truncate). Gemini 3 Flash cannot turn thinking off;
+# MINIMAL is its lowest thinking_level.
+_JSON_CONFIG_FALLBACK = types.GenerateContentConfig(
+    response_mime_type="application/json",
+    response_schema=_RESPONSE_SCHEMA,
+    thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL),
+    max_output_tokens=65_536,
 )
 
 _CHUNK_THRESHOLD = 40_000   # chars; above this, use chunked Gemini calls
@@ -82,20 +131,21 @@ Return ONLY valid JSON:
   "proveedores": ["Provider A", "Provider B"],
   "renglones": [
     {
-      "renglon": 1,
-      "proveedores_precios": {
-        "Provider A": {"precio": "12.50", "marca": "ELEA"},
-        "Provider B": {"precio": "13.00", "marca": "sin marca"}
-      }
+      "renglon": "1",
+      "ofertas": [
+        {"p": 0, "precio": "12.50", "marca": "ELEA"},
+        {"p": 1, "precio": "13.00", "marca": "sin marca"}
+      ]
     }
   ]
 }
 
 RULES:
+- "proveedores": every provider in the document, full name. Use "sin proveedor" if a name cannot be determined
+- "p": index of the provider in "proveedores" (0-based)
+- "ofertas": only providers that quote this renglon. Leave out those that don't quote; use an empty list if nobody quotes
 - "marca": brand name only, no catalog codes (PM/C. numbers). Use "sin marca" if no brand is found
-- "precio": unit price as a number string, empty string if provider does not quote
-- "proveedor": full provider name. Use "sin proveedor" if name cannot be determined
-- Include ALL providers for every renglon, even those that don't quote
+- "precio": unit price as a number string
 - Return ALL items found"""
 
 # ======================
@@ -134,7 +184,9 @@ def _llamar_gemini_json(prompt: str, markdown: str) -> dict:
         GeminiRateLimitError: API rate limit / 429 / 503 — retried with backoff.
     """
     client = get_next_client()
-    response = generate_with_fallback(client, f"{prompt}\n\n{markdown}", config=_JSON_CONFIG)
+    response = generate_with_fallback(
+        client, f"{prompt}\n\n{markdown}", config=_JSON_CONFIG, fallback_config=_JSON_CONFIG_FALLBACK,
+    )
 
     finish_reason = None
     if response.candidates:
@@ -164,10 +216,43 @@ def _llamar_gemini_json(prompt: str, markdown: str) -> dict:
             len(result),
         )
         if result and isinstance(result[0], dict) and "renglon" in result[0]:
-            return {"proveedores": [], "renglones": result}
+            return _expandir_ofertas({"proveedores": [], "renglones": result})
         return {"proveedores": [], "renglones": []}
 
-    return result
+    return _expandir_ofertas(result)
+
+
+def _expandir_ofertas(result: dict) -> dict:
+    """Turn one compact model response into the internal shape.
+
+    Each offer's "p" indexes this response's own "proveedores" list, so this runs
+    per response, before chunks are merged. An offer with an invalid or out-of-range
+    index is dropped with a warning; a renglón without offers keeps an empty
+    proveedores_precios (nobody quotes it).
+
+    Returns:
+        {"proveedores": [...], "renglones": [{"renglon", "proveedores_precios":
+        {name: {"precio", "marca"}}}]}, the shape the merge and top-3 filter use.
+    """
+    proveedores = result.get("proveedores") or []
+    renglones = []
+    for renglon_data in result.get("renglones") or []:
+        renglon = renglon_data.get("renglon", "")
+        proveedores_precios: dict = {}
+        for oferta in renglon_data.get("ofertas") or []:
+            p = oferta.get("p")
+            if isinstance(p, bool) or not isinstance(p, int) or not 0 <= p < len(proveedores):
+                logger.warning(
+                    "Oferta descartada en renglon %s: proveedor %r fuera de la lista (%d proveedores)",
+                    renglon, p, len(proveedores),
+                )
+                continue
+            proveedores_precios.setdefault(
+                proveedores[p],
+                {"precio": oferta.get("precio", ""), "marca": oferta.get("marca", "")},
+            )
+        renglones.append({"renglon": renglon, "proveedores_precios": proveedores_precios})
+    return {"proveedores": proveedores, "renglones": renglones}
 
 
 def _limpiar_precio(raw: str) -> str:

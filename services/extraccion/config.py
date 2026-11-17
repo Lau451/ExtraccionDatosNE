@@ -93,7 +93,9 @@ def get_next_client():
         _client_index = (_client_index + 1) % len(CLIENTS)
     return client
 
-def generate_with_fallback(client, contents, config=None):
+def generate_with_fallback(client, contents, config=None, *, fallback_config=None):
+    """fallback_config replaces config only on the FALLBACK_MODEL call (models may need
+    different settings); without it the fallback reuses config."""
     kwargs = {"model": PRIMARY_MODEL, "contents": contents}
     if config is not None:
         kwargs["config"] = config
@@ -102,6 +104,8 @@ def generate_with_fallback(client, contents, config=None):
     except Exception as exc:
         _logger.warning("Modelo primario %s falló (%s) — reintentando con %s", PRIMARY_MODEL, exc, FALLBACK_MODEL)
         kwargs["model"] = FALLBACK_MODEL
+        if fallback_config is not None:
+            kwargs["config"] = fallback_config
         return client.models.generate_content(**kwargs)
 
 # ======================
