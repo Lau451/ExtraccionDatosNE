@@ -32,8 +32,8 @@
       Línea de base `linea_base/20261112-093711` (16 docs, completo): renglones 1476/2010, ofertas
       5666/12677 (44.7%), marcas 4841/5666 (85.4%), faltan 6794, inventadas 1645, precio 217; top3
       22.5%. Reproceso `20261112-114800` (2 docs): ofertas 297/537 (55.3%), marcas 86.9%.
-- [ ] 0.3 Agregar la variable `COMPARATIVAS_AGENTE` en `services/extraccion/config.py` (default
-      `off`).
+- [x] 0.3 Agregar la variable `COMPARATIVAS_AGENTE` en `services/extraccion/config.py` (default
+      `off`). Se lee con `comparativas_agente_activo()` en cada llamada; un valor desconocido queda en `off` con aviso.
 - [ ] 0.4 Test + cambio: un chunk fallido deja de reemplazarse por vacío; se registra como problema
       y la extracción termina en `partial`.
 - [ ] 0.5 Test + cambio: división recursiva ante truncamiento, también en el flujo por páginas

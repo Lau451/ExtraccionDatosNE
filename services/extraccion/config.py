@@ -105,6 +105,23 @@ def generate_with_fallback(client, contents, config=None):
         return client.models.generate_content(**kwargs)
 
 # ======================
+# COMPARATIVAS: AGENTE
+# ======================
+def comparativas_agente_activo() -> bool:
+    """COMPARATIVAS_AGENTE=off|on (default off). With off, comparativas run the previous
+    flow. Read on every call so a change in the environment needs no reload; an unknown
+    value keeps the previous flow and logs a warning."""
+    valor = os.getenv("COMPARATIVAS_AGENTE", "off").strip().lower()
+    if valor == "on":
+        return True
+    if valor not in ("off", ""):
+        _logger.warning(
+            "COMPARATIVAS_AGENTE=%r no es valido (off|on); se usa off", valor
+        )
+    return False
+
+
+# ======================
 # PATHS
 # ======================
 DATA_DIR = BASE_DIR / "data"
