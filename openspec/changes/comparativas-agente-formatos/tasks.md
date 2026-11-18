@@ -114,6 +114,10 @@
        precios iguales) y marcas (variantes completas como "DENVER FARMA" contra "DENVER").
        Siguen sin salida c10150 (filas ocultas, 1.5b) y F-LPR-034-26 (sin proveedores detectados);
        Descartables y Medicamentos JUNIO siguen cerca de 1%.
+       Corregido después: un proveedor sin nombre sale como "Proveedor N" por posición y uno que es
+       solo un número como "Proveedor <número>" (`_nombre_de_proveedor`). Reproceso
+       `20261118-091901`: PEDIDO 725 56 -> 80 de 160 (el modelo agrega una columna de más con
+       precios divididos por mil), nov_26 0 -> 638 de 992 (proveedores cruzados entre filas).
 
 ## Etapa 1 — Estructura y prompt por capas
 

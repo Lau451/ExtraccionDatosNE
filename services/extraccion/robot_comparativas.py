@@ -143,7 +143,7 @@ Return ONLY valid JSON:
 }
 
 RULES:
-- "proveedores": every provider in the document, full name. Use "sin proveedor" if a name cannot be determined
+- "proveedores": every provider in the document, full name, in column order. If a provider has no name, use an empty string "" and keep it in its column position
 - "renglon": the item number exactly as written in the document ("12", "3.1"). Never put the product description here. If the document has no item numbers, use an empty string ""
 - "p": index of the provider in "proveedores" (0-based)
 - "ofertas": only providers that quote this renglon. Leave out those that don't quote; use an empty list if nobody quotes
@@ -242,6 +242,24 @@ def _numero_de_renglon(crudo) -> str:
     return coincidencia.group(1) if coincidencia else ""
 
 
+_SIN_PROVEEDOR = "sin proveedor"
+
+
+def _nombre_de_proveedor(crudo, posicion: int) -> str:
+    """Provider name for the model's raw name at its 0-based position in the list.
+
+    An unnamed provider becomes "Proveedor N" by position, so several unnamed columns
+    stay apart (PEDIDO 725 collapsed them into one "sin proveedor"). A name that is
+    only a number is a vendor id and becomes "Proveedor <id>" (medicamentos_nov_26).
+    """
+    nombre = str(crudo).strip() if crudo is not None else ""
+    if not nombre or nombre.lower() == _SIN_PROVEEDOR:
+        return f"Proveedor {posicion + 1}"
+    if nombre.isdigit():
+        return f"Proveedor {nombre}"
+    return nombre
+
+
 def _expandir_ofertas(result: dict) -> dict:
     """Turn one compact model response into the internal shape.
 
@@ -254,7 +272,10 @@ def _expandir_ofertas(result: dict) -> dict:
         {"proveedores": [...], "renglones": [{"renglon", "proveedores_precios":
         {name: {"precio", "marca"}}}]}, the shape the merge and top-3 filter use.
     """
-    proveedores = result.get("proveedores") or []
+    proveedores = [
+        _nombre_de_proveedor(crudo, posicion)
+        for posicion, crudo in enumerate(result.get("proveedores") or [])
+    ]
     renglones = []
     for renglon_data in result.get("renglones") or []:
         renglon = _numero_de_renglon(renglon_data.get("renglon", ""))

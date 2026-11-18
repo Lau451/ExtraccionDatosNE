@@ -254,3 +254,45 @@ def test_renglon_keeps_only_an_item_number(crudo, esperado):
         "renglones": [{"renglon": crudo, "ofertas": [{"p": 0, "precio": "10", "marca": "A"}]}],
     })
     assert datos["renglones"][0]["renglon"] == esperado
+
+
+def test_unnamed_providers_keep_their_offers_named_by_position():
+    """Live run of 0.12 on PEDIDO 725: four provider columns without a name all came
+    back as "sin proveedor" and collapsed into one, losing their offers."""
+    datos = rc._expandir_ofertas({
+        "proveedores": ["", "sin proveedor", "Sin Proveedor ", "NUEVA ERA", "  "],
+        "renglones": [{"renglon": "1", "ofertas": [
+            {"p": 0, "precio": "2598", "marca": "sin marca"},
+            {"p": 1, "precio": "2550", "marca": "sin marca"},
+            {"p": 2, "precio": "7399.08", "marca": "sin marca"},
+            {"p": 3, "precio": "2489", "marca": "sin marca"},
+            {"p": 4, "precio": "2550", "marca": "sin marca"},
+        ]}],
+    })
+    assert datos["proveedores"] == [
+        "Proveedor 1", "Proveedor 2", "Proveedor 3", "NUEVA ERA", "Proveedor 5"]
+    assert [(p, o["precio"]) for p, o in datos["renglones"][0]["proveedores_precios"].items()] == [
+        ("Proveedor 1", "2598"), ("Proveedor 2", "2550"), ("Proveedor 3", "7399.08"),
+        ("NUEVA ERA", "2489"), ("Proveedor 5", "2550"),
+    ]
+
+
+@pytest.mark.parametrize("crudo, esperado", [
+    ("9", "Proveedor 9"), (" 5455 ", "Proveedor 5455"), ("Proveedor 12206", "Proveedor 12206"),
+    ("Drog. 20 de Junio", "Drog. 20 de Junio"), ("3M", "3M"),
+])
+def test_provider_that_is_only_a_number_is_named_proveedor_n(crudo, esperado):
+    """Live run of 0.12 on medicamentos_nov_26: the document identifies providers by
+    vendor id ("9", "5455"); the expected results name them "Proveedor 9"."""
+    datos = rc._expandir_ofertas({
+        "proveedores": [crudo],
+        "renglones": [{"renglon": "1", "ofertas": [{"p": 0, "precio": "10", "marca": "A"}]}],
+    })
+    assert datos["proveedores"] == [esperado]
+    assert list(datos["renglones"][0]["proveedores_precios"]) == [esperado]
+
+
+def test_prompt_asks_for_empty_name_and_kept_position_for_unnamed_providers():
+    assert 'Use "sin proveedor"' not in rc._PROMPT_UNIFIED
+    assert ('If a provider has no name, use an empty string "" and keep it in its '
+            'column position') in rc._PROMPT_UNIFIED
