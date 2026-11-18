@@ -1028,6 +1028,46 @@ def _count_pdf_pages(filepath: Path) -> int | None:
         return None
 
 
+def _spread_page_indices(total_pages: int, samples: int) -> list[int]:
+    """Up to `samples` page indices evenly spread over the document, in order.
+
+    With an odd `samples` (>= 3) the first, middle and last pages are always
+    included; short documents yield every page once.
+    """
+    if total_pages <= 0:
+        return []
+    if samples <= 1 or total_pages == 1:
+        return [0]
+    return sorted({i * (total_pages - 1) // (samples - 1) for i in range(samples)})
+
+
+def is_scanned_pdf_spread(path: Path, sample_pages: int = 5) -> bool:
+    """`is_scanned_pdf` over pages spread across the document, for the fragment path.
+
+    `is_scanned_pdf` only looks at the first 3 pages, so a native cover
+    followed by a scanned annex (or the reverse) is misrouted. This variant
+    samples first, middle and last plus evenly spaced pages (5 in total:
+    enough to reach every quarter of the document while staying cheap) and
+    keeps the same criteria: a page has text when it has more than 50 chars,
+    and the PDF is scanned when fewer than 50% of the sampled pages have text
+    (so mostly-scanned samples go to the scanned path; a tie stays native).
+
+    Falls back to False (assume native) if PyMuPDF is not installed.
+    `is_scanned_pdf` stays unchanged for the other pipelines.
+    """
+    if not PYMUPDF_AVAILABLE:
+        return False
+    doc = fitz.open(str(path))
+    try:
+        indices = _spread_page_indices(len(doc), sample_pages)
+        if not indices:
+            return False
+        text_pages = sum(1 for i in indices if len(doc[i].get_text()) > 50)
+        return (text_pages / len(indices)) < 0.5
+    finally:
+        doc.close()
+
+
 def _page_text_and_tables(page, found_tables: list) -> str:
     """Text of a pdfplumber page and its `page.find_tables()`, in reading order.
 
@@ -1124,7 +1164,7 @@ def _parse_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
         logger.warning("docling not available, routing PDF to Gemini Vision: %s", filepath.name)
         return [Fragmento(paginas=whole, hoja=None, texto=_parse_image(filepath))]
 
-    scanned = is_scanned_pdf(filepath)
+    scanned = is_scanned_pdf_spread(filepath)
 
     if not scanned:
         if PDFPLUMBER_AVAILABLE:

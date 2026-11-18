@@ -1,5 +1,5 @@
 """`parse_document_fragmentos`: el documento en fragmentos con procedencia (páginas u hoja)
-(openspec comparativas-agente-formatos, tareas 1.3, 1.4, 1.5 y 1.5b).
+(openspec comparativas-agente-formatos, tareas 1.3, 1.4, 1.5, 1.5b y 1.6).
 
 Docling y Gemini Vision se reemplazan con monkeypatch: ninguna prueba llama a servicios externos.
 """
@@ -92,7 +92,7 @@ def pdf_nativo_sin_servicios(monkeypatch):
 @pytest.fixture
 def pdf_escaneado(monkeypatch):
     monkeypatch.setattr(parsers, "DOCLING_AVAILABLE", True)
-    monkeypatch.setattr(parsers, "is_scanned_pdf", lambda path: True)
+    monkeypatch.setattr(parsers, "is_scanned_pdf_spread", lambda path: True)
 
 
 def _docling_falso(fallan: set[str] = frozenset()):
@@ -180,7 +180,7 @@ class TestPdfNativo:
         pdf = tmp_path / "vacio.pdf"
         _generar_pdf_paginas(pdf, ["", ""])
         monkeypatch.setattr(parsers, "DOCLING_AVAILABLE", True)
-        monkeypatch.setattr(parsers, "is_scanned_pdf", lambda path: False)
+        monkeypatch.setattr(parsers, "is_scanned_pdf_spread", lambda path: False)
         monkeypatch.setattr(parsers, "_split_pdf_by_pages", lambda path, pages_per_chunk: [])
         monkeypatch.setattr(parsers, "_docling_convert", _docling_falso())
 
@@ -440,3 +440,76 @@ class TestErrores:
             parse_document_fragmentos(roto)
         assert error.value.filepath == roto
         assert error.value.__cause__ is error.value.cause
+
+
+TEXTO_LARGO = "Comparativa de precios: DROGUERIA ALFA, renglon 1, PARACETAMOL 500MG, 100,00"
+
+
+class TestDeteccionDeEscaneoRepartida:
+    """`is_scanned_pdf_spread` mira páginas repartidas; `is_scanned_pdf` sigue con las 3 primeras."""
+
+    @pytest.mark.parametrize(
+        ("total", "esperado"),
+        [
+            (0, []),
+            (1, [0]),
+            (2, [0, 1]),
+            (3, [0, 1, 2]),
+            (5, [0, 1, 2, 3, 4]),
+            (10, [0, 2, 4, 6, 9]),
+            (101, [0, 25, 50, 75, 100]),
+        ],
+    )
+    def test_indices_repartidos_primera_medio_ultima(self, total, esperado):
+        assert parsers._spread_page_indices(total, 5) == esperado
+
+    def test_primeras_con_texto_y_resto_escaneado_es_escaneado(self, tmp_path):
+        pdf = tmp_path / "anexo_escaneado.pdf"
+        _generar_pdf_paginas(pdf, [TEXTO_LARGO] * 3 + [""] * 7)
+
+        assert parsers.is_scanned_pdf_spread(pdf) is True
+        assert parsers.is_scanned_pdf(pdf) is False
+
+    def test_primeras_en_blanco_y_resto_con_texto_es_nativo(self, tmp_path):
+        pdf = tmp_path / "caratula_escaneada.pdf"
+        _generar_pdf_paginas(pdf, [""] * 3 + [TEXTO_LARGO] * 7)
+
+        assert parsers.is_scanned_pdf_spread(pdf) is False
+        assert parsers.is_scanned_pdf(pdf) is True
+
+    @pytest.mark.parametrize(
+        ("textos", "esperado"),
+        [
+            ([TEXTO_LARGO], False),
+            ([""], True),
+            ([TEXTO_LARGO, ""], False),
+            (["", ""], True),
+        ],
+    )
+    def test_pdf_de_una_y_dos_paginas(self, tmp_path, textos, esperado):
+        pdf = tmp_path / "corto.pdf"
+        _generar_pdf_paginas(pdf, textos)
+
+        assert parsers.is_scanned_pdf_spread(pdf) is esperado
+
+    def test_sin_pymupdf_asume_nativo(self, tmp_path, monkeypatch):
+        pdf = tmp_path / "escaneado.pdf"
+        _generar_pdf_paginas(pdf, ["", "", ""])
+        monkeypatch.setattr(parsers, "PYMUPDF_AVAILABLE", False)
+
+        assert parsers.is_scanned_pdf_spread(pdf) is False
+
+    def test_fragmentos_usan_la_deteccion_repartida(self, tmp_path, monkeypatch):
+        pdf = tmp_path / "comparativa.pdf"
+        _generar_pdf_paginas(pdf, [TEXTO_LARGO])
+        llamadas = []
+        monkeypatch.setattr(parsers, "DOCLING_AVAILABLE", True)
+        monkeypatch.setattr(parsers, "is_scanned_pdf", _no_llamar)
+        monkeypatch.setattr(
+            parsers, "is_scanned_pdf_spread", lambda path: llamadas.append(path) or False
+        )
+
+        assert parse_document_fragmentos(pdf) == [
+            Fragmento(paginas=(1, 1), hoja=None, texto=TEXTO_LARGO),
+        ]
+        assert llamadas == [pdf]

@@ -154,8 +154,12 @@
        comparativa; los precios están en la segunda hoja, que no se leía. Lo resuelve 1.5. Tests
        con filas, columnas, grupos y autofiltro ocultos en `.xlsx`; en `.xls` y `.ods` pandas
        tampoco mira la visibilidad, sin test para `.xls` (no hay `xlwt` para generarlo).
-- [ ] 1.6 Test + cambio en `parsers.py`: `is_scanned_pdf` muestrea páginas repartidas, no solo las 3
+- [x] 1.6 Test + cambio en `parsers.py`: `is_scanned_pdf` muestrea páginas repartidas, no solo las 3
       primeras.
+      Función nueva `is_scanned_pdf_spread`, usada solo por `parse_document_fragmentos`: 5 páginas
+      repartidas (primera, medio, última e intermedias), mismo umbral (>50 caracteres) y misma regla
+      (escaneado si menos de la mitad tiene texto). Por decisión del usuario, `is_scanned_pdf` queda
+      igual para licitaciones, directas y órdenes de compra.
 - [ ] 1.7 Test + `analizador.py`: muestra del documento, llamada con `response_schema`, cálculo de
       huella.
 - [ ] 1.8 Test + corte en bloques según `patron_renglon`, con `contexto` repetido en cada bloque.
