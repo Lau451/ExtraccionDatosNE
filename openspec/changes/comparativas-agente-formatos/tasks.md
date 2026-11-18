@@ -102,7 +102,18 @@
        `row_count`). La pantalla agrupa por renglón y pagina de a `MAX_FILAS_EDITABLES` filas
        (constante del frontend, sin paginación en el backend) sin partir un renglón; las
        ediciones se conservan entre páginas y se confirman todas.
-- [ ] 0.12 Correr la medición y comparar contra la línea de base.
+- [x] 0.12 Correr la medición y comparar contra la línea de base.
+       Corrida `linea_base/20261118-084327` (21 archivos, 19 con salida). Sobre los 18 documentos
+       con salida en ambas (base = `093711` + reproceso `114800`): renglones 1745 -> 2112 de 2293,
+       ofertas 5963 -> 7271 de 13214 (45.1% -> 55.0%), marcas 85.5% -> 78.2%, faltan 7034 -> 5568,
+       inventadas 1648 -> 2022, precio 217 -> 375; top 3 3155 -> 3567. Total de la corrida nueva
+       (19 docs): ofertas 54.8%, marcas 79.3%, top 3 27.1%.
+       Mejoran ANAULA (759 -> 1495), Comparativa (3) (1244 -> 1727), CP 30-26, LIC PRIV 12-26 y
+       Faltas Ocasa (antes sin salida). Empeoran PEDIDO 725 (159 -> 56: el proveedor sale como
+       "sin proveedor"), medicamentos_nov_26 (182 -> 0: proveedor "9" contra "Proveedor 9",
+       precios iguales) y marcas (variantes completas como "DENVER FARMA" contra "DENVER").
+       Siguen sin salida c10150 (filas ocultas, 1.5b) y F-LPR-034-26 (sin proveedores detectados);
+       Descartables y Medicamentos JUNIO siguen cerca de 1%.
 
 ## Etapa 1 — Estructura y prompt por capas
 
