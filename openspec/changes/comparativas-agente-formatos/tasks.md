@@ -160,8 +160,14 @@
       repartidas (primera, medio, última e intermedias), mismo umbral (>50 caracteres) y misma regla
       (escaneado si menos de la mitad tiene texto). Por decisión del usuario, `is_scanned_pdf` queda
       igual para licitaciones, directas y órdenes de compra.
-- [ ] 1.7 Test + `analizador.py`: muestra del documento, llamada con `response_schema`, cálculo de
+- [x] 1.7 Test + `analizador.py`: muestra del documento, llamada con `response_schema`, cálculo de
       huella.
+      `analizar_estructura(fragmentos)` -> `ResultadoAnalisis(perfil, huella, senales)`. Muestra de hasta
+      24.000 caracteres: mitad para los primeros fragmentos, un cuarto para el del medio y otro para el
+      último, con su procedencia. `columnas` viaja como lista `{rol, como_reconocerla}` y `layout` con
+      enum; una respuesta inválida es `AnalisisEstructuraError` (sin reintento). La huella sale de la
+      primera fila de cada tabla markdown del documento, sin filas con mayoría de números ni nombres
+      de proveedores del perfil. Tests en `tests/extraccion_agente/test_analizador.py`, Gemini simulado.
 - [ ] 1.8 Test + corte en bloques según `patron_renglon`, con `contexto` repetido en cada bloque.
 - [ ] 1.9 Test + `prompt_builder.py`: capas 1, 2, 3 y 6, con tope de tokens por capa.
 - [ ] 1.10 Test + `extractor.py` y unión entre bloques (normalización de proveedor y de renglón,

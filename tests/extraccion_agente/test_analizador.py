@@ -1,0 +1,241 @@
+"""Structure analyzer (openspec comparativas-agente-formatos, task 1.7, design 3.2): document
+sample, parser signals, one Gemini call with response_schema and the structural fingerprint.
+
+Gemini is replaced with patch.object: no test calls the real service.
+"""
+
+import json
+from unittest.mock import MagicMock, patch
+
+import pytest
+from google.genai import types
+
+import services.extraccion.comparativas_agente.analizador as an
+from services.extraccion.comparativas_agente.modelos import PerfilEstructura
+from services.extraccion.gemini_errors import GeminiTruncationError
+from services.extraccion.parsers import Fragmento
+
+
+def _tabla(encabezado: list[str], *filas: list[str]) -> str:
+    lineas = ["| " + " | ".join(encabezado) + " |", "| " + " | ".join(["---"] * len(encabezado)) + " |"]
+    lineas += ["| " + " | ".join(fila) + " |" for fila in filas]
+    return "\n".join(lineas)
+
+
+def _paginas(*textos: str) -> list[Fragmento]:
+    return [Fragmento(paginas=(i, i), hoja=None, texto=t) for i, t in enumerate(textos, start=1)]
+
+
+PERFIL_JSON = {
+    "layout": "proveedores_en_filas",
+    "patron_renglon": r"^\d+$",
+    "columnas": [
+        {"rol": "renglon", "como_reconocerla": "columna Item"},
+        {"rol": "precio_unitario", "como_reconocerla": "columna P.Unit"},
+    ],
+    "ubicacion_marca": "columna propia",
+    "ubicacion_proveedor": "primera celda de la fila",
+    "proveedores": ["DROGUERIA ALFA", "DROGUERIA BETA"],
+    "no_cotiza": ["NO COTIZA"],
+    "encabezados_repetidos": True,
+    "tablas_partidas_entre_paginas": False,
+    "numeracion_reinicia_por_seccion": False,
+    "ambiguedades": [],
+    "confianza": 0.9,
+}
+
+
+def _respuesta(texto: str, finish_reason: str = "STOP") -> MagicMock:
+    respuesta = MagicMock()
+    respuesta.text = texto
+    respuesta.candidates = [MagicMock(finish_reason=finish_reason)]
+    return respuesta
+
+
+@pytest.fixture
+def gemini():
+    with patch.object(an, "get_next_client", return_value=MagicMock()), \
+         patch.object(an, "generate_with_fallback") as gen:
+        yield gen
+
+
+# --- Sample --------------------------------------------------------------------------------
+
+def test_muestra_de_un_fragmento_corto_es_el_fragmento_entero():
+    fragmentos = [Fragmento(paginas=None, hoja="Comparativa", texto="hola")]
+    muestra = an.seleccionar_muestra(fragmentos)
+    assert [(m.indice, m.texto) for m in muestra] == [(0, "hola")]
+    assert "Comparativa" in muestra[0].etiqueta
+
+
+def test_muestra_de_un_fragmento_largo_conserva_principio_y_final_dentro_del_tope():
+    texto = "INICIO" + "x" * (an.MAX_CARACTERES_MUESTRA * 2) + "FINAL"
+    muestra = an.seleccionar_muestra([Fragmento(paginas=None, hoja=None, texto=texto)])
+    assert len(muestra) == 1
+    assert muestra[0].texto.startswith("INICIO")
+    assert muestra[0].texto.endswith("FINAL")
+    assert len(muestra[0].texto) <= an.MAX_CARACTERES_MUESTRA
+
+
+def test_muestra_de_dos_y_tres_fragmentos_los_toma_a_todos_en_orden_sin_repetir():
+    assert [m.indice for m in an.seleccionar_muestra(_paginas("a", "b"))] == [0, 1]
+    assert [m.indice for m in an.seleccionar_muestra(_paginas("a", "b", "c"))] == [0, 1, 2]
+
+
+def test_muestra_de_muchos_fragmentos_toma_primeros_medio_y_ultimo_dentro_del_tope():
+    largo = "y" * (an.MAX_CARACTERES_MUESTRA // 3)
+    fragmentos = _paginas(*[f"pagina {i} {largo}" for i in range(1, 21)])
+    muestra = an.seleccionar_muestra(fragmentos)
+    indices = [m.indice for m in muestra]
+    assert indices[0] == 0
+    assert indices[-2:] == [10, 19]
+    assert indices == sorted(set(indices))
+    assert sum(len(m.texto) for m in muestra) <= an.MAX_CARACTERES_MUESTRA
+    assert muestra[-1].etiqueta == "page 20"
+
+
+def test_muestra_sin_fragmentos_es_error():
+    with pytest.raises(an.AnalisisEstructuraError):
+        an.seleccionar_muestra([])
+
+
+def test_etiquetas_de_procedencia():
+    assert an._etiqueta(Fragmento(paginas=(3, 3), hoja=None, texto="")) == "page 3"
+    assert an._etiqueta(Fragmento(paginas=(1, 15), hoja=None, texto="")) == "pages 1-15"
+    assert an._etiqueta(Fragmento(paginas=None, hoja="Hoja 2", texto="")) == "sheet 'Hoja 2'"
+    assert an._etiqueta(Fragmento(paginas=None, hoja=None, texto="")) == "whole document"
+
+
+# --- Parser signals ------------------------------------------------------------------------
+
+def test_senales_columnas_encabezado_repetido_y_fragmentos_sin_tabla():
+    encabezado = ["Proveedor", "Item", "P.Unit"]
+    fragmentos = _paginas(
+        "Título\n" + _tabla(encabezado, ["ALFA", "1", "10,00"]),
+        "solo texto, sin tabla",
+        _tabla(encabezado, ["BETA", "2", "11,00"]) + "\n\n" + _tabla(["Nota", "Valor"], ["a", "b"]),
+    )
+    senales = an.calcular_senales(fragmentos)
+    assert senales.columnas_por_tabla == {3: 2, 2: 1}
+    assert senales.encabezado_repetido is True
+    assert senales.fragmentos_sin_tabla == ["page 2"]
+
+
+def test_senales_sin_encabezado_repetido():
+    fragmentos = _paginas(_tabla(["A", "B"], ["1", "2"]), _tabla(["C", "D"], ["3", "4"]))
+    senales = an.calcular_senales(fragmentos)
+    assert senales.encabezado_repetido is False
+    assert senales.fragmentos_sin_tabla == []
+
+
+# --- Gemini call ---------------------------------------------------------------------------
+
+def test_respuesta_valida_da_el_perfil_con_columnas_como_dict(gemini):
+    gemini.return_value = _respuesta(json.dumps(PERFIL_JSON))
+    fragmentos = _paginas(_tabla(["Proveedor", "Item", "P.Unit"], ["DROGUERIA ALFA", "1", "100,00"]))
+
+    resultado = an.analizar_estructura(fragmentos)
+
+    assert isinstance(resultado.perfil, PerfilEstructura)
+    assert resultado.perfil.columnas == {"renglon": "columna Item", "precio_unitario": "columna P.Unit"}
+    assert resultado.perfil.layout == "proveedores_en_filas"
+    assert resultado.huella == an.huella_estructural(resultado.perfil, fragmentos)
+    contenido = gemini.call_args.args[1]
+    assert "page 1" in contenido and "DROGUERIA ALFA" in contenido
+    assert "columns per table" in contenido.lower()
+
+
+def test_la_llamada_usa_schema_temperatura_cero_y_thinking_cero_con_fallback_propio(gemini):
+    gemini.return_value = _respuesta(json.dumps(PERFIL_JSON))
+    an.analizar_estructura(_paginas("texto"))
+
+    config = gemini.call_args.kwargs["config"]
+    fallback = gemini.call_args.kwargs["fallback_config"]
+    assert config.response_mime_type == "application/json"
+    assert config.response_schema is an._RESPONSE_SCHEMA
+    assert config.temperature == 0
+    assert config.thinking_config.thinking_budget == 0
+    assert fallback.response_schema is an._RESPONSE_SCHEMA
+    assert fallback.temperature is None
+    assert fallback.thinking_config.thinking_level == types.ThinkingLevel.MINIMAL
+
+
+def test_schema_restringe_layout_y_representa_columnas_como_lista():
+    propiedades = an._RESPONSE_SCHEMA.properties
+    assert set(propiedades["layout"].enum) == {
+        "proveedores_en_columnas", "proveedores_en_filas", "bloque_por_proveedor", "mixto"}
+    columnas = propiedades["columnas"]
+    assert columnas.type == types.Type.ARRAY
+    assert set(columnas.items.properties) == {"rol", "como_reconocerla"}
+    assert set(an._RESPONSE_SCHEMA.required) == set(PerfilEstructura.model_fields)
+
+
+def test_prompt_pide_solo_estructura_sin_precios():
+    assert "do not transcribe prices" in an._PROMPT_ANALISIS.lower()
+
+
+@pytest.mark.parametrize("texto", [
+    "{no es json",
+    json.dumps({**PERFIL_JSON, "layout": "desconocido"}),
+    json.dumps({**PERFIL_JSON, "confianza": 1.5}),
+    json.dumps({k: v for k, v in PERFIL_JSON.items() if k != "proveedores"}),
+    json.dumps({**PERFIL_JSON, "columnas": [{"rol": "marca", "como_reconocerla": "a"},
+                                             {"rol": "marca", "como_reconocerla": "b"}]}),
+    json.dumps([PERFIL_JSON]),
+])
+def test_respuesta_invalida_es_error_del_analizador_sin_reintentar(gemini, texto):
+    gemini.return_value = _respuesta(texto)
+    with pytest.raises(an.AnalisisEstructuraError):
+        an.analizar_estructura(_paginas("texto"))
+    assert gemini.call_count == 1
+
+
+def test_respuesta_truncada_es_gemini_truncation_error(gemini):
+    gemini.return_value = _respuesta('{"layout": "mix', finish_reason="FinishReason.MAX_TOKENS")
+    with pytest.raises(GeminiTruncationError):
+        an.analizar_estructura(_paginas("texto"))
+    assert gemini.call_count == 1
+
+
+def test_configs_serialize_for_the_sdk():
+    for config in (an._JSON_CONFIG, an._JSON_CONFIG_FALLBACK):
+        types.GenerateContentConfig.model_validate(config.model_dump(mode="json", exclude_none=True))
+
+
+# --- Fingerprint ---------------------------------------------------------------------------
+
+def _perfil(**cambios) -> PerfilEstructura:
+    datos = {**PERFIL_JSON, "columnas": {"renglon": "Item"}, **cambios}
+    return PerfilEstructura.model_validate(datos)
+
+
+def test_huella_igual_para_el_mismo_formato_con_otros_datos():
+    doc_a = _paginas(
+        _tabla(["Renglón", "Descripción", "Cant.", "Precio Unit."], ["1", "PARACETAMOL", "10", "100,00"]),
+        _tabla(["Renglón", "Descripción", "Cant.", "Precio Unit."], ["2", "IBUPROFENO", "5", "50,00"]),
+    )
+    doc_b = _paginas(
+        _tabla(["PRECIO UNIT. 2025", "renglon", "descripcion", "cant"], ["7", "AMOXICILINA", "3", "9,99"]),
+    )
+    huella_a = an.huella_estructural(_perfil(), doc_a)
+    assert huella_a == an.huella_estructural(_perfil(), doc_b)
+    assert len(huella_a) == 64 and all(c in "0123456789abcdef" for c in huella_a)
+
+
+def test_huella_ignora_proveedores_y_filas_de_continuacion():
+    doc_a = _paginas(
+        _tabla(["Renglón", "Descripción", "DROGUERIA ALFA", "DROGUERIA BETA"], ["1", "X", "1,00", "2,00"]),
+        _tabla(["15", "PARACETAMOL 500MG", "10,00", "12,00"], ["16", "Y", "1,00", "2,00"]),
+    )
+    doc_b = _paginas(_tabla(["Renglón", "Descripción", "Farmex", "Kellerhoff"], ["1", "Z", "3,00", "4,00"]))
+    perfil_a = _perfil(layout="proveedores_en_columnas", proveedores=["Drogueria Alfa", "Droguería Beta"])
+    perfil_b = _perfil(layout="proveedores_en_columnas", proveedores=["FARMEX", "KELLERHOFF"])
+    assert an.huella_estructural(perfil_a, doc_a) == an.huella_estructural(perfil_b, doc_b)
+
+
+def test_huella_cambia_con_un_encabezado_o_con_el_layout():
+    doc = _paginas(_tabla(["Renglón", "Descripción", "Precio"], ["1", "X", "1,00"]))
+    otro = _paginas(_tabla(["Renglón", "Descripción", "Precio", "Marca"], ["1", "X", "1,00", "M"]))
+    base = an.huella_estructural(_perfil(), doc)
+    assert base != an.huella_estructural(_perfil(), otro)
+    assert base != an.huella_estructural(_perfil(layout="mixto"), doc)

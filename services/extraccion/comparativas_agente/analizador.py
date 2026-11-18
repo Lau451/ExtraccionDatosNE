@@ -1,0 +1,347 @@
+"""Structure analyzer (design.md section 3.2, task 1.7).
+
+One Gemini call with response_schema over a sample of the document (first pages or sheet, one
+from the middle and the last), plus cheap signals from the parser output. Returns the
+PerfilEstructura and the structural fingerprint (huella) used to recognize a known format.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+import unicodedata
+from collections import Counter
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, get_args
+
+from google.genai import types
+from pydantic import ValidationError
+
+from services.extraccion.config import generate_with_fallback, get_next_client
+from services.extraccion.gemini_errors import GeminiTruncationError, handle_gemini_errors
+
+from .modelos import Layout, PerfilEstructura
+
+if TYPE_CHECKING:
+    from services.extraccion.parsers import Fragmento
+
+logger = logging.getLogger(__name__)
+
+# Design 9: the analysis is one extra call per new format. 24k chars (~6k input tokens) is
+# well under one extraction chunk (_CHUNK_THRESHOLD = 40k chars in robot_comparativas) and
+# still fits the headers, a few full rows and the closing pages of a long comparativa.
+MAX_CARACTERES_MUESTRA = 24_000
+# Half goes to the opening fragments (headers, provider list); a quarter each to the middle
+# and the last fragment (header repetition, split tables, totals or notes at the end).
+_CARACTERES_INICIO = MAX_CARACTERES_MUESTRA // 2
+_CARACTERES_MEDIO = MAX_CARACTERES_MUESTRA // 4
+_CARACTERES_FINAL = MAX_CARACTERES_MUESTRA // 4
+_OMITIDO = "\n[...]\n"
+
+
+class AnalisisEstructuraError(Exception):
+    """The analyzer could not produce a valid PerfilEstructura (no profile is made up)."""
+
+
+@dataclass(frozen=True)
+class Muestra:
+    """One sampled fragment: its position in the document, provenance and (maybe cut) text."""
+
+    indice: int
+    etiqueta: str
+    texto: str
+
+
+@dataclass(frozen=True)
+class SenalesParser:
+    """Deterministic hints from the parsed fragments (design 3.2)."""
+
+    columnas_por_tabla: dict[int, int]      # column count -> number of tables with it
+    encabezado_repetido: bool               # the same header row opens two or more tables
+    fragmentos_sin_tabla: list[str]         # provenance labels
+
+
+@dataclass(frozen=True)
+class ResultadoAnalisis:
+    perfil: PerfilEstructura
+    huella: str
+    senales: SenalesParser
+
+
+# ---------------------------------------------------------------------------
+# Sample
+# ---------------------------------------------------------------------------
+
+
+def _etiqueta(fragmento: Fragmento) -> str:
+    if fragmento.paginas is not None:
+        desde, hasta = fragmento.paginas
+        return f"page {desde}" if desde == hasta else f"pages {desde}-{hasta}"
+    if fragmento.hoja is not None:
+        return f"sheet '{fragmento.hoja}'"
+    return "whole document"
+
+
+def _recortar(texto: str, limite: int) -> str:
+    """Cut texto to limite chars keeping its start and its end."""
+    if len(texto) <= limite:
+        return texto
+    conservar = limite - len(_OMITIDO)
+    cabeza = conservar // 2
+    return texto[:cabeza] + _OMITIDO + texto[len(texto) - (conservar - cabeza):]
+
+
+def seleccionar_muestra(fragmentos: list[Fragmento]) -> list[Muestra]:
+    """First fragments up to half the budget, then the middle and the last one, in order."""
+    if not fragmentos:
+        raise AnalisisEstructuraError("documento sin fragmentos: no hay nada que analizar")
+    if len(fragmentos) == 1:
+        unico = fragmentos[0]
+        return [Muestra(0, _etiqueta(unico), _recortar(unico.texto, MAX_CARACTERES_MUESTRA))]
+
+    elegidos: dict[int, str] = {0: _recortar(fragmentos[0].texto, _CARACTERES_INICIO)}
+    usados = len(elegidos[0])
+    for indice in range(1, len(fragmentos)):
+        texto = fragmentos[indice].texto
+        if usados + len(texto) > _CARACTERES_INICIO:
+            break
+        elegidos[indice] = texto
+        usados += len(texto)
+    for indice, limite in ((len(fragmentos) // 2, _CARACTERES_MEDIO), (len(fragmentos) - 1, _CARACTERES_FINAL)):
+        if indice not in elegidos:
+            elegidos[indice] = _recortar(fragmentos[indice].texto, limite)
+    return [Muestra(i, _etiqueta(fragmentos[i]), elegidos[i]) for i in sorted(elegidos)]
+
+
+# ---------------------------------------------------------------------------
+# Markdown tables and parser signals
+# ---------------------------------------------------------------------------
+
+_SEPARADOR = re.compile(r"^:?-+:?$")
+
+
+def _celdas(linea: str) -> list[str]:
+    return [celda.strip() for celda in linea.strip()[1:-1].split("|")]
+
+
+def _encabezados_de_tablas(texto: str) -> list[list[str]]:
+    """First row of every markdown pipe table in texto (consecutive '|...|' lines)."""
+    encabezados, en_tabla = [], False
+    for linea in texto.splitlines():
+        es_fila = linea.strip().startswith("|") and linea.strip().endswith("|") and len(linea.strip()) > 1
+        if es_fila and not en_tabla:
+            celdas = _celdas(linea)
+            if not all(_SEPARADOR.match(c.replace(" ", "")) for c in celdas):
+                encabezados.append(celdas)
+        en_tabla = es_fila
+    return encabezados
+
+
+def _normalizar(texto: str) -> str:
+    """Lowercase, no accents, no digits; any other non-letter run becomes one space."""
+    sin_acentos = "".join(
+        c for c in unicodedata.normalize("NFKD", texto.lower()) if not unicodedata.combining(c)
+    )
+    return " ".join(re.sub(r"[^a-z]+", " ", sin_acentos).split())
+
+
+def calcular_senales(fragmentos: list[Fragmento]) -> SenalesParser:
+    """Signals over all fragments (cheap: no model involved)."""
+    columnas: Counter[int] = Counter()
+    vistos: Counter[tuple[str, ...]] = Counter()
+    sin_tabla = []
+    for fragmento in fragmentos:
+        encabezados = _encabezados_de_tablas(fragmento.texto)
+        if not encabezados:
+            sin_tabla.append(_etiqueta(fragmento))
+        for encabezado in encabezados:
+            columnas[len(encabezado)] += 1
+            clave = tuple(_normalizar(c) for c in encabezado)
+            if any(clave):
+                vistos[clave] += 1
+    return SenalesParser(
+        columnas_por_tabla=dict(columnas),
+        encabezado_repetido=any(veces > 1 for veces in vistos.values()),
+        fragmentos_sin_tabla=sin_tabla,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Structural fingerprint
+# ---------------------------------------------------------------------------
+
+
+def _es_encabezado(celdas: list[str]) -> bool:
+    """A table's first row counts as a header when fewer than half of its non-empty cells
+    have digits: a table continued from the previous page opens with a data row (renglon,
+    quantity, prices), whose description would make the fingerprint vary per document."""
+    llenas = [c for c in celdas if c]
+    con_digitos = sum(1 for c in llenas if any(ch.isdigit() for ch in c))
+    return bool(llenas) and con_digitos * 2 < len(llenas)
+
+
+def huella_estructural(perfil: PerfilEstructura, fragmentos: list[Fragmento]) -> str:
+    """sha256 hex of the normalized headers (sorted, deduplicated) plus the layout.
+
+    Headers come from the document, not from the model: the first row of every markdown
+    table in all fragments, when it looks like a header (_es_encabezado). Cells naming one of
+    perfil.proveedores are left out (with providers in columns the header carries them), so
+    two files of the same format with other providers, prices or numbers match.
+    """
+    proveedores = {_normalizar(p) for p in perfil.proveedores} - {""}
+    encabezados = {
+        normalizada
+        for fragmento in fragmentos
+        for fila in _encabezados_de_tablas(fragmento.texto)
+        if _es_encabezado(fila)
+        for normalizada in map(_normalizar, fila)
+        if normalizada and normalizada not in proveedores
+    }
+    contenido = json.dumps({"layout": perfil.layout, "encabezados": sorted(encabezados)}, ensure_ascii=True)
+    return hashlib.sha256(contenido.encode("utf-8")).hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# Gemini call
+# ---------------------------------------------------------------------------
+
+_LISTA_TEXTOS = types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING))
+
+# Gemini schemas have no free-form maps: columnas travels as a list of {rol, como_reconocerla}
+# and becomes PerfilEstructura.columnas (dict) after the call.
+_RESPONSE_SCHEMA = types.Schema(
+    type=types.Type.OBJECT,
+    properties={
+        "layout": types.Schema(type=types.Type.STRING, enum=list(get_args(Layout))),
+        "patron_renglon": types.Schema(type=types.Type.STRING),
+        "columnas": types.Schema(
+            type=types.Type.ARRAY,
+            items=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "rol": types.Schema(type=types.Type.STRING),
+                    "como_reconocerla": types.Schema(type=types.Type.STRING),
+                },
+                required=["rol", "como_reconocerla"],
+            ),
+        ),
+        "ubicacion_marca": types.Schema(type=types.Type.STRING),
+        "ubicacion_proveedor": types.Schema(type=types.Type.STRING),
+        "proveedores": _LISTA_TEXTOS,
+        "no_cotiza": _LISTA_TEXTOS,
+        "encabezados_repetidos": types.Schema(type=types.Type.BOOLEAN),
+        "tablas_partidas_entre_paginas": types.Schema(type=types.Type.BOOLEAN),
+        "numeracion_reinicia_por_seccion": types.Schema(type=types.Type.BOOLEAN),
+        "ambiguedades": _LISTA_TEXTOS,
+        "confianza": types.Schema(type=types.Type.NUMBER),
+    },
+    required=[
+        "layout", "patron_renglon", "columnas", "ubicacion_marca", "ubicacion_proveedor",
+        "proveedores", "no_cotiza", "encabezados_repetidos", "tablas_partidas_entre_paginas",
+        "numeracion_reinicia_por_seccion", "ambiguedades", "confianza",
+    ],
+)
+
+# Same split as robot_comparativas: thinking off for the 2.5 primary (thinking_budget is its
+# control), default temperature and MINIMAL thinking for the Gemini 3 fallback. The profile
+# is small, so the output cap is far below the extraction one.
+_JSON_CONFIG = types.GenerateContentConfig(
+    response_mime_type="application/json",
+    response_schema=_RESPONSE_SCHEMA,
+    temperature=0,
+    thinking_config=types.ThinkingConfig(thinking_budget=0),
+    max_output_tokens=8_192,
+)
+
+_JSON_CONFIG_FALLBACK = types.GenerateContentConfig(
+    response_mime_type="application/json",
+    response_schema=_RESPONSE_SCHEMA,
+    thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL),
+    max_output_tokens=8_192,
+)
+
+_PROMPT_ANALISIS = """You analyze the STRUCTURE of a price comparison document (comparativa de ofertas) \
+from an Argentine public tender. You only describe how the document is laid out; do not \
+transcribe prices, quantities or any row data.
+
+You get a sample of the document (some fragments, each labelled with the pages or sheet it comes \
+from; "[...]" marks cut text) and signals computed by the parser over the whole document.
+
+Describe:
+- layout: proveedores_en_columnas (one column per provider), proveedores_en_filas (one row per \
+offer with the provider in a cell), bloque_por_proveedor (one section per provider) or mixto.
+- patron_renglon: how an item (renglon) number looks, as a regex or a short description.
+- columnas: one entry per column role (renglon, descripcion, cantidad, precio_unitario, \
+precio_total, marca, or another role if needed), with how to recognize that column.
+- ubicacion_marca and ubicacion_proveedor: where the brand and the provider name are found.
+- proveedores: every provider name, exactly as written. no_cotiza: texts meaning "does not quote".
+- encabezados_repetidos, tablas_partidas_entre_paginas, numeracion_reinicia_por_seccion.
+- ambiguedades: anything unclear about the structure. confianza: 0 to 1."""
+
+
+def _armar_contenido(muestra: list[Muestra], senales: SenalesParser, total: int) -> str:
+    columnas = ", ".join(f"{n} columns: {veces} tables" for n, veces in sorted(senales.columnas_por_tabla.items()))
+    partes = [
+        _PROMPT_ANALISIS,
+        "## Parser signals",
+        f"- Fragments in the document: {total}",
+        f"- Columns per table: {columnas or 'no tables'}",
+        f"- Same header row opens more than one table: {'yes' if senales.encabezado_repetido else 'no'}",
+        f"- Fragments without a table: {', '.join(senales.fragmentos_sin_tabla) or 'none'}",
+        "## Sample",
+    ]
+    partes += [f"### Fragment {m.indice + 1} of {total} ({m.etiqueta})\n{m.texto}" for m in muestra]
+    return "\n\n".join(partes)
+
+
+@handle_gemini_errors(max_retries=4, backoff_factor=40.0)
+def _llamar_gemini(contenido: str) -> str:
+    """Raw JSON text. Validation runs outside so a bad profile is not retried as an API error."""
+    response = generate_with_fallback(
+        get_next_client(), contenido, config=_JSON_CONFIG, fallback_config=_JSON_CONFIG_FALLBACK,
+    )
+    finish_reason = str(response.candidates[0].finish_reason) if response.candidates else None
+    logger.info("Análisis de estructura: %d chars, finish_reason=%s", len(response.text), finish_reason)
+    if finish_reason and "MAX_TOKENS" in finish_reason:
+        raise GeminiTruncationError(
+            f"Perfil truncado en {len(response.text)} chars (finish_reason={finish_reason})"
+        )
+    return response.text
+
+
+def _perfil_desde_respuesta(texto: str) -> PerfilEstructura:
+    try:
+        datos = json.loads(texto)
+    except json.JSONDecodeError as exc:
+        raise AnalisisEstructuraError(f"el perfil no es JSON válido: {exc}") from exc
+    if not isinstance(datos, dict):
+        raise AnalisisEstructuraError(f"el perfil debe ser un objeto JSON, llegó {type(datos).__name__}")
+    columnas = datos.get("columnas")
+    if isinstance(columnas, list):
+        roles = [c.get("rol") if isinstance(c, dict) else None for c in columnas]
+        repetidos = sorted({r for r in roles if roles.count(r) > 1}, key=str)
+        if repetidos:
+            raise AnalisisEstructuraError(f"roles de columna repetidos en el perfil: {repetidos}")
+        datos["columnas"] = {
+            c.get("rol"): c.get("como_reconocerla") for c in columnas if isinstance(c, dict)
+        }
+    try:
+        return PerfilEstructura.model_validate(datos)
+    except ValidationError as exc:
+        raise AnalisisEstructuraError(f"el perfil no cumple PerfilEstructura: {exc}") from exc
+
+
+def analizar_estructura(fragmentos: list[Fragmento]) -> ResultadoAnalisis:
+    """Profile and fingerprint of the document.
+
+    Raises:
+        AnalisisEstructuraError: no fragments, or the response is not a valid profile.
+        GeminiTruncationError: the response was cut (MAX_TOKENS).
+        GeminiQuotaExceededError / GeminiRateLimitError / GeminiAPIError: from the API.
+    """
+    muestra = seleccionar_muestra(fragmentos)
+    senales = calcular_senales(fragmentos)
+    perfil = _perfil_desde_respuesta(_llamar_gemini(_armar_contenido(muestra, senales, len(fragmentos))))
+    return ResultadoAnalisis(perfil=perfil, huella=huella_estructural(perfil, fragmentos), senales=senales)
