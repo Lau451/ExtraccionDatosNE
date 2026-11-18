@@ -168,7 +168,18 @@
       enum; una respuesta inválida es `AnalisisEstructuraError` (sin reintento). La huella sale de la
       primera fila de cada tabla markdown del documento, sin filas con mayoría de números ni nombres
       de proveedores del perfil. Tests en `tests/extraccion_agente/test_analizador.py`, Gemini simulado.
-- [ ] 1.8 Test + corte en bloques según `patron_renglon`, con `contexto` repetido en cada bloque.
+- [x] 1.8 Test + corte en bloques según `patron_renglon`, con `contexto` repetido en cada bloque.
+      `bloques.py` (no está en design 2: lo compone el orquestador entre analizador y extractor):
+      `cortar_en_bloques(fragmentos, perfil, max_ofertas_por_bloque=400)`. 400 ofertas compactas
+      (~40 tokens) son ~16k, un cuarto de `max_output_tokens`; un renglón más grande va solo. Si
+      `patron_renglon` no compila o no coincide con ninguna fila, se corta por número de ítem
+      (la columna de renglón es la primera de la izquierda que coincide); el texto suelto solo
+      abre renglones si no hay tablas. El encabezado repetido por página (misma cantidad de
+      columnas, mayoría de celdas iguales) se descarta y las filas del inicio de una página
+      siguen al renglón anterior; en páginas de continuación pdfplumber pone la primera fila de
+      datos como encabezado: si parece dato o coincide con el patrón vuelve a las filas (PEDIDO
+      725 perdía los renglones 28 y 59). No se mezclan hojas ni tablas con encabezados distintos. `contexto` (hasta 4.000 caracteres): texto previo de la hoja,
+      encabezado y proveedores.
 - [ ] 1.9 Test + `prompt_builder.py`: capas 1, 2, 3 y 6, con tope de tokens por capa.
 - [ ] 1.10 Test + `extractor.py` y unión entre bloques (normalización de proveedor y de renglón,
        secciones con numeración reiniciada).
