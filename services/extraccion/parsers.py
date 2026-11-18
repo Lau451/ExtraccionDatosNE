@@ -1,7 +1,12 @@
 """
 Parser Router: services/extraccion/parsers.py
 
-Single public entry point: parse_document(filepath) -> str
+Public entry points:
+  parse_document(filepath) -> str
+  parse_document_orden_compra(filepath) -> str   (orden_compra PDF variant)
+  parse_document_fragmentos(filepath) -> list[Fragmento]
+      (comparativas agent: the same content split into fragments that keep
+      their provenance — PDF page range or spreadsheet sheet name)
 
 Routes any supported document format to the appropriate private parser.
 All handlers return a UTF-8 string with Unix line endings.
@@ -19,6 +24,7 @@ Anything else raises UnsupportedFormatError.
 import gc
 import logging
 import re
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
@@ -985,3 +991,255 @@ def parse_document_orden_compra(filepath: Path) -> str:
 
     logger.info("Successfully parsed (orden_compra): %s", filepath.name)
     return result
+
+
+# ---------------------------------------------------------------------------
+# Fragments with provenance — entry point for the comparativas agent
+#
+# Same routing/error-handling shape as parse_document(), but each handler
+# returns the document split into Fragmento objects that remember where their
+# text came from (PDF pages, spreadsheet sheet). parse_document() and
+# parse_document_orden_compra() are untouched; the PDF pipeline below repeats
+# _parse_pdf()'s decisions (native → Docling → Vision) to keep page ranges.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Fragmento:
+    """A piece of a parsed document and where it came from.
+
+    paginas: 1-based inclusive page range (PDF only).
+    hoja: sheet name (Excel / ODS only).
+    texto: Markdown text of the piece.
+    """
+
+    paginas: tuple[int, int] | None
+    hoja: str | None
+    texto: str
+
+
+def _count_pdf_pages(filepath: Path) -> int | None:
+    """Page count via pypdf, or None if the PDF cannot be read."""
+    try:
+        from pypdf import PdfReader  # noqa: PLC0415
+        return len(PdfReader(str(filepath)).pages)
+    except Exception as exc:
+        logger.warning("Could not count pages of %s: %s", filepath.name, exc)
+        return None
+
+
+def _extract_native_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
+    """One fragment per non-empty page of a native PDF, via pdfplumber.
+
+    Same content choice as `_extract_native_pdf`: a page with tables gives its
+    tables as Markdown (each table keeps its own header row), a page without
+    tables gives its text. Unlike `_extract_native_pdf`, rows are not
+    accumulated across pages into one table.
+
+    Raises RuntimeError if pdfplumber is not installed.
+    """
+    if not PDFPLUMBER_AVAILABLE:
+        raise RuntimeError("pdfplumber is not installed")
+
+    fragmentos: list[Fragmento] = []
+
+    with pdfplumber.open(str(filepath)) as pdf:
+        page_count = len(pdf.pages)
+        for page_num, page in enumerate(pdf.pages, start=1):
+            tables = page.extract_tables()
+            if tables:
+                parts: list[str] = []
+                for table in tables:
+                    merged = _merge_fragmented_rows(table)
+                    if not merged:
+                        continue
+                    md = _rows_to_markdown(_distribute_brands(merged))
+                    if md:
+                        parts.append(md)
+                texto = "\n\n".join(parts)
+            else:
+                texto = (page.extract_text() or "").strip()
+            if texto:
+                fragmentos.append(Fragmento(paginas=(page_num, page_num), hoja=None, texto=texto))
+
+    logger.info(
+        "pipeline=native_pdf_fragmentos file=%s pages=%d fragments=%d",
+        filepath.name, page_count, len(fragmentos),
+    )
+    return fragmentos
+
+
+def _parse_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
+    """Fragments of a PDF, following the same pipeline as `_parse_pdf`.
+
+    - Native PDF: one fragment per page (see `_extract_native_pdf_fragmentos`).
+    - Docling: one fragment per 15-page chunk; a chunk that falls back to
+      Vision keeps its page range.
+    - Whole-document Vision (docling unavailable or failing): one fragment
+      covering every page.
+    """
+    total_pages = _count_pdf_pages(filepath)
+    whole = (1, total_pages) if total_pages else None
+
+    if not DOCLING_AVAILABLE:
+        logger.warning("docling not available, routing PDF to Gemini Vision: %s", filepath.name)
+        return [Fragmento(paginas=whole, hoja=None, texto=_parse_image(filepath))]
+
+    scanned = is_scanned_pdf(filepath)
+
+    if not scanned:
+        if PDFPLUMBER_AVAILABLE:
+            try:
+                fragmentos = _extract_native_pdf_fragmentos(filepath)
+                if fragmentos:
+                    return fragmentos
+                logger.warning(
+                    "pdfplumber returned empty result for %s, falling back to Docling",
+                    filepath.name,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "pdfplumber failed for %s (%s), falling back to Docling",
+                    filepath.name,
+                    exc,
+                )
+        pipeline_label = "docling_native_fallback_fragmentos"
+    else:
+        pipeline_label = "docling_scanned_fragmentos"
+
+    pages_per_chunk = 15
+    temp_files: list[Path] = []
+    try:
+        chunks = _split_pdf_by_pages(filepath, pages_per_chunk=pages_per_chunk)
+        temp_files = chunks
+
+        if chunks:
+            files_to_process = chunks
+            ranges = [
+                (i * pages_per_chunk + 1, min((i + 1) * pages_per_chunk, total_pages))
+                if total_pages else None
+                for i in range(len(chunks))
+            ]
+        else:
+            files_to_process = [filepath]
+            ranges = [whole]
+
+        fragmentos = []
+        for idx, (chunk_path, paginas) in enumerate(zip(files_to_process, ranges), start=1):
+            try:
+                chunk_result = _docling_convert(chunk_path, lightweight=True)
+                chunk_text = chunk_result.document.export_to_markdown()
+            except Exception as chunk_exc:
+                logger.warning("Docling chunk %d failed, using Vision: %s", idx, chunk_exc)
+                chunk_text = _parse_image(chunk_path)
+            fragmentos.append(Fragmento(paginas=paginas, hoja=None, texto=chunk_text))
+            gc.collect()
+
+        logger.info(
+            "pipeline=%s file=%s chunks=%d",
+            pipeline_label,
+            filepath.name,
+            len(files_to_process),
+        )
+        return fragmentos
+
+    except Exception as exc:
+        logger.warning("Docling failed for %s, falling back to Vision: %s", filepath.name, exc)
+        logger.info("pipeline=vision_fallback_fragmentos file=%s", filepath.name)
+        return [Fragmento(paginas=whole, hoja=None, texto=_parse_image(filepath))]
+
+    finally:
+        gc.collect()
+        for temp_file in temp_files:
+            try:
+                temp_file.unlink()
+                logger.debug("Cleaned up temporary chunk: %s", temp_file.name)
+            except Exception as cleanup_exc:
+                logger.warning("Failed to clean up chunk %s: %s", temp_file.name, cleanup_exc)
+
+
+def _parse_spreadsheet_fragmentos(filepath: Path) -> list[Fragmento]:
+    """One fragment for the first sheet, with the same Markdown as
+    `_parse_excel` / `_parse_ods` and the sheet name as provenance."""
+    ext = filepath.suffix.lower()
+    engine = "odf" if ext == ".ods" else "xlrd" if ext == ".xls" else "openpyxl"
+    with pd.ExcelFile(filepath, engine=engine) as libro:
+        hoja = str(libro.sheet_names[0])
+        df = libro.parse(libro.sheet_names[0], header=None)
+
+    if df.empty:
+        logger.info("Parsed spreadsheet: %s sheet=%s (empty)", filepath.name, hoja)
+        return []
+
+    markdown = df.fillna("").to_markdown(index=False)
+    logger.info(
+        "Parsed spreadsheet: %s sheet=%s (%d rows, %d columns)",
+        filepath.name, hoja, df.shape[0], df.shape[1],
+    )
+    return [Fragmento(paginas=None, hoja=hoja, texto=markdown)]
+
+
+def _parse_html_fragmentos(filepath: Path) -> list[Fragmento]:
+    return [Fragmento(paginas=None, hoja=None, texto=_parse_html(filepath))]
+
+
+def _parse_image_fragmentos(filepath: Path) -> list[Fragmento]:
+    return [Fragmento(paginas=None, hoja=None, texto=_parse_image(filepath))]
+
+
+_EXTENSION_ROUTER_FRAGMENTOS: dict[str, Callable[[Path], list[Fragmento]]] = {
+    ".xlsx": _parse_spreadsheet_fragmentos,
+    ".xls":  _parse_spreadsheet_fragmentos,
+    ".ods":  _parse_spreadsheet_fragmentos,
+    ".pdf":  _parse_pdf_fragmentos,
+    ".jpg":  _parse_image_fragmentos,
+    ".jpeg": _parse_image_fragmentos,
+    ".png":  _parse_image_fragmentos,
+    ".tiff": _parse_image_fragmentos,
+    ".tif":  _parse_image_fragmentos,
+    ".html": _parse_html_fragmentos,
+    ".htm":  _parse_html_fragmentos,
+}
+
+
+def parse_document_fragmentos(filepath: Path) -> list[Fragmento]:
+    """Parse a document into fragments that keep their provenance.
+
+    Same public contract as `parse_document()` (exceptions, side effects,
+    Unix line endings), but returns a list of `Fragmento` instead of one
+    string. Fragments with blank text are dropped, so an empty document
+    returns [].
+
+    Raises:
+        FileNotFoundError: If filepath does not exist on disk.
+        UnsupportedFormatError: If file extension is not in the supported set.
+        ParserError: If the underlying parser fails.
+    """
+    if not filepath.exists():
+        raise FileNotFoundError(f"File not found: {filepath}")
+
+    ext = filepath.suffix.lower()
+    handler = _EXTENSION_ROUTER_FRAGMENTOS.get(ext)
+
+    if handler is None:
+        raise UnsupportedFormatError(ext)
+
+    logger.info("Parsing document (fragmentos): %s (format: %s)", filepath.name, ext)
+
+    try:
+        fragmentos = handler(filepath)
+    except (UnsupportedFormatError, ParserError):
+        raise
+    except Exception as exc:
+        raise ParserError(filepath, exc) from exc
+
+    fragmentos = [
+        replace(fragmento, texto=fragmento.texto.replace("\r\n", "\n"))
+        for fragmento in fragmentos
+        if fragmento.texto.strip()
+    ]
+
+    logger.info(
+        "Successfully parsed (fragmentos): %s (%d fragments)", filepath.name, len(fragmentos)
+    )
+    return fragmentos

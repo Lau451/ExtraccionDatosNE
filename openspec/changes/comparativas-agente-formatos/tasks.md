@@ -132,8 +132,13 @@
       Recorre el paquete con `ast` y resuelve los imports relativos; casos aparte prueban que el
       guard detecta cada forma de importar (absoluto, `from services import presupuestacion`,
       relativo, dentro de una función) y que no marca `services.presupuestacion_extra`.
-- [ ] 1.3 Test + cambio en `parsers.py`: devolver bloques con procedencia (páginas, hoja), sin romper
+- [x] 1.3 Test + cambio en `parsers.py`: devolver bloques con procedencia (páginas, hoja), sin romper
       `parse_document` para los otros pipelines.
+      Función nueva `parse_document_fragmentos` -> `list[Fragmento]` (`paginas`, `hoja`, `texto`);
+      `parse_document` y `parse_document_orden_compra` no cambian (tests de caracterización en
+      `tests/extraccion_agente/test_parse_document_sin_cambios.py`). PDF nativo: un fragmento por
+      página no vacía; Docling: uno por tramo de 15 páginas; Excel/ODS: la primera hoja con su
+      nombre; HTML e imagen: uno sin procedencia. `parsers.py` no importa el paquete del agente.
 - [ ] 1.4 Test + cambio en `parsers.py`: conservar el texto fuera de las tablas en páginas con tablas.
 - [ ] 1.5 Test + cambio en `parsers.py`: leer todas las hojas de Excel/ODS.
 - [ ] 1.5b Test + cambio en `parsers.py`: leer filas y columnas ocultas de Excel (c10150 falló por
