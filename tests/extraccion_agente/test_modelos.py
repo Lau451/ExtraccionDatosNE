@@ -1,0 +1,106 @@
+"""Data models of the comparativas agent (openspec comparativas-agente-formatos, task 1.1)."""
+
+import pytest
+from pydantic import ValidationError
+
+from services.extraccion.comparativas_agente.modelos import (
+    Bloque,
+    OfertaExtraida,
+    PerfilEstructura,
+    Problema,
+    ResultadoBloque,
+    Traza,
+)
+
+
+def _perfil(**cambios) -> PerfilEstructura:
+    datos = {
+        "layout": "proveedores_en_columnas",
+        "patron_renglon": r"^\d+$",
+        "columnas": {"renglon": "ITEM", "precio_unitario": "P. UNIT"},
+        "ubicacion_marca": "columna propia",
+        "ubicacion_proveedor": "encabezado de columna",
+        "proveedores": ["NUEVA ERA", ""],
+        "no_cotiza": ["NO COTIZA", "-"],
+        "encabezados_repetidos": True,
+        "tablas_partidas_entre_paginas": False,
+        "numeracion_reinicia_por_seccion": False,
+        "ambiguedades": [],
+        "confianza": 0.8,
+    }
+    return PerfilEstructura(**{**datos, **cambios})
+
+
+def test_perfil_rejects_an_unknown_layout():
+    with pytest.raises(ValidationError):
+        _perfil(layout="tabla_libre")
+
+
+@pytest.mark.parametrize("confianza", [-0.1, 1.1])
+def test_perfil_confidence_is_between_0_and_1(confianza):
+    with pytest.raises(ValidationError):
+        _perfil(confianza=confianza)
+
+
+def test_bloque_keeps_its_origin_and_context():
+    bloque = Bloque(indice=0, paginas=(1, 3), texto="| 1 | ... |", contexto="| ITEM | NUEVA ERA |")
+    assert (bloque.paginas, bloque.hoja, bloque.renglon_desde) == ((1, 3), None, None)
+
+
+def test_bloque_rejects_a_page_range_that_goes_backwards():
+    with pytest.raises(ValidationError):
+        Bloque(indice=0, paginas=(3, 1), texto="x", contexto="")
+
+
+@pytest.mark.parametrize("tipo", ["otro", ""])
+def test_problema_rejects_an_unknown_type(tipo):
+    with pytest.raises(ValidationError):
+        Problema(tipo=tipo, severidad="error", detalle="x")
+
+
+def test_problema_rejects_an_unknown_severity():
+    with pytest.raises(ValidationError):
+        Problema(tipo="cobertura", severidad="grave", detalle="x")
+
+
+def test_oferta_defaults_reflect_a_plain_offer():
+    oferta = OfertaExtraida(renglon="12", proveedor="NUEVA ERA", precio="12.50", marca="ELEA")
+    assert (oferta.nota, oferta.alt, oferta.desestimada) == ("", False, False)
+
+
+def test_resultado_de_bloque_without_offers_still_carries_its_problem():
+    resultado = ResultadoBloque(
+        bloque=2, ronda=1,
+        problemas=[Problema(tipo="bloque_sin_extraer", severidad="error", bloque=2, detalle="truncado")],
+    )
+    assert resultado.ofertas == []
+    assert resultado.problemas[0].bloque == 2
+
+
+@pytest.mark.parametrize("ronda", [0, 3])
+def test_resultado_de_bloque_allows_the_first_pass_and_at_most_2_reprocessing_rounds(ronda):
+    """Design 3.8: at most 2 reprocessing rounds per block; ronda 0 is the first pass."""
+    if ronda == 0:
+        assert ResultadoBloque(bloque=0, ronda=0).ronda == 0
+    else:
+        with pytest.raises(ValidationError):
+            ResultadoBloque(bloque=0, ronda=ronda)
+
+
+def test_traza_round_trips_through_json():
+    """The trace is stored in processing_sessions.traza (JSONB)."""
+    traza = Traza(
+        prompt_base="PROMPT_BASE_V1",
+        criterios="CRITERIOS_OFERTA_V1",
+        capas=[1, 2, 6],
+        lecciones=["7f1c"],
+        problemas=[Problema(tipo="anclaje", severidad="advertencia", bloque=0, renglon="3",
+                            detalle="precio 99.00 no aparece en el bloque")],
+        rondas={0: 1},
+    )
+    assert Traza.model_validate_json(traza.model_dump_json()) == traza
+
+
+def test_traza_rejects_a_layer_outside_1_to_6():
+    with pytest.raises(ValidationError):
+        Traza(prompt_base="PROMPT_BASE_V1", criterios="CRITERIOS_OFERTA_V1", capas=[7])

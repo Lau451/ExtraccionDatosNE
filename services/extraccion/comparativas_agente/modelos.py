@@ -1,0 +1,109 @@
+"""Data models shared by the agent's steps (design.md sections 3.1 to 3.8)."""
+
+from __future__ import annotations
+
+from typing import Literal, Optional
+
+from pydantic import BaseModel, Field, model_validator
+
+# Design 3.8: a block with problems is reprocessed at most twice; ronda 0 is the first pass.
+MAX_RONDAS_REPROCESO = 2
+
+Layout = Literal["proveedores_en_columnas", "proveedores_en_filas", "bloque_por_proveedor", "mixto"]
+
+# One type per validator of design 3.6, plus the extractor's unextracted block (3.5).
+TipoProblema = Literal[
+    "bloque_sin_extraer",
+    "cobertura",
+    "duplicado",
+    "esquema",
+    "anclaje",
+    "proveedor_fuera_de_lista",
+    "escala_precio",
+    "desplazamiento",
+]
+
+
+class PerfilEstructura(BaseModel):
+    """How one document is laid out, from the structure analyzer (design 3.2)."""
+
+    layout: Layout
+    patron_renglon: str               # regex or description: "^\d+$", "^R\d+", "Renglón N"
+    columnas: dict[str, str]          # role -> how to recognize it
+    ubicacion_marca: str
+    ubicacion_proveedor: str
+    proveedores: list[str]            # global list, names as written
+    no_cotiza: list[str]              # texts meaning "does not quote"
+    encabezados_repetidos: bool
+    tablas_partidas_entre_paginas: bool
+    numeracion_reinicia_por_seccion: bool
+    ambiguedades: list[str] = Field(default_factory=list)
+    confianza: float = Field(ge=0, le=1)
+
+
+class Bloque(BaseModel):
+    """A piece of the parsed document with its origin (design 3.1)."""
+
+    indice: int = Field(ge=0)
+    paginas: Optional[tuple[int, int]] = None   # PDF, first and last page
+    hoja: Optional[str] = None                  # Excel / ODS
+    renglon_desde: Optional[str] = None
+    renglon_hasta: Optional[str] = None
+    texto: str                                  # markdown of the block
+    contexto: str                               # headers and provider list, repeated in every block
+
+    @model_validator(mode="after")
+    def _paginas_en_orden(self) -> Bloque:
+        if self.paginas is not None and self.paginas[0] > self.paginas[1]:
+            raise ValueError(f"paginas {self.paginas}: la primera no puede ser mayor que la última")
+        return self
+
+
+class Problema(BaseModel):
+    """Something a validator or the extractor found (design 3.6)."""
+
+    tipo: TipoProblema
+    severidad: Literal["error", "advertencia"]
+    bloque: Optional[int] = None
+    renglon: Optional[str] = None
+    detalle: str
+
+
+class OfertaExtraida(BaseModel):
+    """One raw offer as the model read it (design 3.4); the post-process decides on it."""
+
+    renglon: str
+    proveedor: str
+    precio: str
+    marca: str                        # raw cell text
+    nota: str = ""                    # the provider's own remark for this renglon
+    alt: bool = False
+    desestimada: bool = False
+
+
+class ResultadoBloque(BaseModel):
+    """What one extraction round produced for one block."""
+
+    bloque: int = Field(ge=0)
+    ronda: int = Field(default=0, ge=0, le=MAX_RONDAS_REPROCESO)
+    ofertas: list[OfertaExtraida] = Field(default_factory=list)
+    problemas: list[Problema] = Field(default_factory=list)
+
+
+class Traza(BaseModel):
+    """What one extraction used and found, stored in processing_sessions.traza (design 4)."""
+
+    prompt_base: str                  # PROMPT_BASE_V<n>
+    criterios: str                    # CRITERIOS_OFERTA_V<n>
+    formato_documento_id: Optional[str] = None
+    capas: list[int] = Field(default_factory=list)       # prompt layers used (design 3.4)
+    lecciones: list[str] = Field(default_factory=list)   # ids of the lessons used
+    problemas: list[Problema] = Field(default_factory=list)
+    rondas: dict[int, int] = Field(default_factory=dict)  # block index -> reprocessing rounds
+
+    @model_validator(mode="after")
+    def _capas_validas(self) -> Traza:
+        fuera = [capa for capa in self.capas if not 1 <= capa <= 6]
+        if fuera:
+            raise ValueError(f"capas fuera de 1 a 6: {fuera}")
+        return self

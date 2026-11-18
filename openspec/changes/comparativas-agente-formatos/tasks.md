@@ -121,8 +121,12 @@
 
 ## Etapa 1 — Estructura y prompt por capas
 
-- [ ] 1.1 Crear `services/extraccion/comparativas_agente/` con `modelos.py` (`PerfilEstructura`,
+- [x] 1.1 Crear `services/extraccion/comparativas_agente/` con `modelos.py` (`PerfilEstructura`,
       `Bloque`, `ResultadoBloque`, `Problema`, `Traza`).
+      Se suma `OfertaExtraida` (oferta cruda del modelo, design 3.4) que lleva `ResultadoBloque`.
+      `Problema.tipo` es uno por validador de 3.6 más `bloque_sin_extraer`; `ResultadoBloque.ronda`
+      va de 0 (primera pasada) a 2 reprocesos; `Traza.capas` solo admite 1 a 6. Tests en
+      `tests/extraccion_agente/test_modelos.py`.
 - [ ] 1.2 `tests/extraccion_agente/test_dependencias.py`: el paquete no importa
       `services.presupuestacion`.
 - [ ] 1.3 Test + cambio en `parsers.py`: devolver bloques con procedencia (páginas, hoja), sin romper
