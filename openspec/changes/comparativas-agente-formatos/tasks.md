@@ -127,8 +127,11 @@
       `Problema.tipo` es uno por validador de 3.6 más `bloque_sin_extraer`; `ResultadoBloque.ronda`
       va de 0 (primera pasada) a 2 reprocesos; `Traza.capas` solo admite 1 a 6. Tests en
       `tests/extraccion_agente/test_modelos.py`.
-- [ ] 1.2 `tests/extraccion_agente/test_dependencias.py`: el paquete no importa
+- [x] 1.2 `tests/extraccion_agente/test_dependencias.py`: el paquete no importa
       `services.presupuestacion`.
+      Recorre el paquete con `ast` y resuelve los imports relativos; casos aparte prueban que el
+      guard detecta cada forma de importar (absoluto, `from services import presupuestacion`,
+      relativo, dentro de una función) y que no marca `services.presupuestacion_extra`.
 - [ ] 1.3 Test + cambio en `parsers.py`: devolver bloques con procedencia (páginas, hoja), sin romper
       `parse_document` para los otros pipelines.
 - [ ] 1.4 Test + cambio en `parsers.py`: conservar el texto fuera de las tablas en páginas con tablas.
