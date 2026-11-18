@@ -1,5 +1,5 @@
 """`parse_document_fragmentos`: el documento en fragmentos con procedencia (páginas u hoja)
-(openspec comparativas-agente-formatos, tarea 1.3).
+(openspec comparativas-agente-formatos, tareas 1.3 y 1.4).
 
 Docling y Gemini Vision se reemplazan con monkeypatch: ninguna prueba llama a servicios externos.
 """
@@ -35,6 +35,8 @@ TABLA_PAGINA_2 = (
     "| DROGUERIA ALFA | 2 | 5 | IBUPROFENO 400MG | ROEMMERS | 200,00 |\n"
     "| DROGUERIA BETA | 2 | 5 | IBUPROFENO 400MG | GADOR | 210,00 |"
 )
+TITULO_PAGINA_1 = "Comparativa de precios - Licitacion 12/26 - Hospital de prueba"
+TITULO_PAGINA_2 = "Comparativa de precios - continuacion de la pagina anterior"
 TEXTO_PAGINA_3 = "Observaciones: los precios incluyen IVA. Validez de la oferta 30 dias."
 
 
@@ -48,6 +50,32 @@ def _generar_pdf_paginas(destino: Path, textos: list[str]) -> None:
             lienzo.drawString(72, 750, texto)
         lienzo.showPage()
     lienzo.save()
+
+
+def _generar_pdf_con_texto_y_tablas(destino: Path) -> None:
+    """Página 1: título, tabla y nota. Página 2: dos tablas separadas por una línea de texto."""
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Table, TableStyle
+
+    estilos = getSampleStyleSheet()
+
+    def tabla(filas):
+        t = Table(filas)
+        t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 1, colors.black)]))
+        return t
+
+    doc = SimpleDocTemplate(str(destino), pagesize=A4)
+    doc.build([
+        Paragraph("Proveedor: DROGUERIA ALFA SA", estilos["Normal"]),
+        tabla([["Renglon", "Descripcion", "Precio"], ["1", "PARACETAMOL 500MG", "100,00"]]),
+        Paragraph("Nota: precios con IVA incluido", estilos["Normal"]),
+        PageBreak(),
+        tabla([["Renglon", "Marca"], ["1", "ELEA"]]),
+        Paragraph("Segundo cuadro: alternativas", estilos["Normal"]),
+        tabla([["Renglon", "Alternativa"], ["1", "BAGO"]]),
+    ])
 
 
 def _no_llamar(*args, **kwargs):
@@ -85,10 +113,43 @@ class TestPdfNativo:
         generar_pdf_nativo(pdf)
 
         assert parse_document_fragmentos(pdf) == [
-            Fragmento(paginas=(1, 1), hoja=None, texto=TABLA_PAGINA_1),
-            Fragmento(paginas=(2, 2), hoja=None, texto=TABLA_PAGINA_2),
+            Fragmento(paginas=(1, 1), hoja=None, texto=f"{TITULO_PAGINA_1}\n\n{TABLA_PAGINA_1}"),
+            Fragmento(paginas=(2, 2), hoja=None, texto=f"{TITULO_PAGINA_2}\n\n{TABLA_PAGINA_2}"),
             Fragmento(paginas=(3, 3), hoja=None, texto=TEXTO_PAGINA_3),
         ]
+
+    def test_texto_fuera_de_la_tabla_en_orden_de_lectura(self, tmp_path, pdf_nativo_sin_servicios):
+        pdf = tmp_path / "con_texto.pdf"
+        _generar_pdf_con_texto_y_tablas(pdf)
+
+        fragmentos = parse_document_fragmentos(pdf)
+
+        assert fragmentos[0] == Fragmento(paginas=(1, 1), hoja=None, texto=(
+            "Proveedor: DROGUERIA ALFA SA\n\n"
+            "| Renglon | Descripcion | Precio |\n"
+            "| --- | --- | --- |\n"
+            "| 1 | PARACETAMOL 500MG | 100,00 |\n\n"
+            "Nota: precios con IVA incluido"
+        ))
+        assert fragmentos[0].texto.count("PARACETAMOL") == 1
+
+    def test_dos_tablas_separadas_por_texto(self, tmp_path, pdf_nativo_sin_servicios):
+        pdf = tmp_path / "con_texto.pdf"
+        _generar_pdf_con_texto_y_tablas(pdf)
+
+        fragmentos = parse_document_fragmentos(pdf)
+
+        assert fragmentos[1] == Fragmento(paginas=(2, 2), hoja=None, texto=(
+            "| Renglon | Marca |\n"
+            "| --- | --- |\n"
+            "| 1 | ELEA |\n\n"
+            "Segundo cuadro: alternativas\n\n"
+            "| Renglon | Alternativa |\n"
+            "| --- | --- |\n"
+            "| 1 | BAGO |"
+        ))
+        assert fragmentos[1].texto.count("ELEA") == 1
+        assert fragmentos[1].texto.count("BAGO") == 1
 
     def test_saltea_paginas_vacias(self, tmp_path, pdf_nativo_sin_servicios):
         pdf = tmp_path / "con_blanco.pdf"

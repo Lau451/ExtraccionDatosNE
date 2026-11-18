@@ -139,7 +139,10 @@
       `tests/extraccion_agente/test_parse_document_sin_cambios.py`). PDF nativo: un fragmento por
       página no vacía; Docling: uno por tramo de 15 páginas; Excel/ODS: la primera hoja con su
       nombre; HTML e imagen: uno sin procedencia. `parsers.py` no importa el paquete del agente.
-- [ ] 1.4 Test + cambio en `parsers.py`: conservar el texto fuera de las tablas en páginas con tablas.
+- [x] 1.4 Test + cambio en `parsers.py`: conservar el texto fuera de las tablas en páginas con tablas.
+      Solo en `parse_document_fragmentos` (PDF nativo, `_page_text_and_tables`): el texto fuera de
+      los recuadros de `find_tables()` va junto a las tablas en orden vertical (título, tabla, nota);
+      el texto de las celdas no se repite. `parse_document` sigue descartando ese texto.
 - [ ] 1.5 Test + cambio en `parsers.py`: leer todas las hojas de Excel/ODS.
 - [ ] 1.5b Test + cambio en `parsers.py`: leer filas y columnas ocultas de Excel (c10150 falló por
        esto).

@@ -1028,13 +1028,60 @@ def _count_pdf_pages(filepath: Path) -> int | None:
         return None
 
 
+def _page_text_and_tables(page, found_tables: list) -> str:
+    """Text of a pdfplumber page and its `page.find_tables()`, in reading order.
+
+    Each table becomes Markdown (each one keeps its own header row). The text
+    outside every table (titles, provider names, notes) is kept as lines placed
+    by their vertical position: a line goes before the first table that starts
+    below it. Characters inside a table's bounding box are dropped from the free
+    text so cell content is not repeated.
+    """
+    tables = sorted(found_tables, key=lambda t: t.bbox[1])
+    bboxes = [t.bbox for t in tables]
+
+    def outside_tables(obj) -> bool:
+        if obj.get("object_type") != "char":
+            return True
+        cx = (obj["x0"] + obj["x1"]) / 2
+        cy = (obj["top"] + obj["bottom"]) / 2
+        return not any(x0 <= cx <= x1 and top <= cy <= bottom for x0, top, x1, bottom in bboxes)
+
+    # (top, kind, text): kind 0 = free text line, 1 = table; lines at the same
+    # height as a table's top edge go before it.
+    items: list[tuple[float, int, str]] = []
+    for line in page.filter(outside_tables).extract_text_lines():
+        text = line["text"].strip()
+        if text:
+            items.append((line["top"], 0, text))
+    for table in tables:
+        merged = _merge_fragmented_rows(table.extract())
+        if not merged:
+            continue
+        md = _rows_to_markdown(_distribute_brands(merged))
+        if md:
+            items.append((table.bbox[1], 1, md))
+    items.sort(key=lambda item: (item[0], item[1]))
+
+    # consecutive free text lines form one paragraph; blocks are split by a blank line
+    blocks: list[str] = []
+    previous_kind = None
+    for _, kind, text in items:
+        if kind == 0 and previous_kind == 0:
+            blocks[-1] += "\n" + text
+        else:
+            blocks.append(text)
+        previous_kind = kind
+    return "\n\n".join(blocks)
+
+
 def _extract_native_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
     """One fragment per non-empty page of a native PDF, via pdfplumber.
 
-    Same content choice as `_extract_native_pdf`: a page with tables gives its
-    tables as Markdown (each table keeps its own header row), a page without
-    tables gives its text. Unlike `_extract_native_pdf`, rows are not
-    accumulated across pages into one table.
+    A page with tables gives its tables as Markdown plus the text outside them,
+    in reading order (see `_page_text_and_tables`); `_extract_native_pdf` drops
+    that text. A page without tables gives its text. Unlike
+    `_extract_native_pdf`, rows are not accumulated across pages into one table.
 
     Raises RuntimeError if pdfplumber is not installed.
     """
@@ -1046,17 +1093,9 @@ def _extract_native_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
     with pdfplumber.open(str(filepath)) as pdf:
         page_count = len(pdf.pages)
         for page_num, page in enumerate(pdf.pages, start=1):
-            tables = page.extract_tables()
-            if tables:
-                parts: list[str] = []
-                for table in tables:
-                    merged = _merge_fragmented_rows(table)
-                    if not merged:
-                        continue
-                    md = _rows_to_markdown(_distribute_brands(merged))
-                    if md:
-                        parts.append(md)
-                texto = "\n\n".join(parts)
+            found_tables = page.find_tables()
+            if found_tables:
+                texto = _page_text_and_tables(page, found_tables)
             else:
                 texto = (page.extract_text() or "").strip()
             if texto:
