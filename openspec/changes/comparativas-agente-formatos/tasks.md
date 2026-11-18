@@ -14,9 +14,9 @@
 
 ## Etapa 0 — Base
 
-- [ ] 0.1 Armar la carpeta local fuera del repo (`COMPARATIVAS_REFERENCIA_DIR`, DEC-7) con cada
-      archivo y su resultado esperado completo. Carpeta y 21 esperados listos; falta documentar la
-      variable (no hay `.env.example` del backend: decidir dónde).
+- [x] 0.1 Armar la carpeta local fuera del repo (`COMPARATIVAS_REFERENCIA_DIR`, DEC-7) con cada
+      archivo y su resultado esperado completo. Carpeta y 21 esperados listos; la variable (junto
+      con `COMPARATIVAS_AGENTE`) queda documentada en `docs/modulos/extraccion_ia/api.md`.
 - [x] 0.1c Pasar la corrección de errores de tipeo de marca a los esperados armados antes de esa
       regla, para que la métrica de marcas no tenga ruido. Hecho: 183 filas en 8 archivos (primera
       marca, sin sufijo de empresa, mapa de tipeos); las mayúsculas quedan como están escritas.
