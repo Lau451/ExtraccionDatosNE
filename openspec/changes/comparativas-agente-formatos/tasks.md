@@ -214,6 +214,7 @@
        suelta (sin comparar con hoy); CO-9 = misma fila repetida que copia el precio del renglón anterior o
        siguiente; con Observaciones y sin Marca la marca sigue saliendo de `marca`. El extractor descarta hoy
        "57*" (`_limpiar_precio`): el `*` de CO-6 no llega hasta 1.11.
+       Interpretaciones confirmadas por el usuario el 18/11/2026 (CO-6 queda con cualquier fecha suelta).
 - [ ] 1.11 Test + `orquestador.py` mínimo y fachada en `robot_comparativas.py` detrás de
        `COMPARATIVAS_AGENTE`.
 - [ ] 1.12 Medición contra la etapa 0.
