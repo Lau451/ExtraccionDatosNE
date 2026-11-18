@@ -180,7 +180,15 @@
       datos como encabezado: si parece dato o coincide con el patrón vuelve a las filas (PEDIDO
       725 perdía los renglones 28 y 59). No se mezclan hojas ni tablas con encabezados distintos. `contexto` (hasta 4.000 caracteres): texto previo de la hoja,
       encabezado y proveedores.
-- [ ] 1.9 Test + `prompt_builder.py`: capas 1, 2, 3 y 6, con tope de tokens por capa.
+- [x] 1.9 Test + `prompt_builder.py`: capas 1, 2, 3 y 6, con tope de tokens por capa.
+      `construir_prompt(perfil, bloque, instrucciones_cliente=None, problemas=())` -> `PromptArmado`
+      (`texto`, `capas`, `truncadas`, `version`): capas 1, 2, 3, 6 (3 y 6 se omiten vacías; 4 y 5 irán
+      entre 3 y 6) y al final `contexto` y `texto` del bloque. Topes (caracteres / 4): 1.000 / 2.000 /
+      1.000 / 500, menos de 4.500 tokens por bloque; la 1 (~620) no se corta, las demás con marca.
+      En la 2 nunca se corta la lista de proveedores (`p` la indexa): se cortan los otros campos y,
+      si la lista sola supera el tope, queda entera y la capa igual figura en `truncadas`.
+      `PROMPT_BASE_V1` conserva las reglas de `_PROMPT_UNIFIED`; `p` apunta a la lista numerada de la
+      capa 2 (sin nombre queda en su posición) y el modelo informa `nota`/`alt`/`desestimada` sin excluir.
 - [ ] 1.10 Test + `extractor.py` y unión entre bloques (normalización de proveedor y de renglón,
        secciones con numeración reiniciada).
 - [ ] 1.10b Test + `postproceso.py`: criterios CO-1 a CO-11 y normalizaciones, con un caso por

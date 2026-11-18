@@ -1,0 +1,193 @@
+"""Layered extraction prompt for one block (design.md section 3.4, task 1.9).
+
+Layers in fixed order, each within its token cap:
+
+1. Base rules: PROMPT_BASE_V1, a versioned constant never modified at runtime.
+2. This document's structure: rendered from PerfilEstructura with fixed templates. Its provider
+   list is never cut: over the cap only the other fields are, and a list that alone exceeds the
+   cap is kept whole (the layer still goes in truncadas).
+3. Client instructions: cliente_formato_documentos.instrucciones_prompt, read by the caller.
+4. Validated lessons and 5. examples: stage 3 (task 3.4). They go between 3 and 6 and will be
+   new optional parameters of construir_prompt; nothing here accepts them yet.
+6. Warnings: the profile's ambiguities and, on reprocessing, the problems of this block.
+
+Later layers add, never replace: layer 1 always opens the prompt byte for byte. Then come the
+block's contexto and texto, delimited. Layer 2 carries the document's provider list, which
+lives only in this document's prompt (design 4): the builder neither caches nor logs it.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass
+from typing import Iterable, Optional
+
+from .modelos import Bloque, PerfilEstructura, Problema
+
+PROMPT_BASE_VERSION = "PROMPT_BASE_V1"
+
+# Adapted from robot_comparativas._PROMPT_UNIFIED, keeping its proven rules (item number only in
+# renglon, no catalog codes in marca, "sin marca", unit price as a number string, only quoting
+# providers, ALL renglones). Changes: "p" indexes the provider list of layer 2 instead of a
+# per-response "proveedores", and the model reports nota/alt/desestimada without deciding on
+# them (the post-process applies CO-1 to CO-11, design 3.7). Changing it means a new version.
+PROMPT_BASE_V1 = """Extract the offers from one block of a price comparison document (comparativa de precios).
+
+The document lists items (renglones) with their number, description and quantity, and the
+prices quoted by several providers. Each provider offers its OWN brand: different providers
+supply different brands for the same item. Providers that did not quote show "NO COTIZA",
+empty cells, or the "does not quote" texts listed in DOCUMENT STRUCTURE.
+
+The sections below describe this document (DOCUMENT STRUCTURE, with the numbered provider
+list), may add CLIENT INSTRUCTIONS and WARNINGS, and end with BLOCK CONTEXT (headers and
+providers, repeated in every block) and BLOCK TEXT (the renglones to extract).
+
+Return ONLY valid JSON:
+{
+  "renglones": [
+    {
+      "renglon": "12",
+      "ofertas": [
+        {"p": 0, "precio": "12.50", "marca": "ELEA", "nota": "Vto 4/27", "alt": false, "desestimada": false},
+        {"p": 2, "precio": "13.00", "marca": "sin marca", "nota": "", "alt": true, "desestimada": false}
+      ]
+    }
+  ]
+}
+
+RULES:
+- "renglon": the item number exactly as written in the document ("12", "3.1", "R12"). Never put the product description here. If the document has no item numbers, use an empty string ""
+- "p": the number of the provider in the PROVIDERS list of DOCUMENT STRUCTURE (0-based). A provider listed as "(no name, position N)" keeps its number. Never use a provider that is not in the list
+- "ofertas": only providers that quote this renglon, in reading order. Leave out those that don't quote; use an empty list if nobody quotes. If one provider has two prices in the renglon, return both as separate offers, in reading order
+- "precio": unit price as a number string, not the line total
+- "marca": the brand text of that provider's offer as written, no catalog codes (PM/C. numbers). Use "sin marca" if no brand is found
+- "nota": the provider's own remark for this offer (observation, expiry, conditions) as written; "" if there is none. Not the item description, not a note for the whole renglon, not document headers
+- "alt": true only if the document marks this offer as alternative (ALT, alternativa)
+- "desestimada": true only if the document says this offer was rejected (desestimada, rechazada, descalificada)
+- Do not exclude, correct or normalize offers: report expired, alternative and rejected offers too, with their nota, alt and desestimada
+- Extract renglones only from BLOCK TEXT; BLOCK CONTEXT is for reference
+- Return ALL renglones of BLOCK TEXT"""
+
+# The JSON example of PROMPT_BASE_V1, for the extractor's response_schema (task 1.10) to match.
+EJEMPLO_SALIDA = {
+    "renglones": [
+        {
+            "renglon": "12",
+            "ofertas": [
+                {"p": 0, "precio": "12.50", "marca": "ELEA", "nota": "Vto 4/27", "alt": False, "desestimada": False},
+                {"p": 2, "precio": "13.00", "marca": "sin marca", "nota": "", "alt": True, "desestimada": False},
+            ],
+        }
+    ]
+}
+
+# Tokens are estimated as characters / 4 (rounded up), the usual ratio for Gemini on Latin text;
+# no tokenizer call per block. Every cap is repeated in each block's call (design 9: 1 call per
+# block plus reprocessing), next to contexto (<= ~1k tokens, bloques.MAX_CARACTERES_CONTEXTO)
+# and a block text of up to a few thousand tokens, so the layers together stay under 4.5k tokens.
+TOPE_TOKENS = {
+    1: 1_000,   # never truncated: test_layer_1_fits_its_cap keeps PROMPT_BASE_V1 (~620) within it
+    2: 2_000,   # profile fields ~300 tokens plus the provider list (~10 tokens each, 150+ fit);
+                # the list is never cut (see _capa_estructura), so a longer one exceeds the cap
+    3: 1_000,   # client instructions are a few lines today; a long one must not crowd the block
+    6: 500,     # a few ambiguities and the problems of one block
+}
+MARCA_TRUNCADO = "\n[... truncated: this section exceeded its limit of {tope} tokens]"
+
+TITULO_CAPA_2 = "=== DOCUMENT STRUCTURE ==="
+TITULO_CAPA_3 = "=== CLIENT INSTRUCTIONS ==="
+TITULO_CAPA_6 = "=== WARNINGS ==="
+TITULO_CONTEXTO = "=== BLOCK CONTEXT ==="
+TITULO_TEXTO = "=== BLOCK TEXT ==="
+FIN_BLOQUE = "=== END OF BLOCK ==="
+
+_LAYOUTS = {
+    "proveedores_en_columnas": "proveedores_en_columnas (each provider has its own columns; one row per renglon)",
+    "proveedores_en_filas": "proveedores_en_filas (one row per provider under each renglon)",
+    "bloque_por_proveedor": "bloque_por_proveedor (one table or section per provider, listing its renglones)",
+    "mixto": "mixto (the layout changes within the document)",
+}
+
+
+@dataclass(frozen=True)
+class PromptArmado:
+    texto: str                    # full prompt: layers, then the block
+    capas: tuple[int, ...]        # layers used, for Traza.capas
+    truncadas: tuple[int, ...]    # layers cut to their cap
+    version: str = PROMPT_BASE_VERSION
+
+
+def estimar_tokens(texto: str) -> int:
+    return math.ceil(len(texto) / 4)
+
+
+def construir_prompt(
+    perfil: PerfilEstructura,
+    bloque: Bloque,
+    instrucciones_cliente: Optional[str] = None,
+    problemas: Iterable[Problema] = (),
+) -> PromptArmado:
+    """Prompt for one block. problemas are this block's from the previous round (design 3.8);
+    one tied to another block is left out."""
+    proveedores, campos = _capa_estructura(perfil)
+    capas = {1: PROMPT_BASE_V1, 2: f"{proveedores}\n{campos}"}
+    if instrucciones_cliente and instrucciones_cliente.strip():
+        capas[3] = f"{TITULO_CAPA_3}\n{instrucciones_cliente.strip()}"
+    avisos = _capa_avisos(perfil, [p for p in problemas if p.bloque in (None, bloque.indice)])
+    if avisos:
+        capas[6] = avisos
+
+    partes, truncadas = [], []
+    for numero, texto in capas.items():
+        if numero != 1 and estimar_tokens(texto) > TOPE_TOKENS[numero]:
+            if numero == 2:
+                texto = _truncar(campos, TOPE_TOKENS[2], fijo=f"{proveedores}\n")
+            else:
+                texto = _truncar(texto, TOPE_TOKENS[numero])
+            truncadas.append(numero)
+        partes.append(texto)
+    partes.append(f"{TITULO_CONTEXTO}\n{bloque.contexto}\n{TITULO_TEXTO}\n{bloque.texto}\n{FIN_BLOQUE}")
+    return PromptArmado(texto="\n\n".join(partes), capas=tuple(capas), truncadas=tuple(truncadas))
+
+
+def _truncar(texto: str, tope: int, fijo: str = "") -> str:
+    """fijo goes before texto and is never cut; if it alone exceeds the cap, only the marker follows."""
+    marca = MARCA_TRUNCADO.format(tope=tope)
+    return fijo + texto[: max(0, tope * 4 - len(fijo) - len(marca))] + marca
+
+
+def _si_no(valor: bool) -> str:
+    return "yes" if valor else "no"
+
+
+def _capa_estructura(perfil: PerfilEstructura) -> tuple[str, str]:
+    """Layer 2 as (title and provider list, other fields). Over the cap only the other fields are
+    cut: "p" indexes the list, and a cut list would silently give offers to the wrong provider."""
+    proveedores = [
+        f"{i}: {nombre.strip()}" if nombre.strip() else f"{i}: (no name, position {i + 1})"
+        for i, nombre in enumerate(perfil.proveedores)
+    ] or ["(no providers detected)"]
+    columnas = [f"- {rol}: {como}" for rol, como in perfil.columnas.items()] or ["(not identified)"]
+    no_cotiza = ", ".join(json.dumps(t, ensure_ascii=False) for t in perfil.no_cotiza) or "(none listed)"
+    cabeza = "\n".join([TITULO_CAPA_2, 'PROVIDERS (use the number as "p"):', *proveedores])
+    return cabeza, "\n".join([
+        f"Layout: {_LAYOUTS[perfil.layout]}",
+        f"Renglon pattern: {perfil.patron_renglon}",
+        "Columns:",
+        *columnas,
+        f"Brand location: {perfil.ubicacion_marca}",
+        f"Provider location: {perfil.ubicacion_proveedor}",
+        f"Does not quote texts: {no_cotiza}",
+        f"Table headers repeat on every page: {_si_no(perfil.encabezados_repetidos)}",
+        f"Tables continue across pages: {_si_no(perfil.tablas_partidas_entre_paginas)}",
+        f"Item numbering restarts in each section: {_si_no(perfil.numeracion_reinicia_por_seccion)}",
+    ])
+
+
+def _capa_avisos(perfil: PerfilEstructura, problemas: list[Problema]) -> str:
+    lineas = [f"- {a}" for a in perfil.ambiguedades if a.strip()]
+    for p in problemas:
+        renglon = f", renglon {p.renglon}" if p.renglon else ""
+        lineas.append(f"- Previous attempt, {p.tipo} ({p.severidad}){renglon}: {p.detalle}")
+    return "\n".join([TITULO_CAPA_6, *lineas]) if lineas else ""
