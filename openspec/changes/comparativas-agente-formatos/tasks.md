@@ -189,8 +189,19 @@
       si la lista sola supera el tope, queda entera y la capa igual figura en `truncadas`.
       `PROMPT_BASE_V1` conserva las reglas de `_PROMPT_UNIFIED`; `p` apunta a la lista numerada de la
       capa 2 (sin nombre queda en su posición) y el modelo informa `nota`/`alt`/`desestimada` sin excluir.
-- [ ] 1.10 Test + `extractor.py` y unión entre bloques (normalización de proveedor y de renglón,
+- [x] 1.10 Test + `extractor.py` y unión entre bloques (normalización de proveedor y de renglón,
        secciones con numeración reiniciada).
+       `extraer_bloques(bloques, perfil, instrucciones_cliente=None)` -> `ResultadoExtraccion(resultados,
+       ofertas, problemas, capas, version_prompt)`: una llamada por bloque (3 en paralelo, orden de
+       bloque) con `response_schema` armado desde `EJEMPLO_SALIDA`; `p` indexa `perfil.proveedores`.
+       Truncamiento o JSON inválido: `bloques.dividir_bloque` parte por renglones (mitades con el mismo
+       `contexto`) hasta uno; la parte perdida es `bloque_sin_extraer` y se conservan las demás. Un
+       bloque sin ninguna parte (error de API tras reintentos, forma inválida sin reintento) queda sin
+       ofertas con un solo problema. `unir_resultados`: proveedor al nombre del perfil (sin mayúsculas,
+       acentos ni sufijos de empresa), renglón `"1"`/`1`/`"1.0"`/`"01"` -> `"1"`, mismo renglón y
+       proveedor en un bloque posterior se descarta; los renglones sin número toman su posición entre
+       todos los del documento. Con `numeracion_reinicia_por_seccion` la sección cambia con la hoja o
+       cuando vuelve un número ya visto; el renglón de salida no lleva la sección (pendiente en 1.11).
 - [ ] 1.10b Test + `postproceso.py`: criterios CO-1 a CO-11 y normalizaciones, con un caso por
        criterio; versión registrada en la traza.
 - [ ] 1.11 Test + `orquestador.py` mínimo y fachada en `robot_comparativas.py` detrás de

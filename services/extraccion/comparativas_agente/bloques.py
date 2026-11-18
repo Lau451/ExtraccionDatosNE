@@ -392,3 +392,40 @@ def cortar_en_bloques(
             ofertas += esperadas
         emitir(grupo, seccion)
     return bloques
+
+
+@dataclass(frozen=True)
+class _TextoDeBloque:
+    """A block's texto in the shape _recorrer reads (Fragmento's fields)."""
+
+    paginas: Optional[tuple[int, int]]
+    hoja: Optional[str]
+    texto: str
+
+
+def dividir_bloque(bloque: Bloque, perfil: PerfilEstructura) -> Optional[tuple[Bloque, Bloque]]:
+    """Halves of a block by renglon count, for a truncated response (design 3.5), or None when
+    the block has fewer than two renglones.
+
+    The renglones are found again in texto with the same rules as cortar_en_bloques (texto
+    holds rows without the table header, which lives in contexto). Both halves keep the
+    block's indice, contexto, sheet and page range: texto has no page marks, so the halves
+    cannot narrow it. Lines before the first renglon go with the first half.
+    """
+    secciones = _recorrer([_TextoDeBloque(bloque.paginas, bloque.hoja, bloque.texto)], perfil)
+    if not secciones or len(secciones[0].renglones) < 2:
+        return None
+    seccion = secciones[0]
+    mitad = len(seccion.renglones) // 2
+
+    def mitad_de(grupo: list[_Renglon], previas: list[str]) -> Bloque:
+        return bloque.model_copy(update={
+            "renglon_desde": grupo[0].clave,
+            "renglon_hasta": grupo[-1].clave,
+            "texto": "\n".join([*previas, *(linea for r in grupo for linea in r.lineas)]),
+        })
+
+    return (
+        mitad_de(seccion.renglones[:mitad], seccion.preambulo),
+        mitad_de(seccion.renglones[mitad:], []),
+    )

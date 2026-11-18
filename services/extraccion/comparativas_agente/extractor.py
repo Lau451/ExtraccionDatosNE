@@ -1,0 +1,441 @@
+"""Block extractor and union across blocks (design.md sections 3.5 and 3.8, task 1.10).
+
+One Gemini call per block with the layered prompt (prompt_builder) and a response_schema built
+from the layer 1 example (EJEMPLO_SALIDA), so prompt and schema cannot drift apart. Each
+response is expanded right away: "p" indexes perfil.proveedores (the numbered list of layer 2),
+renglon keeps only the item number and precio is cleaned.
+
+- Truncation (MAX_TOKENS or invalid JSON): the block is split in halves (bloques.dividir_bloque,
+  both keep contexto) recursively down to one renglon. A part that still truncates, or fails
+  after its retries, is a bloque_sin_extraer problem; its siblings are kept.
+- A block with no extracted part (an API error after retries, a response with a bad shape, or
+  every part lost) gives a ResultadoBloque without offers and one bloque_sin_extraer problem:
+  it is never replaced by an empty result (design 3.5, task 0.4). The shape is checked outside
+  the retry wrapper, so a bad response is not retried as an API error.
+- Blocks run in parallel (_MAX_BLOQUES_EN_PARALELO, as robot_comparativas) and come back in
+  block order.
+
+Union (unir_resultados): providers matched to the profile's names (case, accents, spacing and
+company suffixes ignored; unknown names stay as written, "proveedor fuera de lista" is a stage 2
+validator); renglon keys normalized ("1", 1, "1.0", " 1 " and "01" are one key, output as "1");
+the same renglon and provider in a later block is dropped (the first block wins, as the page
+overlap rule of robot_comparativas), within one block both stay (CO-3 is the post-process's).
+Empty renglones are numbered by their position among every renglon the model returned across
+blocks, also those without offers (as robot_comparativas), before the union.
+
+Sections (perfil.numeracion_reinicia_por_seccion): the key includes the section. A section
+changes with the sheet and, in reading order, when an item number already seen in the current
+section comes back (not the renglon still open, which continues across a block boundary).
+Limits: a restart is noticed only when a number repeats, and a renglon the model repeats out of
+order also opens a section. The output renglon carries the number only, not the section.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from typing import Any, Iterable, Optional, Sequence
+
+from google.genai import types
+
+from services.extraccion.config import generate_with_fallback, get_next_client
+from services.extraccion.gemini_errors import GeminiTruncationError, handle_gemini_errors
+
+from .bloques import dividir_bloque
+from .modelos import Bloque, OfertaExtraida, PerfilEstructura, Problema, ResultadoBloque
+from .prompt_builder import EJEMPLO_SALIDA, PROMPT_BASE_VERSION, construir_prompt
+
+logger = logging.getLogger(__name__)
+
+# Same as robot_comparativas._MAX_PARALLEL_CHUNKS: concurrent Gemini calls per document; the
+# global semaphore of main.py still bounds documents (design 9).
+_MAX_BLOQUES_EN_PARALELO = 3
+
+
+class RespuestaInvalidaError(Exception):
+    """The model's JSON does not have the shape of EJEMPLO_SALIDA (not retried, not split)."""
+
+
+@dataclass(frozen=True)
+class ResultadoExtraccion:
+    resultados: list[ResultadoBloque]   # one per block, in block order
+    ofertas: list[OfertaExtraida]       # union across blocks (unir_resultados)
+    problemas: list[Problema]           # the blocks' problems, in block order
+    capas: tuple[int, ...]              # prompt layers used by any block, for Traza.capas
+    version_prompt: str
+
+
+# ---------------------------------------------------------------------------
+# Schema and configs
+# ---------------------------------------------------------------------------
+
+
+def _schema_de(ejemplo: Any) -> types.Schema:
+    """Gemini schema with the shape of a JSON example: every key required, lists by their
+    first item."""
+    if isinstance(ejemplo, dict):
+        return types.Schema(
+            type=types.Type.OBJECT,
+            properties={clave: _schema_de(valor) for clave, valor in ejemplo.items()},
+            required=list(ejemplo),
+        )
+    if isinstance(ejemplo, list):
+        return types.Schema(type=types.Type.ARRAY, items=_schema_de(ejemplo[0]))
+    if isinstance(ejemplo, bool):
+        return types.Schema(type=types.Type.BOOLEAN)
+    if isinstance(ejemplo, int):
+        return types.Schema(type=types.Type.INTEGER)
+    return types.Schema(type=types.Type.STRING)
+
+
+RESPONSE_SCHEMA = _schema_de(EJEMPLO_SALIDA)
+
+# As robot_comparativas and the analyzer (PA-4): thinking off and temperature 0 for the 2.5
+# primary, default temperature and MINIMAL thinking for the Gemini 3 fallback; the whole
+# output budget (gemini-2.5-flash max) goes to the JSON.
+_JSON_CONFIG = types.GenerateContentConfig(
+    response_mime_type="application/json",
+    response_schema=RESPONSE_SCHEMA,
+    temperature=0,
+    thinking_config=types.ThinkingConfig(thinking_budget=0),
+    max_output_tokens=65_536,
+)
+
+_JSON_CONFIG_FALLBACK = types.GenerateContentConfig(
+    response_mime_type="application/json",
+    response_schema=RESPONSE_SCHEMA,
+    thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL),
+    max_output_tokens=65_536,
+)
+
+
+# ---------------------------------------------------------------------------
+# Value cleaning (same rules as robot_comparativas, which this package must not reach into)
+# ---------------------------------------------------------------------------
+
+# An item number, optionally after a label: "12", "3.1", "12-A", "Renglón 12", "Nº 7", "R12".
+_RE_NUMERO_RENGLON = re.compile(
+    r"^(?:(?:rengl[oó]n|item|ítem|n[°º]|nro\.?|r)\s*)?(\d+(?:[.\-/]\d+)*(?:-?[a-z])?)$",
+    re.IGNORECASE,
+)
+_SIN_PROVEEDOR = "sin proveedor"
+_SIN_PRECIO = ("", "-", "n/a", "no cotiza", "sin precio", "s/p")
+
+
+def _numero_de_renglon(crudo: Any) -> str:
+    """Item number in the model's renglon, or "" when it is not one (e.g. the description)."""
+    if isinstance(crudo, (int, float)) and not isinstance(crudo, bool):
+        return normalizar_renglon(crudo)
+    if not isinstance(crudo, str):
+        return ""
+    coincidencia = _RE_NUMERO_RENGLON.match(crudo.strip())
+    return coincidencia.group(1) if coincidencia else ""
+
+
+def _nombre_de_proveedor(crudo: Any, posicion: int) -> str:
+    """Unnamed provider -> "Proveedor N" by its 0-based position; a name that is only a number
+    (a vendor id) -> "Proveedor <id>"."""
+    nombre = str(crudo).strip() if crudo is not None else ""
+    if not nombre or nombre.lower() == _SIN_PROVEEDOR:
+        return f"Proveedor {posicion + 1}"
+    if nombre.isdigit():
+        return f"Proveedor {nombre}"
+    return nombre
+
+
+def _limpiar_precio(crudo: Any) -> str:
+    """Price as a number string with 2 decimals ("$1.234,56" -> "1234.56"), or "" if invalid."""
+    texto = str(crudo).strip() if crudo is not None else ""
+    if texto.lower() in _SIN_PRECIO:
+        return ""
+    limpio = re.sub(r"[$€\s]|USD|ARS", "", texto)
+    if "," in limpio and "." in limpio:
+        limpio = limpio.replace(".", "").replace(",", ".")
+    elif "," in limpio:
+        limpio = limpio.replace(",", ".")
+    elif limpio.count(".") > 1:
+        entero, decimales = limpio.rsplit(".", 1)
+        limpio = entero.replace(".", "") + "." + decimales
+    try:
+        return f"{float(limpio):.2f}"
+    except ValueError:
+        return ""
+
+
+def _texto(crudo: Any) -> str:
+    return str(crudo).strip() if crudo is not None else ""
+
+
+# ---------------------------------------------------------------------------
+# One call
+# ---------------------------------------------------------------------------
+
+
+@handle_gemini_errors(max_retries=4, backoff_factor=40.0)
+def _llamar_gemini(prompt: str) -> str:
+    """Raw JSON text. Parsing and shape checks run outside, so they are not retried."""
+    response = generate_with_fallback(
+        get_next_client(), prompt, config=_JSON_CONFIG, fallback_config=_JSON_CONFIG_FALLBACK,
+    )
+    finish_reason = str(response.candidates[0].finish_reason) if response.candidates else None
+    logger.info("Extracción de bloque: %d chars, finish_reason=%s", len(response.text), finish_reason)
+    if finish_reason and "MAX_TOKENS" in finish_reason:
+        raise GeminiTruncationError(
+            f"Respuesta truncada en {len(response.text)} chars (finish_reason={finish_reason})"
+        )
+    return response.text
+
+
+@dataclass
+class _Renglon:
+    """One renglon as the model returned it: its item number ("" if none) and offers."""
+
+    numero: str
+    ofertas: list[OfertaExtraida]
+
+
+def _renglones_de(texto: str, perfil: PerfilEstructura, indice: int) -> list[_Renglon]:
+    """Expanded renglones of one response.
+
+    Raises:
+        GeminiTruncationError: invalid JSON (a cut response; splitting the block helps).
+        RespuestaInvalidaError: JSON without the shape of EJEMPLO_SALIDA.
+    """
+    try:
+        datos = json.loads(texto)
+    except json.JSONDecodeError as exc:
+        raise GeminiTruncationError(f"JSON inválido tras {len(texto)} chars: {exc}") from exc
+    renglones = datos.get("renglones") if isinstance(datos, dict) else None
+    if not isinstance(renglones, list):
+        raise RespuestaInvalidaError("la respuesta no es un objeto con la lista 'renglones'")
+
+    proveedores = [_nombre_de_proveedor(crudo, i) for i, crudo in enumerate(perfil.proveedores)]
+    leidos, fuera_de_lista, sin_precio = [], 0, 0
+    for renglon in renglones:
+        ofertas = renglon.get("ofertas") if isinstance(renglon, dict) else None
+        if not isinstance(ofertas, list):
+            raise RespuestaInvalidaError(f"renglón sin lista 'ofertas': {str(renglon)[:80]}")
+        numero = _numero_de_renglon(renglon.get("renglon"))
+        expandidas = []
+        for oferta in ofertas:
+            p = oferta.get("p") if isinstance(oferta, dict) else None
+            if isinstance(p, bool) or not isinstance(p, int) or not 0 <= p < len(proveedores):
+                fuera_de_lista += 1
+                continue
+            precio = _limpiar_precio(oferta.get("precio"))
+            if not precio:
+                sin_precio += 1
+                continue
+            expandidas.append(OfertaExtraida(
+                renglon=numero,
+                proveedor=proveedores[p],
+                precio=precio,
+                marca=_texto(oferta.get("marca")),
+                nota=_texto(oferta.get("nota")),
+                alt=oferta.get("alt") is True,
+                desestimada=oferta.get("desestimada") is True,
+            ))
+        leidos.append(_Renglon(numero, expandidas))
+    if fuera_de_lista:
+        logger.warning(
+            "Bloque %d: %d ofertas con proveedor fuera de la lista (%d proveedores) descartadas",
+            indice, fuera_de_lista, len(proveedores),
+        )
+    if sin_precio:
+        logger.warning("Bloque %d: %d ofertas sin precio válido descartadas", indice, sin_precio)
+    return leidos
+
+
+# ---------------------------------------------------------------------------
+# One block
+# ---------------------------------------------------------------------------
+
+
+def _rango(bloque: Bloque) -> str:
+    partes = []
+    if bloque.renglon_desde is not None:
+        if bloque.renglon_desde == bloque.renglon_hasta:
+            partes.append(f"renglón {bloque.renglon_desde}")
+        else:
+            partes.append(f"renglones {bloque.renglon_desde} a {bloque.renglon_hasta}")
+    if bloque.paginas is not None:
+        desde, hasta = bloque.paginas
+        partes.append(f"página {desde}" if desde == hasta else f"páginas {desde} a {hasta}")
+    if bloque.hoja is not None:
+        partes.append(f"hoja {bloque.hoja}")
+    return ", ".join(partes) or "bloque sin renglones"
+
+
+def _sin_extraer(bloque: Bloque, detalle: str, parte: bool) -> Problema:
+    unico = bloque.renglon_desde is not None and bloque.renglon_desde == bloque.renglon_hasta
+    return Problema(
+        tipo="bloque_sin_extraer",
+        severidad="error",
+        bloque=bloque.indice,
+        renglon=bloque.renglon_desde if parte and unico else None,
+        detalle=f"No se pudo extraer ({_rango(bloque)}): {detalle}",
+    )
+
+
+@dataclass
+class _Lectura:
+    renglones: list[_Renglon]
+    problemas: list[Problema]
+    capas: tuple[int, ...]
+    partes_ok: int
+
+
+def _extraer_partes(bloque: Bloque, perfil: PerfilEstructura, instrucciones: Optional[str]) -> _Lectura:
+    """Extract a block, splitting it in halves on truncation down to one renglon. A part that
+    still truncates or fails is a problem; its siblings are kept."""
+    prompt = construir_prompt(perfil, bloque, instrucciones)
+    try:
+        renglones = _renglones_de(_llamar_gemini(prompt.texto), perfil, bloque.indice)
+        return _Lectura(renglones, [], prompt.capas, 1)
+    except GeminiTruncationError as exc:
+        mitades = dividir_bloque(bloque, perfil)
+        if mitades is None:
+            logger.warning("Bloque %d (%s) truncado y sin dividir: parte sin extraer", bloque.indice, _rango(bloque))
+            return _Lectura([], [_sin_extraer(bloque, f"respuesta truncada: {exc}", parte=True)], prompt.capas, 0)
+        logger.info("Bloque %d (%s) truncado: dividiendo en 2", bloque.indice, _rango(bloque))
+        primera, segunda = (_extraer_partes(m, perfil, instrucciones) for m in mitades)
+        return _Lectura(
+            primera.renglones + segunda.renglones,
+            primera.problemas + segunda.problemas,
+            tuple(sorted(set(prompt.capas) | set(primera.capas) | set(segunda.capas))),
+            primera.partes_ok + segunda.partes_ok,
+        )
+    except Exception as exc:   # API error after retries or a bad shape: this part is lost
+        logger.error("Bloque %d (%s) falló: %s", bloque.indice, _rango(bloque), exc)
+        return _Lectura([], [_sin_extraer(bloque, str(exc), parte=True)], prompt.capas, 0)
+
+
+def _extraer_bloque(bloque: Bloque, perfil: PerfilEstructura, instrucciones: Optional[str]) -> _Lectura:
+    lectura = _extraer_partes(bloque, perfil, instrucciones)
+    if lectura.partes_ok == 0:
+        motivos = [p.detalle.split(": ", 1)[-1] for p in lectura.problemas]
+        detalle = motivos[0] if len(motivos) == 1 else f"ninguna de sus {len(motivos)} partes ({motivos[0]})"
+        lectura.problemas = [_sin_extraer(bloque, detalle, parte=False)]
+    return lectura
+
+
+def _numerar_por_posicion(lecturas: list[_Lectura]) -> None:
+    """Renglones without item number take their position among every renglon of the document
+    (1-based, block order, also those without offers)."""
+    posicion = 0
+    for lectura in lecturas:
+        for renglon in lectura.renglones:
+            posicion += 1
+            if not renglon.numero:
+                renglon.ofertas = [o.model_copy(update={"renglon": str(posicion)}) for o in renglon.ofertas]
+
+
+def extraer_bloques(
+    bloques: Sequence[Bloque],
+    perfil: PerfilEstructura,
+    instrucciones_cliente: Optional[str] = None,
+) -> ResultadoExtraccion:
+    """Extract every block (in parallel, results in block order) and join them.
+
+    Never raises for a block: a block that could not be extracted is a ResultadoBloque without
+    offers and a bloque_sin_extraer problem.
+    """
+    lecturas: list[_Lectura] = []
+    if bloques:
+        with ThreadPoolExecutor(max_workers=min(_MAX_BLOQUES_EN_PARALELO, len(bloques))) as pool:
+            lecturas = list(pool.map(lambda b: _extraer_bloque(b, perfil, instrucciones_cliente), bloques))
+    _numerar_por_posicion(lecturas)
+    resultados = [
+        ResultadoBloque(
+            bloque=bloque.indice,
+            ofertas=[o for r in lectura.renglones for o in r.ofertas],
+            problemas=lectura.problemas,
+        )
+        for bloque, lectura in zip(bloques, lecturas)
+    ]
+    return ResultadoExtraccion(
+        resultados=resultados,
+        ofertas=unir_resultados(resultados, bloques, perfil),
+        problemas=[p for r in resultados for p in r.problemas],
+        capas=tuple(sorted({c for lectura in lecturas for c in lectura.capas})),
+        version_prompt=PROMPT_BASE_VERSION,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Union
+# ---------------------------------------------------------------------------
+
+# Company suffixes left out when matching provider names (after dropping dots: "S.R.L." -> "srl").
+_SUFIJOS_EMPRESA = {
+    "sa", "srl", "sas", "sau", "saic", "saci", "sacif", "sacifi", "sacifia", "sca", "sh", "ltda", "cia",
+}
+
+
+def _clave_proveedor(nombre: str) -> str:
+    """Lowercase, no accents, no punctuation, single spaces, without trailing company suffixes."""
+    sin_acentos = "".join(
+        c for c in unicodedata.normalize("NFKD", nombre.lower()) if not unicodedata.combining(c)
+    )
+    palabras = re.sub(r"[^a-z0-9]+", " ", sin_acentos.replace(".", "")).split()
+    while palabras and palabras[-1] in _SUFIJOS_EMPRESA:
+        palabras.pop()
+        if palabras and palabras[-1] in ("y", "e"):
+            palabras.pop()
+    return " ".join(palabras)
+
+
+def normalizar_renglon(renglon: Any) -> str:
+    """Renglon key: "1", 1, "1.0", " 1 " and "01" are "1"; other numbers ("3.1", "12-A") as written."""
+    texto = str(renglon).strip()
+    entero = re.fullmatch(r"(\d+)(?:\.0+)?", texto)
+    return str(int(entero.group(1))) if entero else texto
+
+
+def unir_resultados(
+    resultados: Iterable[ResultadoBloque],
+    bloques: Sequence[Bloque],
+    perfil: PerfilEstructura,
+) -> list[OfertaExtraida]:
+    """Offers of every block, by block then reading order, with the profile's provider names,
+    normalized renglones and the first block's offer for a renglon and provider (module doc)."""
+    canonicos: dict[str, str] = {}
+    for posicion, crudo in enumerate(perfil.proveedores):
+        nombre = _nombre_de_proveedor(crudo, posicion)
+        canonicos.setdefault(_clave_proveedor(nombre) or nombre, nombre)
+    hojas = {b.indice: b.hoja for b in bloques}
+    reinicia = perfil.numeracion_reinicia_por_seccion
+
+    unidas: list[OfertaExtraida] = []
+    primer_bloque: dict[tuple[int, str, str], int] = {}
+    seccion, hoja_actual, abierto, vistos = 0, None, None, set()
+    for resultado in sorted(resultados, key=lambda r: r.bloque):
+        hoja = hojas.get(resultado.bloque)
+        if reinicia and hoja != hoja_actual and unidas:
+            seccion, abierto, vistos = seccion + 1, None, set()
+        hoja_actual = hoja
+        descartadas = 0
+        for oferta in resultado.ofertas:
+            renglon = normalizar_renglon(oferta.renglon)
+            if reinicia and renglon != abierto:
+                if renglon in vistos:
+                    seccion, vistos = seccion + 1, set()
+                vistos.add(renglon)
+                abierto = renglon
+            clave_proveedor = _clave_proveedor(oferta.proveedor)
+            proveedor = canonicos.get(clave_proveedor, oferta.proveedor) if clave_proveedor else oferta.proveedor
+            clave = (seccion if reinicia else 0, renglon, clave_proveedor or proveedor)
+            if primer_bloque.setdefault(clave, resultado.bloque) != resultado.bloque:
+                descartadas += 1
+                continue
+            unidas.append(oferta.model_copy(update={"renglon": renglon, "proveedor": proveedor}))
+        if descartadas:
+            logger.info(
+                "Bloque %d: %d ofertas ya leídas en un bloque anterior (mismo renglón y proveedor)",
+                resultado.bloque, descartadas,
+            )
+    return unidas

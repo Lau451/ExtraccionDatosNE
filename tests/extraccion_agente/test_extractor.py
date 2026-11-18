@@ -1,0 +1,439 @@
+"""Block extractor and union (openspec comparativas-agente-formatos, task 1.10, design 3.5 and
+3.8): one Gemini call per block with the response_schema of the layer 1 example, recursive split
+on truncation, unextracted parts as problems, and the union across blocks.
+
+Gemini is replaced with patch.object: no test calls the real service.
+"""
+
+import json
+import logging
+import re
+import threading
+from unittest.mock import MagicMock, patch
+
+import pytest
+from google.genai import types
+
+import services.extraccion.comparativas_agente.extractor as ex
+from services.extraccion.comparativas_agente.bloques import cortar_en_bloques
+from services.extraccion.comparativas_agente.modelos import (
+    Bloque,
+    OfertaExtraida,
+    PerfilEstructura,
+    ResultadoBloque,
+)
+from services.extraccion.comparativas_agente.prompt_builder import EJEMPLO_SALIDA, TITULO_TEXTO
+from services.extraccion.gemini_errors import GeminiTruncationError
+from services.extraccion.parsers import Fragmento
+
+PROVEEDORES = ["DROGUERIA ALFA S.A.", "Beta SRL", "", "9"]
+ENCABEZADO = ["Renglon", "Descripcion", "ALFA", "BETA", "SIN NOMBRE", "9"]
+
+
+def _perfil(proveedores=None, reinicia: bool = False) -> PerfilEstructura:
+    return PerfilEstructura(
+        layout="proveedores_en_columnas",
+        patron_renglon=r"^\d+$",
+        columnas={"renglon": "columna Renglon"},
+        ubicacion_marca="columna propia",
+        ubicacion_proveedor="encabezado de columna",
+        proveedores=PROVEEDORES if proveedores is None else proveedores,
+        no_cotiza=["NO COTIZA"],
+        encabezados_repetidos=False,
+        tablas_partidas_entre_paginas=False,
+        numeracion_reinicia_por_seccion=reinicia,
+        confianza=0.9,
+    )
+
+
+def _fila(*celdas: str) -> str:
+    return "| " + " | ".join(celdas) + " |"
+
+
+def _tabla(*numeros: int) -> str:
+    lineas = [_fila(*ENCABEZADO), _fila(*["---"] * len(ENCABEZADO))]
+    return "\n".join(lineas + [_fila(str(n), f"Producto {n}", "1,00", "2,00", "", "") for n in numeros])
+
+
+def _bloque(indice: int = 0, *numeros: int, hoja=None, paginas=(1, 1)) -> Bloque:
+    """A block cut by cortar_en_bloques, so dividir_bloque sees the real shape."""
+    fragmento = Fragmento(paginas=None if hoja else paginas, hoja=hoja, texto="Titulo\n" + _tabla(*(numeros or (1,))))
+    (bloque,) = cortar_en_bloques([fragmento], _perfil(), max_ofertas_por_bloque=10_000)
+    return bloque.model_copy(update={"indice": indice})
+
+
+def _respuesta(datos, finish_reason: str = "STOP") -> MagicMock:
+    respuesta = MagicMock()
+    respuesta.text = datos if isinstance(datos, str) else json.dumps(datos)
+    respuesta.candidates = [MagicMock(finish_reason=finish_reason)]
+    return respuesta
+
+
+def _oferta(p=0, precio="12.50", marca="ELEA", **extra) -> dict:
+    return {"p": p, "precio": precio, "marca": marca, "nota": "", "alt": False, "desestimada": False, **extra}
+
+
+def _renglones_del_prompt(prompt: str) -> list[str]:
+    """Renglon numbers in the BLOCK TEXT part of a prompt."""
+    texto = prompt.split(TITULO_TEXTO, 1)[1]
+    return re.findall(r"^\| (\d+) \| Producto", texto, flags=re.MULTILINE)
+
+
+def _por_renglon(prompt: str) -> MagicMock:
+    """A response with one ALFA offer per renglon of the block (price = renglon number)."""
+    return _respuesta({"renglones": [
+        {"renglon": n, "ofertas": [_oferta(0, f"{n},00")]} for n in _renglones_del_prompt(prompt)
+    ]})
+
+
+@pytest.fixture
+def gemini():
+    with patch.object(ex, "get_next_client", return_value=MagicMock()), \
+         patch.object(ex, "generate_with_fallback") as gen, \
+         patch("services.extraccion.gemini_errors.time.sleep"):
+        yield gen
+
+
+def _prompts(gemini) -> list[str]:
+    return [llamada.args[1] for llamada in gemini.call_args_list]
+
+
+# --- Schema and configs ----------------------------------------------------------------------
+
+
+def _forma(schema: types.Schema):
+    if schema.type == types.Type.OBJECT:
+        assert set(schema.required) == set(schema.properties)
+        return {clave: _forma(valor) for clave, valor in schema.properties.items()}
+    if schema.type == types.Type.ARRAY:
+        return [_forma(schema.items)]
+    return schema.type
+
+
+def _forma_ejemplo(valor):
+    if isinstance(valor, dict):
+        return {clave: _forma_ejemplo(v) for clave, v in valor.items()}
+    if isinstance(valor, list):
+        return [_forma_ejemplo(valor[0])]
+    if isinstance(valor, bool):
+        return types.Type.BOOLEAN
+    if isinstance(valor, int):
+        return types.Type.INTEGER
+    return types.Type.STRING
+
+
+def test_schema_matches_the_layer_1_example():
+    assert _forma(ex.RESPONSE_SCHEMA) == _forma_ejemplo(EJEMPLO_SALIDA)
+    oferta = ex.RESPONSE_SCHEMA.properties["renglones"].items.properties["ofertas"].items.properties
+    assert oferta["p"].type == types.Type.INTEGER
+    assert oferta["alt"].type == oferta["desestimada"].type == types.Type.BOOLEAN
+
+
+def test_configs_serialize_for_the_sdk():
+    for config in (ex._JSON_CONFIG, ex._JSON_CONFIG_FALLBACK):
+        types.GenerateContentConfig.model_validate(config.model_dump(mode="json", exclude_none=True))
+
+
+def test_call_uses_schema_temperature_zero_thinking_off_and_own_fallback(gemini):
+    gemini.return_value = _respuesta({"renglones": []})
+    bloque = _bloque(0, 1)
+    ex.extraer_bloques([bloque], _perfil(), instrucciones_cliente="Usar precio unitario")
+
+    config = gemini.call_args.kwargs["config"]
+    fallback = gemini.call_args.kwargs["fallback_config"]
+    assert config.response_mime_type == "application/json"
+    assert config.response_schema is fallback.response_schema is ex.RESPONSE_SCHEMA
+    assert config.temperature == 0 and config.thinking_config.thinking_budget == 0
+    assert config.max_output_tokens == fallback.max_output_tokens == 65_536
+    assert fallback.temperature is None
+    assert fallback.thinking_config.thinking_level == types.ThinkingLevel.MINIMAL
+    # The whole input is the layered prompt of the block.
+    prompt = gemini.call_args.args[1]
+    assert prompt == ex.construir_prompt(_perfil(), bloque, "Usar precio unitario").texto
+
+
+# --- One block ---------------------------------------------------------------------------------
+
+
+def test_offers_get_provider_names_from_the_profile(gemini, caplog):
+    gemini.return_value = _respuesta({"renglones": [{"renglon": "1", "ofertas": [
+        _oferta(0, "12,50", "ELEA", nota="Vto 4/27"),
+        _oferta(1, "$1.234,56", "KLONAL", alt=True),
+        _oferta(2, "3.00", "sin marca", desestimada=True),
+        _oferta(3, "4", ""),
+        _oferta(4, "5"), _oferta(-1, "5"), _oferta(True, "5"), _oferta("0", "5"), _oferta(1.0, "5"),
+    ]}]})
+
+    with caplog.at_level(logging.WARNING, logger=ex.logger.name):
+        resultado = ex.extraer_bloques([_bloque(0, 1)], _perfil())
+
+    assert resultado.resultados[0].ofertas == [
+        OfertaExtraida(renglon="1", proveedor="DROGUERIA ALFA S.A.", precio="12.50", marca="ELEA", nota="Vto 4/27"),
+        OfertaExtraida(renglon="1", proveedor="Beta SRL", precio="1234.56", marca="KLONAL", alt=True),
+        OfertaExtraida(renglon="1", proveedor="Proveedor 3", precio="3.00", marca="sin marca", desestimada=True),
+        OfertaExtraida(renglon="1", proveedor="Proveedor 9", precio="4.00", marca=""),
+    ]
+    assert "5 ofertas con proveedor fuera de la lista" in caplog.text
+
+
+@pytest.mark.parametrize("crudo, esperado", [
+    ("12", "12"), ("Renglón 7", "7"), ("R12", "12"), ("3.1", "3.1"), (" 4 ", "4"), (5, "5"), (1.0, "1"),
+])
+def test_renglon_keeps_only_the_item_number(gemini, crudo, esperado):
+    gemini.return_value = _respuesta({"renglones": [{"renglon": crudo, "ofertas": [_oferta()]}]})
+
+    resultado = ex.extraer_bloques([_bloque(0, 1)], _perfil())
+
+    assert [o.renglon for o in resultado.resultados[0].ofertas] == [esperado]
+
+
+def test_offers_without_a_valid_price_are_dropped_and_counted(gemini, caplog):
+    gemini.return_value = _respuesta({"renglones": [{"renglon": "1", "ofertas": [
+        _oferta(0, "no cotiza"), _oferta(1, ""), _oferta(2, "abc"), _oferta(3, "7,5"),
+    ]}]})
+
+    with caplog.at_level(logging.WARNING, logger=ex.logger.name):
+        resultado = ex.extraer_bloques([_bloque(0, 1)], _perfil())
+
+    assert [(o.proveedor, o.precio) for o in resultado.ofertas] == [("Proveedor 9", "7.50")]
+    assert "3 ofertas sin precio válido" in caplog.text
+    assert resultado.problemas == []
+
+
+def test_result_carries_layers_and_prompt_version(gemini):
+    gemini.return_value = _respuesta({"renglones": []})
+
+    resultado = ex.extraer_bloques([_bloque(0, 1)], _perfil(), instrucciones_cliente="Algo")
+
+    assert resultado.capas == (1, 2, 3)
+    assert resultado.version_prompt == "PROMPT_BASE_V1"
+    assert resultado.resultados == [ResultadoBloque(bloque=0)]
+
+
+# --- Truncation and failures -----------------------------------------------------------------
+
+
+def test_truncation_splits_recursively_keeping_contexto_in_both_halves(gemini):
+    def responder(cliente, prompt, **kwargs):
+        if len(_renglones_del_prompt(prompt)) > 1:
+            return _respuesta('{"renglones": [{"renglon": "1", "ofer', finish_reason="FinishReason.MAX_TOKENS")
+        return _por_renglon(prompt)
+
+    gemini.side_effect = responder
+    bloque = _bloque(0, 1, 2, 3)
+
+    resultado = ex.extraer_bloques([bloque], _perfil())
+
+    assert [_renglones_del_prompt(p) for p in _prompts(gemini)] == [
+        ["1", "2", "3"], ["1"], ["2", "3"], ["2"], ["3"]]
+    assert all(bloque.contexto in p and "Titulo" in p and "DROGUERIA ALFA" in p for p in _prompts(gemini))
+    assert [(o.renglon, o.precio) for o in resultado.ofertas] == [("1", "1.00"), ("2", "2.00"), ("3", "3.00")]
+    assert resultado.problemas == []
+
+
+def test_invalid_json_counts_as_truncation(gemini):
+    def responder(cliente, prompt, **kwargs):
+        if len(_renglones_del_prompt(prompt)) > 1:
+            return _respuesta('{"renglones": [')
+        return _por_renglon(prompt)
+
+    gemini.side_effect = responder
+
+    resultado = ex.extraer_bloques([_bloque(0, 1, 2)], _perfil())
+
+    assert [o.renglon for o in resultado.ofertas] == ["1", "2"]
+
+
+def test_a_one_renglon_part_still_truncated_keeps_its_siblings_and_is_a_problem(gemini):
+    def responder(cliente, prompt, **kwargs):
+        renglones = _renglones_del_prompt(prompt)
+        if len(renglones) > 1 or renglones == ["2"]:
+            return _respuesta("{", finish_reason="FinishReason.MAX_TOKENS")
+        return _por_renglon(prompt)
+
+    gemini.side_effect = responder
+
+    resultado = ex.extraer_bloques([_bloque(3, 1, 2, 3)], _perfil())
+
+    assert [o.renglon for o in resultado.ofertas] == ["1", "3"]
+    (problema,) = resultado.problemas
+    assert (problema.tipo, problema.severidad, problema.bloque, problema.renglon) == (
+        "bloque_sin_extraer", "error", 3, "2")
+    assert resultado.resultados[0].problemas == [problema]
+
+
+def test_a_block_where_every_part_truncates_is_one_problem_without_offers(gemini):
+    gemini.return_value = _respuesta("{", finish_reason="FinishReason.MAX_TOKENS")
+
+    resultado = ex.extraer_bloques([_bloque(0, 1, 2)], _perfil())
+
+    (bloque,) = resultado.resultados
+    assert bloque.ofertas == []
+    (problema,) = bloque.problemas
+    assert (problema.tipo, problema.severidad, problema.bloque, problema.renglon) == (
+        "bloque_sin_extraer", "error", 0, None)
+    assert "renglones 1 a 2" in problema.detalle
+
+
+def test_an_api_failure_is_a_problem_and_other_blocks_are_unaffected(gemini):
+    def responder(cliente, prompt, **kwargs):
+        if _renglones_del_prompt(prompt) == ["2"]:
+            raise RuntimeError("servidor caido")
+        return _por_renglon(prompt)
+
+    gemini.side_effect = responder
+    bloques = [_bloque(0, 1), _bloque(1, 2), _bloque(2, 3)]
+
+    resultado = ex.extraer_bloques(bloques, _perfil())
+
+    assert [r.bloque for r in resultado.resultados] == [0, 1, 2]
+    assert resultado.resultados[1].ofertas == []
+    (problema,) = resultado.problemas
+    assert (problema.tipo, problema.bloque) == ("bloque_sin_extraer", 1)
+    assert "servidor caido" in problema.detalle
+    assert [o.renglon for o in resultado.ofertas] == ["1", "3"]
+    assert [_renglones_del_prompt(p) for p in _prompts(gemini)].count(["2"]) == 4   # retried
+
+
+@pytest.mark.parametrize("texto", [
+    json.dumps([{"renglon": "1", "ofertas": []}]),
+    json.dumps({"otra": []}),
+    json.dumps({"renglones": "1"}),
+    json.dumps({"renglones": ["1"]}),
+    json.dumps({"renglones": [{"renglon": "1", "ofertas": "ninguna"}]}),
+])
+def test_a_bad_shape_is_not_retried_and_is_a_problem(gemini, texto):
+    gemini.return_value = _respuesta(texto)
+
+    resultado = ex.extraer_bloques([_bloque(0, 1, 2)], _perfil())
+
+    assert gemini.call_count == 1
+    (problema,) = resultado.problemas
+    assert problema.tipo == "bloque_sin_extraer" and problema.bloque == 0
+    assert resultado.ofertas == []
+
+
+def test_blocks_keep_their_order_when_they_finish_out_of_order(gemini):
+    ultimo_listo = threading.Event()
+
+    def responder(cliente, prompt, **kwargs):
+        renglones = _renglones_del_prompt(prompt)
+        if renglones == ["1"]:
+            assert ultimo_listo.wait(timeout=5)
+        if renglones == ["3"]:
+            ultimo_listo.set()
+        return _por_renglon(prompt)
+
+    gemini.side_effect = responder
+
+    resultado = ex.extraer_bloques([_bloque(0, 1), _bloque(1, 2), _bloque(2, 3)], _perfil())
+
+    assert [r.bloque for r in resultado.resultados] == [0, 1, 2]
+    assert [o.renglon for o in resultado.ofertas] == ["1", "2", "3"]
+
+
+def test_no_blocks_gives_an_empty_result(gemini):
+    resultado = ex.extraer_bloques([], _perfil())
+
+    assert (resultado.resultados, resultado.ofertas, resultado.problemas) == ([], [], [])
+    gemini.assert_not_called()
+
+
+def test_empty_renglones_are_numbered_by_position_across_blocks(gemini):
+    respuestas = {
+        "1": {"renglones": [
+            {"renglon": "", "ofertas": [_oferta(0, "1")]},
+            {"renglon": "Paracetamol 500 mg", "ofertas": []},      # nobody quotes: still a position
+            {"renglon": "", "ofertas": [_oferta(1, "3")]},
+        ]},
+        "2": {"renglones": [{"renglon": "", "ofertas": [_oferta(0, "4"), _oferta(1, "5")]}]},
+    }
+    gemini.side_effect = lambda cliente, prompt, **kw: _respuesta(respuestas[_renglones_del_prompt(prompt)[0]])
+
+    resultado = ex.extraer_bloques([_bloque(0, 1), _bloque(1, 2)], _perfil())
+
+    assert [(o.renglon, o.precio) for o in resultado.ofertas] == [
+        ("1", "1.00"), ("3", "3.00"), ("4", "4.00"), ("4", "5.00")]
+
+
+# --- Union -------------------------------------------------------------------------------------
+
+
+def _o(renglon, proveedor, precio="1.00", marca="X") -> OfertaExtraida:
+    return OfertaExtraida(renglon=renglon, proveedor=proveedor, precio=precio, marca=marca)
+
+
+def _res(indice, *ofertas) -> ResultadoBloque:
+    return ResultadoBloque(bloque=indice, ofertas=list(ofertas))
+
+
+def test_union_normalizes_providers_to_the_profile_names():
+    perfil = _perfil(proveedores=["Droguería Alfa S.A.", "BETA SRL"])
+    resultados = [_res(0,
+        _o("1", "drogueria  alfa"), _o("1", "DROGUERIA ALFA SA"), _o("2", "Beta S.R.L."),
+        _o("2", "Gamma"), _o("3", " Droguería   Alfa S.A. "),
+    )]
+
+    ofertas = ex.unir_resultados(resultados, [_bloque(0)], perfil)
+
+    assert [(o.renglon, o.proveedor) for o in ofertas] == [
+        ("1", "Droguería Alfa S.A."), ("1", "Droguería Alfa S.A."), ("2", "BETA SRL"),
+        ("2", "Gamma"), ("3", "Droguería Alfa S.A."),
+    ]
+
+
+def test_union_normalizes_the_renglon_key():
+    resultados = [
+        _res(0, _o("1", "Beta SRL", "1.00"), _o("01", "Beta SRL", "9.00")),
+        _res(1, _o("1.0", "Beta SRL", "2.00"), _o(" 1 ", "DROGUERIA ALFA S.A.", "3.00"), _o("3.1", "Beta SRL")),
+    ]
+
+    ofertas = ex.unir_resultados(resultados, [_bloque(0), _bloque(1)], _perfil())
+
+    assert [(o.renglon, o.proveedor, o.precio) for o in ofertas] == [
+        ("1", "Beta SRL", "1.00"), ("1", "Beta SRL", "9.00"),
+        ("1", "DROGUERIA ALFA S.A.", "3.00"), ("3.1", "Beta SRL", "1.00"),
+    ]
+
+
+def test_union_keeps_the_first_block_offer_for_the_same_renglon_and_provider():
+    resultados = [
+        _res(0, _o("5", "Beta SRL", "1.00"), _o("5", "Beta SRL", "1.50")),   # same block: both stay (CO-3)
+        _res(1, _o("5", "beta s.r.l.", "2.00"), _o("6", "Beta SRL", "3.00")),
+    ]
+
+    ofertas = ex.unir_resultados(resultados, [_bloque(0), _bloque(1)], _perfil())
+
+    assert [(o.renglon, o.precio) for o in ofertas] == [("5", "1.00"), ("5", "1.50"), ("6", "3.00")]
+
+
+def test_union_orders_by_block_then_reading_order():
+    resultados = [_res(1, _o("3", "Beta SRL")), _res(0, _o("2", "Beta SRL"), _o("1", "Beta SRL"))]
+
+    ofertas = ex.unir_resultados(resultados, [_bloque(0), _bloque(1)], _perfil())
+
+    assert [o.renglon for o in ofertas] == ["2", "1", "3"]
+
+
+def test_union_with_restarting_numbering_keeps_each_sheet_apart():
+    perfil = _perfil(reinicia=True)
+    bloques = [_bloque(0, hoja="Seccion A"), _bloque(1, hoja="Seccion B")]
+    resultados = [_res(0, _o("1", "Beta SRL", "1.00")), _res(1, _o("1", "Beta SRL", "2.00"))]
+
+    assert [o.precio for o in ex.unir_resultados(resultados, bloques, perfil)] == ["1.00", "2.00"]
+    assert [o.precio for o in ex.unir_resultados(resultados, bloques, _perfil())] == ["1.00"]
+
+
+def test_union_with_restarting_numbering_opens_a_section_when_a_number_repeats():
+    perfil = _perfil(reinicia=True)
+    bloques = [_bloque(0), _bloque(1)]
+    resultados = [
+        _res(0, _o("1", "Beta SRL", "1.00"), _o("2", "Beta SRL", "2.00"),
+             _o("1", "Beta SRL", "3.00")),                                 # section B starts
+        _res(1, _o("1", "Beta SRL", "4.00"), _o("2", "Beta SRL", "5.00")),  # 1 continues the open renglon
+    ]
+
+    ofertas = ex.unir_resultados(resultados, bloques, perfil)
+
+    assert [(o.renglon, o.precio) for o in ofertas] == [
+        ("1", "1.00"), ("2", "2.00"), ("1", "3.00"), ("2", "5.00")]

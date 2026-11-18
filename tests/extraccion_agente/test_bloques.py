@@ -11,6 +11,7 @@ from services.extraccion.comparativas_agente.bloques import (
     MAX_CARACTERES_CONTEXTO,
     MAX_OFERTAS_POR_BLOQUE,
     cortar_en_bloques,
+    dividir_bloque,
 )
 from services.extraccion.comparativas_agente.modelos import PerfilEstructura
 from services.extraccion.parsers import Fragmento
@@ -385,3 +386,68 @@ def test_no_fragments_gives_no_blocks():
 def test_limit_must_be_positive(limite):
     with pytest.raises(ValueError):
         cortar_en_bloques([_pagina(1, _tabla_de(1))], _perfil(), max_ofertas_por_bloque=limite)
+
+
+# ---------------------------------------------------------------------------
+# Splitting a block on truncation (task 1.10, design 3.5)
+# ---------------------------------------------------------------------------
+
+
+def _bloque_de(*fragmentos: Fragmento, perfil=None):
+    bloques = cortar_en_bloques(list(fragmentos), perfil or _perfil(), max_ofertas_por_bloque=10_000)
+    assert len(bloques) == 1
+    return bloques[0]
+
+
+def test_split_halves_the_renglones_keeping_contexto_and_provenance():
+    bloque = _bloque_de(_pagina(3, "Titulo\n" + _tabla_de(5)))
+    bloque = bloque.model_copy(update={"indice": 4})
+
+    mitades = dividir_bloque(bloque, _perfil())
+
+    assert mitades is not None
+    primera, segunda = mitades
+    assert _renglones(mitades) == [("1", "2"), ("3", "5")]
+    assert primera.contexto == segunda.contexto == bloque.contexto
+    assert "Titulo" in primera.contexto and "DROGUERIA ALFA" in segunda.contexto
+    assert (primera.indice, segunda.indice) == (4, 4)
+    assert primera.paginas == segunda.paginas == (3, 3)
+    assert primera.texto + "\n" + segunda.texto == bloque.texto
+
+
+def test_split_never_cuts_a_renglon_between_its_rows():
+    filas = [
+        ["1", "Producto 1", "1,00", "", ""], ["", "marca ELEA", "", "", ""],
+        ["2", "Producto 2", "2,00", "", ""], ["", "marca KLONAL", "", "", ""],
+    ]
+    bloque = _bloque_de(_pagina(1, _tabla(ENCABEZADO, *filas)))
+
+    primera, segunda = dividir_bloque(bloque, _perfil())
+
+    assert "marca ELEA" in primera.texto and "marca ELEA" not in segunda.texto
+    assert segunda.texto.startswith(_fila(*filas[2])) and "marca KLONAL" in segunda.texto
+
+
+def test_split_keeps_the_sheet():
+    bloque = _bloque_de(Fragmento(paginas=None, hoja="Precios", texto=_tabla_de(2)))
+
+    primera, segunda = dividir_bloque(bloque, _perfil())
+
+    assert (primera.hoja, segunda.hoja) == ("Precios", "Precios")
+    assert (primera.paginas, segunda.paginas) == (None, None)
+
+
+def test_split_follows_the_profile_pattern():
+    filas = [["R1", "Producto 1", "1,00", "", ""], ["R2", "Producto 2", "2,00", "", ""]]
+    perfil = _perfil(patron=r"^R\d+$")
+    bloque = _bloque_de(_pagina(1, _tabla(ENCABEZADO, *filas)), perfil=perfil)
+
+    assert _renglones(dividir_bloque(bloque, perfil)) == [("R1", "R1"), ("R2", "R2")]
+
+
+def test_a_single_renglon_or_a_text_only_block_cannot_be_split():
+    un_renglon = _bloque_de(_pagina(1, _tabla(ENCABEZADO, ["1", "A", "1,00", "", ""], ["1", "A", "", "2,00", ""])))
+    solo_texto = _bloque_de(Fragmento(paginas=None, hoja="Notas", texto="Condiciones de pago"))
+
+    assert dividir_bloque(un_renglon, _perfil()) is None
+    assert dividir_bloque(solo_texto, _perfil()) is None
