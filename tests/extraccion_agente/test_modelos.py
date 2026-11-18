@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from services.extraccion.comparativas_agente.modelos import (
     Bloque,
     OfertaExtraida,
+    OfertaProcesada,
     PerfilEstructura,
     Problema,
     ResultadoBloque,
@@ -65,7 +66,37 @@ def test_problema_rejects_an_unknown_severity():
 
 def test_oferta_defaults_reflect_a_plain_offer():
     oferta = OfertaExtraida(renglon="12", proveedor="NUEVA ERA", precio="12.50", marca="ELEA")
-    assert (oferta.nota, oferta.alt, oferta.desestimada) == ("", False, False)
+    assert (oferta.nota, oferta.alt, oferta.desestimada, oferta.adjudicada) == ("", False, False, False)
+
+
+def _procesada(**cambios) -> OfertaProcesada:
+    datos = {"renglon": "1", "proveedor": "NUEVA ERA", "precio": "12,5", "marca": "Elea S.A.",
+             "precio_normalizado": "12.50", "marca_normalizada": "Elea", "incluida": True}
+    return OfertaProcesada(**{**datos, **cambios})
+
+
+def test_oferta_procesada_keeps_the_raw_offer_next_to_the_normalized_values():
+    oferta = _procesada()
+    assert isinstance(oferta, OfertaExtraida)
+    assert (oferta.precio, oferta.marca, oferta.precio_normalizado, oferta.marca_normalizada) == (
+        "12,5", "Elea S.A.", "12.50", "Elea")
+    assert oferta.motivo_exclusion is None
+
+
+@pytest.mark.parametrize("motivo", ["alt", "desestimada", "vencimiento", "duplicada"])
+def test_oferta_procesada_excluded_carries_its_reason(motivo):
+    assert _procesada(incluida=False, motivo_exclusion=motivo).motivo_exclusion == motivo
+
+
+@pytest.mark.parametrize("cambios", [
+    {"incluida": False},                                   # excluded without a reason
+    {"incluida": True, "motivo_exclusion": "alt"},         # included with a reason
+    {"incluida": False, "motivo_exclusion": "no_cotiza"},  # unknown reason
+    {"marca_normalizada": ""},                             # never an empty brand
+])
+def test_oferta_procesada_rejects_inconsistent_values(cambios):
+    with pytest.raises(ValidationError):
+        _procesada(**cambios)
 
 
 def test_resultado_de_bloque_without_offers_still_carries_its_problem():

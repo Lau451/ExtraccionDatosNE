@@ -1,0 +1,258 @@
+"""Deterministic post-process: valid-offer criteria and normalizations (design.md section 3.7,
+spec "criterios de oferta válida", task 1.10b).
+
+Pure code, no AI: the model only reports what the document says (marca, nota, alt, desestimada,
+adjudicada; design 3.4) and this module decides. aplicar_postproceso returns every offer, the
+excluded ones with their motivo_exclusion (they stay in the JSON for review), in input order. A
+cell that is not an offer (CO-1) is left out. Each OfertaProcesada keeps the raw offer next to its
+normalized price and brand, so the post-process can be re-applied on the result JSON after a
+criterion changes, without extracting again; re-applying it gives the same result.
+
+The rules mirror the ones the expected files of the reference set were built with (tasks 0.1b and
+0.1c): the expiry keywords and loose dates of the expiry audit, the brand pass (first brand, no
+company suffix, typo map) and its typo map, versioned in marcas_tipeo.json (MARCAS_TIPEO_V<n>).
+The trace records CRITERIOS_OFERTA_VERSION and MARCAS_TIPEO_VERSION.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from functools import lru_cache
+from pathlib import Path
+from typing import Optional, Sequence
+
+from .modelos import MotivoExclusion, OfertaExtraida, OfertaProcesada, PerfilEstructura
+
+CRITERIOS_OFERTA_VERSION = "CRITERIOS_OFERTA_V1"
+MARCAS_TIPEO_VERSION = "MARCAS_TIPEO_V1"
+
+CRITERIOS_OFERTA_V1 = {
+    "CO-1": "Celda sin precio, con precio 0 o 'no cotiza': no es oferta",
+    "CO-2": "Oferta alternativa (ALT): excluida (alt), salvo la adjudicada en una planilla de (pre)adjudicación",
+    "CO-3": "Dos precios del mismo proveedor en la misma fila sin rótulo ALT: el primero; el segundo es alt",
+    "CO-4": "Oferta desestimada o rechazada en el documento: excluida (desestimada)",
+    "CO-5": "Texto propio de la oferta con VTO, VENC, vencimiento, SIN CANJE o SIN DEVOLUCION: excluida (vencimiento)",
+    "CO-6": "Fecha suelta en la observación del proveedor o precio con *: excluida (vencimiento)",
+    "CO-7": "'+ de 1 año', notas de renglón, descripción y encabezados no cuentan para CO-5/CO-6",
+    "CO-8": "Primer precio excluido por vencimiento y otro precio en la misma fila: el segundo es la oferta",
+    "CO-9": "Fila de proveedor repetida en un renglón que copia el precio de un renglón vecino: excluida (duplicada)",
+    "CO-10": "Renglón con cantidad 0 o 'no se compra': sus ofertas se incluyen",
+    "CO-11": "Precio muy lejos del resto del renglón: se incluye tal cual (advertencia de escala aparte)",
+}
+
+SIN_MARCA = "sin marca"
+_RUTA_MAPA = Path(__file__).with_name("marcas_tipeo.json")
+
+# Price texts that are no offer, besides the profile's no_cotiza (as the extractor's _SIN_PRECIO).
+_NO_COTIZA = {"", "-", "n/a", "no cotiza", "sin precio", "s/p"}
+
+# Expiry keywords of the expiry audit, tolerant to dots and spaces: VTO, V.T.O., VCTO, Vto:, VENC*,
+# V/<date>, SIN or S/ CANJE, SIN or S/ DEVOLUCION (CORTO VENC* is covered by VENC).
+_VENCIMIENTO = re.compile(
+    r"(?<![A-Z])V\s*\.?\s*C?\s*\.?\s*T\s*\.?\s*O(?![A-Z])"
+    r"|(?<![A-Z])VENC"
+    r"|(?<![A-Z])V\s*/\s*\d{1,2}\s*[/.-]\s*\d{2,4}"
+    r"|S(?:IN|/)\s*DEVOLUCI|S(?:IN|/)\s*CANJE",
+    re.IGNORECASE,
+)
+# Loose dates of the expiry audit: d/m/yy(yy), or m/yy(yy) with a 2020s year ("10/26", "7/2027").
+_FECHA = re.compile(
+    r"(?<![\d/])(?:0?[1-9]|[12]\d|3[01])\s*/\s*(?:0?[1-9]|1[0-2])\s*/\s*(?:20)?\d\d(?![\d/])"
+    r"|(?<![\d/(])(?:0?[1-9]|1[0-2])\s*/\s*(?:20[2-3]\d|2[5-9]|30)(?![\d/])"
+)
+# "+ de 1 año", optionally after an expiry keyword ("VTO + de 1 año"): a long expiry (CO-7).
+_MAS_DE_UN_ANO = re.compile(
+    r"(?:(?<![A-Z])V\s*\.?\s*C?\s*\.?\s*T\s*\.?\s*O\.?|(?<![A-Z])VENC\w*\.?)?\s*:?\s*"
+    r"\+\s*DE\s*(?:1|UN)\s*A[ÑN]OS?",
+    re.IGNORECASE,
+)
+
+# Brand pass of task 0.1c: several brands split on "/", " - " or "-"; trailing company suffixes.
+_SEPARADOR_MARCAS = re.compile(r"\s*/\s*|\s+-\s+|-")
+_SUFIJO_EMPRESA = re.compile(r"\s+(S\.?A\.?|S\.?R\.?L\.?|ARG\.?|HNOS\.?|PHARMA|FARMA|ALEMANA)$", re.IGNORECASE)
+_LISTA_DE_LABORATORIOS = 10
+
+
+# ---------------------------------------------------------------------------
+# Brand
+# ---------------------------------------------------------------------------
+
+@lru_cache(maxsize=1)
+def _cargar_mapa() -> tuple[dict[str, str], frozenset[str], frozenset[str]]:
+    """(typo and short-form map with upper-case keys, "no brand" texts, brands with a separator)."""
+    datos = json.loads(_RUTA_MAPA.read_text(encoding="utf-8"))
+    if datos.get("version") != MARCAS_TIPEO_VERSION:
+        raise ValueError(f"{_RUTA_MAPA.name}: versión {datos.get('version')!r}, se esperaba {MARCAS_TIPEO_VERSION}")
+    crudo = {_clave(k): v for seccion in ("tipeos", "forma_corta") for k, v in datos[seccion].items()}
+    mapa = {}
+    for clave, destino in crudo.items():
+        vistos = {clave}
+        while _clave(destino) in crudo and _clave(destino) not in vistos:  # A -> B -> C gives A -> C
+            vistos.add(_clave(destino))
+            destino = crudo[_clave(destino)]
+        mapa[clave] = destino
+    return (
+        mapa,
+        frozenset(_clave(t) for t in datos["sin_marca"]),
+        frozenset(_clave(t) for t in datos["una_marca"]),
+    )
+
+
+def _clave(texto: str) -> str:
+    return " ".join(texto.split()).upper()
+
+
+def mapa_de_marcas() -> dict[str, str]:
+    """The versioned brand map (typos and short forms), upper-case cell -> brand."""
+    return dict(_cargar_mapa()[0])
+
+
+def normalizar_marca(cruda: str) -> str:
+    """Short brand of a brand cell: map entry for the whole cell, else the first of several brands
+    (10 or more is a list of laboratories: sin marca), without company suffixes, then the map.
+    Case is kept as written except where the map corrects it; empty is sin marca."""
+    mapa, sin_marca, una_marca = _cargar_mapa()
+    texto = " ".join(cruda.split())
+    clave = texto.upper()
+    if clave in sin_marca:
+        return SIN_MARCA
+    if clave in mapa:
+        return mapa[clave]
+    if clave in una_marca:
+        return texto
+    partes = [p.strip() for p in _SEPARADOR_MARCAS.split(texto) if p.strip()]
+    if len(partes) >= _LISTA_DE_LABORATORIOS:
+        return SIN_MARCA
+    marca = partes[0] if partes else texto
+    while (corta := _SUFIJO_EMPRESA.sub("", marca).strip()) and corta != marca:
+        marca = corta
+    marca = mapa.get(marca.upper(), marca)
+    return SIN_MARCA if not marca or marca.upper() in sin_marca else marca
+
+
+def _hay_columna_de_marca(perfil: PerfilEstructura) -> bool:
+    """Brand only from a Marca/Laboratorio column, or Observaciones when there is none."""
+    for rol in perfil.columnas:
+        rol = "".join(c for c in unicodedata.normalize("NFKD", rol.lower()) if not unicodedata.combining(c))
+        if any(nombre in rol for nombre in ("marca", "laboratorio", "observacion")):
+            return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Price
+# ---------------------------------------------------------------------------
+
+def _precio_en_centavos(texto: str) -> Optional[int]:
+    """Price in cents, half-up (same reading as scripts/medir_comparativas.precio_centavos)."""
+    texto = re.sub(r"[$€\s]|USD|ARS", "", texto)
+    if "," in texto and "." in texto:
+        decimal = "," if texto.rfind(",") > texto.rfind(".") else "."
+        texto = texto.replace("." if decimal == "," else ",", "").replace(",", ".")
+    elif texto.count(",") == 1:
+        texto = texto.replace(",", ".")
+    elif texto.count(",") > 1 or texto.count(".") > 1:
+        texto = texto.replace(",", "").replace(".", "")
+    try:
+        return int((Decimal(texto) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    except InvalidOperation:
+        return None
+
+
+def _leer_precio(crudo: str, no_cotiza: set[str]) -> tuple[Optional[str], bool]:
+    """(price with 2 decimals, or None if the cell is no offer; whether it is marked with *)."""
+    texto = crudo.strip()
+    if texto.casefold() in no_cotiza:
+        return None, False
+    asterisco = "*" in texto
+    centavos = _precio_en_centavos(texto.replace("*", ""))
+    if centavos is None or centavos <= 0:
+        return None, asterisco
+    return f"{Decimal(centavos) / 100:.2f}", asterisco
+
+
+# ---------------------------------------------------------------------------
+# Criteria
+# ---------------------------------------------------------------------------
+
+def _es_vencimiento(oferta: OfertaExtraida, asterisco: bool) -> bool:
+    # CO-7: "+ de 1 año" is no expiry. Renglon notes, the buyer's description and document
+    # headers never reach marca or nota (design 3.4), so only the offer's own text is read.
+    marca = _MAS_DE_UN_ANO.sub(" ", oferta.marca)
+    nota = _MAS_DE_UN_ANO.sub(" ", oferta.nota)
+    # CO-5: the offer's own text (brand or remark) mentions an expiry, with or without a date.
+    if _VENCIMIENTO.search(marca) or _VENCIMIENTO.search(nota):
+        return True
+    # CO-6: a loose date in the provider's remark, or a price marked with * as short expiry.
+    return asterisco or bool(_FECHA.search(nota))
+
+
+def _motivo_propio(oferta: OfertaExtraida, asterisco: bool) -> Optional[MotivoExclusion]:
+    """Exclusion that depends on the offer alone."""
+    # CO-4: an offer rejected in the document.
+    if oferta.desestimada:
+        return "desestimada"
+    # CO-2: an alternative offer, unless it is the awarded one in a (pre)adjudication sheet (in an
+    # adjudication report every offer is the awarded one).
+    if oferta.alt and not oferta.adjudicada:
+        return "alt"
+    if _es_vencimiento(oferta, asterisco):
+        return "vencimiento"
+    return None
+
+
+def aplicar_postproceso(ofertas: Sequence[OfertaExtraida], perfil: PerfilEstructura) -> list[OfertaProcesada]:
+    """Apply CRITERIOS_OFERTA_V1 and the normalizations to the joined offers (module doc).
+
+    CO-10 (renglon with quantity 0 or not bought) and CO-11 (price far from the rest) never
+    exclude: those offers are processed as any other, with their price as written.
+    """
+    no_cotiza = _NO_COTIZA | {t.strip().casefold() for t in perfil.no_cotiza}
+    con_marca = _hay_columna_de_marca(perfil)
+
+    # CO-1: no price, price 0 or "no cotiza" is no offer.
+    validas: list[tuple[OfertaExtraida, str, Optional[MotivoExclusion]]] = []
+    for oferta in ofertas:
+        precio, asterisco = _leer_precio(oferta.precio, no_cotiza)
+        if precio is not None:
+            validas.append((oferta, precio, _motivo_propio(oferta, asterisco)))
+
+    renglones: list[str] = list(dict.fromkeys(o.renglon for o, _, _ in validas))
+    posicion = {renglon: i for i, renglon in enumerate(renglones)}
+    precios: dict[tuple[str, str], set[str]] = {}
+    filas: dict[tuple[str, str], list[int]] = {}
+    for i, (oferta, precio, _) in enumerate(validas):
+        precios.setdefault((oferta.renglon, oferta.proveedor), set()).add(precio)
+        filas.setdefault((oferta.renglon, oferta.proveedor), []).append(i)
+
+    motivos = [motivo for _, _, motivo in validas]
+    for (renglon, proveedor), indices in filas.items():
+        if len(indices) < 2:
+            continue
+        # CO-9: a repeated provider row whose price copies the provider's in a neighbor renglon.
+        vecinos = [renglones[j] for j in (posicion[renglon] - 1, posicion[renglon] + 1) if 0 <= j < len(renglones)]
+        copiados = set().union(*(precios.get((vecino, proveedor), set()) for vecino in vecinos))
+        for i in indices:
+            if motivos[i] is None and validas[i][1] in copiados:
+                motivos[i] = "duplicada"
+        # CO-3 and CO-8: of the provider's prices left in the row the first one is its offer (the
+        # awarded one if any, CO-2); the others are alt.
+        candidatas = [i for i in indices if motivos[i] is None]
+        elegida = next((i for i in candidatas if validas[i][0].adjudicada), candidatas[0] if candidatas else None)
+        for i in candidatas:
+            if i != elegida:
+                motivos[i] = "alt"
+
+    return [
+        OfertaProcesada(
+            **oferta.model_dump(include=set(OfertaExtraida.model_fields)),
+            precio_normalizado=precio,
+            marca_normalizada=normalizar_marca(oferta.marca) if con_marca else SIN_MARCA,
+            incluida=motivo is None,
+            motivo_exclusion=motivo,
+        )
+        for (oferta, precio, _), motivo in zip(validas, motivos)
+    ]

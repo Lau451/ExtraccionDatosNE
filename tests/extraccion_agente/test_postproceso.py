@@ -1,0 +1,311 @@
+"""Deterministic post-process: valid-offer criteria CO-1 to CO-11 and normalizations
+(openspec comparativas-agente-formatos, spec "criterios de oferta válida", design 3.7, task 1.10b)."""
+
+import pytest
+
+from services.extraccion.comparativas_agente.modelos import OfertaExtraida, PerfilEstructura, Traza
+from services.extraccion.comparativas_agente.postproceso import (
+    CRITERIOS_OFERTA_V1,
+    CRITERIOS_OFERTA_VERSION,
+    MARCAS_TIPEO_VERSION,
+    SIN_MARCA,
+    aplicar_postproceso,
+    mapa_de_marcas,
+    normalizar_marca,
+)
+
+
+def _perfil(columnas=None, **cambios) -> PerfilEstructura:
+    datos = {
+        "layout": "proveedores_en_columnas",
+        "patron_renglon": r"^\d+$",
+        "columnas": {"renglon": "ITEM", "precio_unitario": "P. UNIT", "marca": "MARCA"} if columnas is None else columnas,
+        "ubicacion_marca": "columna propia",
+        "ubicacion_proveedor": "encabezado de columna",
+        "proveedores": ["ALFA", "BETA", "GAMA"],
+        "no_cotiza": ["N/C"],
+        "encabezados_repetidos": False,
+        "tablas_partidas_entre_paginas": False,
+        "numeracion_reinicia_por_seccion": False,
+        "confianza": 0.9,
+    }
+    return PerfilEstructura(**{**datos, **cambios})
+
+
+def _o(renglon="1", proveedor="ALFA", precio="10.00", marca="ELEA", **cambios) -> OfertaExtraida:
+    return OfertaExtraida(renglon=renglon, proveedor=proveedor, precio=precio, marca=marca, **cambios)
+
+
+def _decision(oferta, perfil=None):
+    (procesada,) = aplicar_postproceso([oferta], perfil or _perfil())
+    return procesada.incluida, procesada.motivo_exclusion
+
+
+# ---------------------------------------------------------------------------
+# Versions
+# ---------------------------------------------------------------------------
+
+def test_criteria_and_typo_map_are_versioned_for_the_trace():
+    assert list(CRITERIOS_OFERTA_V1) == [f"CO-{n}" for n in range(1, 12)]
+    assert CRITERIOS_OFERTA_VERSION == "CRITERIOS_OFERTA_V1"
+    assert MARCAS_TIPEO_VERSION == "MARCAS_TIPEO_V1"
+    assert Traza(prompt_base="PROMPT_BASE_V1", criterios=CRITERIOS_OFERTA_VERSION).criterios == "CRITERIOS_OFERTA_V1"
+
+
+# ---------------------------------------------------------------------------
+# CO-1 to CO-11
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("precio", ["", "0", "0,00", "NO COTIZA", "no cotiza", "-", "N/C", "abc"])
+def test_co1_a_cell_without_price_with_price_0_or_no_cotiza_is_not_an_offer(precio):
+    ofertas = [_o(precio="12,50"), _o(proveedor="BETA", precio=precio), _o(proveedor="GAMA", precio="13")]
+    salida = aplicar_postproceso(ofertas, _perfil())
+    assert [(o.proveedor, o.precio_normalizado) for o in salida] == [("ALFA", "12.50"), ("GAMA", "13.00")]
+
+
+def test_co2_an_alternative_offer_is_excluded_as_alt():
+    assert _decision(_o(alt=True)) == (False, "alt")
+    assert _decision(_o()) == (True, None)
+
+
+def test_co2_the_adjudicated_alternative_of_a_preadjudication_sheet_is_included():
+    assert _decision(_o(alt=True, adjudicada=True)) == (True, None)
+
+
+def test_co3_the_adjudicated_price_is_the_providers_offer_in_its_row():
+    salida = aplicar_postproceso([_o(precio="10"), _o(precio="9", marca="KLONAL", adjudicada=True)], _perfil())
+    assert [(o.incluida, o.motivo_exclusion) for o in salida] == [(False, "alt"), (True, None)]
+
+
+def test_co3_two_prices_with_two_brands_of_one_provider_in_one_row_keep_the_first():
+    salida = aplicar_postproceso(
+        [_o(precio="10", marca="ELEA"), _o(precio="9", marca="KLONAL"), _o(proveedor="BETA", precio="11")],
+        _perfil(),
+    )
+    assert [(o.marca_normalizada, o.incluida, o.motivo_exclusion) for o in salida] == [
+        ("ELEA", True, None), ("KLONAL", False, "alt"), ("ELEA", True, None)]
+
+
+def test_co3_the_same_provider_in_another_renglon_is_not_a_second_price():
+    salida = aplicar_postproceso([_o(renglon="1"), _o(renglon="2", precio="20")], _perfil())
+    assert [o.incluida for o in salida] == [True, True]
+
+
+def test_co4_an_offer_rejected_in_the_document_is_excluded_as_desestimada():
+    assert _decision(_o(desestimada=True)) == (False, "desestimada")
+
+
+@pytest.mark.parametrize("marca, nota", [
+    ("ELEA", "Vto 4/27"),
+    ("ELEA", "VTO"),
+    ("ELEA", "V.T.O. 12/2026"),
+    ("ELEA", "VCTO 11/26"),
+    ("ELEA", "vencimiento 30/06/2026"),
+    ("ELEA", "VENC. 5/27"),
+    ("ELEA", "CORTO VENCIMIENTO"),
+    ("ELEA", "SIN CANJE"),
+    ("ELEA", "S/CANJE"),
+    ("ELEA", "SIN DEVOLUCION"),
+    ("ELEA", "sin devolución"),
+    ("KLONAL VTO 12/26", ""),
+])
+def test_co5_the_offers_own_text_mentioning_expiry_excludes_it(marca, nota):
+    """Spec example: "Vto 4/27" next to the price -> incluida = false, motivo vencimiento."""
+    assert _decision(_o(marca=marca, nota=nota)) == (False, "vencimiento")
+
+
+@pytest.mark.parametrize("marca, nota", [
+    ("ELEA", ""),
+    ("VANNIER", "Entrega inmediata"),
+    ("ELEA", "Envase x 10 comp"),
+    ("VENTAFAR", "Venta libre"),
+])
+def test_co5_an_offer_text_without_an_expiry_keeps_it(marca, nota):
+    assert _decision(_o(marca=marca, nota=nota)) == (True, None)
+
+
+@pytest.mark.parametrize("nota", ["31/7/2027.", "v. 7/26", "10/26"])
+def test_co6_a_loose_date_in_the_providers_remark_excludes_it(nota):
+    assert _decision(_o(nota=nota)) == (False, "vencimiento")
+
+
+def test_co6_a_price_marked_with_an_asterisk_is_short_expiry():
+    (procesada,) = aplicar_postproceso([_o(precio="57*")], _perfil())
+    assert (procesada.incluida, procesada.motivo_exclusion, procesada.precio_normalizado) == (
+        False, "vencimiento", "57.00")
+
+
+@pytest.mark.parametrize("nota", ["x 10 comp", "2 x 1", "Presentación 1/2 litro", "500 mg"])
+def test_co6_numbers_that_are_not_a_date_keep_the_offer(nota):
+    assert _decision(_o(nota=nota)) == (True, None)
+
+
+@pytest.mark.parametrize("nota", ["+ de 1 año", "VTO + de 1 año", "Vto: +de 1 ano"])
+def test_co7_more_than_one_year_does_not_count_as_expiry(nota):
+    """Spec example: an offer with remark "+ de 1 año" stays included."""
+    assert _decision(_o(nota=nota)) == (True, None)
+
+
+def test_co7_only_the_offers_own_text_counts():
+    """Renglon notes, the buyer's description and document headers never reach the offer: the
+    post-process only reads marca and nota (design 3.4), so a description with a date is no expiry."""
+    assert _decision(_o(marca="ELEA", nota="")) == (True, None)
+
+
+def test_co8_after_a_first_price_excluded_for_expiry_the_second_one_is_the_offer():
+    salida = aplicar_postproceso(
+        [_o(precio="8", marca="ELEA", nota="Vto 4/27"), _o(precio="10", marca="KLONAL")], _perfil())
+    assert [(o.incluida, o.motivo_exclusion) for o in salida] == [(False, "vencimiento"), (True, None)]
+
+
+def test_co9_a_repeated_provider_row_that_copies_the_neighbor_renglon_is_duplicada():
+    salida = aplicar_postproceso(
+        [
+            _o(renglon="1", precio="10.00"),
+            _o(renglon="2", precio="20.00"),
+            _o(renglon="2", precio="10.00", marca="KLONAL"),
+            _o(renglon="3", proveedor="BETA", precio="5"),
+        ],
+        _perfil(),
+    )
+    assert [(o.renglon, o.incluida, o.motivo_exclusion) for o in salida] == [
+        ("1", True, None), ("2", True, None), ("2", False, "duplicada"), ("3", True, None)]
+
+
+def test_co9_a_copy_from_the_next_renglon_is_duplicada_too():
+    salida = aplicar_postproceso(
+        [_o(renglon="1", precio="30"), _o(renglon="1", precio="10"), _o(renglon="2", precio="30")], _perfil())
+    assert [(o.incluida, o.motivo_exclusion) for o in salida] == [(False, "duplicada"), (True, None), (True, None)]
+
+
+def test_co9_the_same_price_in_a_neighbor_renglon_without_a_repeated_row_is_kept():
+    salida = aplicar_postproceso([_o(renglon="1", precio="10"), _o(renglon="2", precio="10")], _perfil())
+    assert [o.incluida for o in salida] == [True, True]
+
+
+def test_co10_offers_of_a_renglon_with_quantity_0_or_not_bought_are_included():
+    assert _decision(_o(nota="NO SE COMPRA")) == (True, None)
+
+
+def test_co11_a_price_far_from_the_rest_is_included_as_is():
+    salida = aplicar_postproceso(
+        [_o(precio="10"), _o(proveedor="BETA", precio="11"), _o(proveedor="GAMA", precio="1.000,00")], _perfil())
+    assert [(o.incluida, o.precio_normalizado) for o in salida] == [
+        (True, "10.00"), (True, "11.00"), (True, "1000.00")]
+
+
+# ---------------------------------------------------------------------------
+# Normalizations
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("precio, esperado", [
+    ("12,345", "12.35"),
+    ("12.344", "12.34"),
+    ("1.234,565", "1234.57"),
+    ("$ 1.234,56", "1234.56"),
+    ("1,234.5", "1234.50"),
+    ("0.005", "0.01"),
+])
+def test_price_as_in_the_document_with_2_decimals_half_up(precio, esperado):
+    (procesada,) = aplicar_postproceso([_o(precio=precio)], _perfil())
+    assert (procesada.precio, procesada.precio_normalizado) == (precio, esperado)
+
+
+def test_provider_and_renglon_are_kept_as_given():
+    (procesada,) = aplicar_postproceso([_o(proveedor="DROGUERIA ALFA S.A.", renglon="12")], _perfil())
+    assert (procesada.proveedor, procesada.renglon) == ("DROGUERIA ALFA S.A.", "12")
+
+
+@pytest.mark.parametrize("cruda, esperada", [
+    ("QUIMICA LUAR", "LUAR"),                      # spec: short brand, no presentation text
+    ("DENVAER", "DENVER"),                         # spec: typo map
+    ("Denvaer", "DENVER"),
+    ("LAFEDAR S.A.", "LAFEDAR"),                   # no company suffix
+    ("DENVER FARMA", "DENVER"),
+    ("Bina Pharma", "Bina"),
+    ("KLONAL/DENVER/VANNIER", "KLONAL"),           # several brands: the first
+    ("LAFEDAR /SIDUS", "LAFEDAR"),
+    ("DENVER-TEVA-MEDIPHARMA", "DENVER"),
+    ("Lafedar", "Lafedar"),                        # case kept as written (task 0.1c)
+    ("V-CARE", "V-CARE"),                          # one brand with a separator
+    ("VENT-3", "VENT 3"),
+    ("NEXADRON KLONAL", "KLONAL"),                 # product description: the laboratory
+    ("  elea  ", "elea"),
+    ("", SIN_MARCA),                               # never an empty field
+    ("   ", SIN_MARCA),
+    ("S/M", SIN_MARCA),
+    ("sin marca", SIN_MARCA),
+])
+def test_brand_normalization(cruda, esperada):
+    assert normalizar_marca(cruda) == esperada
+
+
+def test_a_list_of_10_or_more_laboratories_is_sin_marca():
+    labs = ["KLONAL", "DENVER", "VANNIER", "ELEA", "BAGO", "GADOR", "ROEMMERS", "SIDUS", "CASASCO", "RICHET"]
+    assert normalizar_marca("/".join(labs)) == SIN_MARCA
+    assert normalizar_marca("/".join(labs[:9])) == "KLONAL"
+
+
+def test_every_brand_in_the_typo_map_is_already_normalized():
+    """Re-applying the map never changes a corrected brand (idempotence)."""
+    for destino in set(mapa_de_marcas().values()):
+        assert normalizar_marca(destino) == destino, destino
+
+
+def test_brand_from_the_marca_column_is_normalized_next_to_the_raw_one():
+    (procesada,) = aplicar_postproceso([_o(marca="DENVAER")], _perfil())
+    assert (procesada.marca, procesada.marca_normalizada) == ("DENVAER", "DENVER")
+
+
+@pytest.mark.parametrize("rol", ["marca", "laboratorio", "Marca/Laboratorio", "observaciones"])
+def test_brand_comes_from_the_marca_column_or_observaciones(rol):
+    (procesada,) = aplicar_postproceso([_o(marca="ELEA")], _perfil(columnas={"renglon": "ITEM", rol: "x"}))
+    assert procesada.marca_normalizada == "ELEA"
+
+
+def test_without_marca_nor_observaciones_column_every_offer_is_sin_marca():
+    """Spec example: a document without Marca nor Observaciones -> every offer carries sin marca."""
+    perfil = _perfil(columnas={"renglon": "ITEM", "descripcion": "DESCRIPCION", "precio_unitario": "P. UNIT"})
+    salida = aplicar_postproceso([_o(marca="ELEA"), _o(proveedor="BETA", marca="KLONAL")], perfil)
+    assert [o.marca_normalizada for o in salida] == [SIN_MARCA, SIN_MARCA]
+
+
+# ---------------------------------------------------------------------------
+# Output contract
+# ---------------------------------------------------------------------------
+
+def _mezcla():
+    return [
+        _o(renglon="1", precio="10", nota="Vto 4/27"),
+        _o(renglon="1", proveedor="BETA", precio="0"),
+        _o(renglon="1", proveedor="GAMA", precio="12", alt=True),
+        _o(renglon="2", precio="10", marca="DENVAER"),
+        _o(renglon="2", proveedor="BETA", precio="9", desestimada=True),
+        _o(renglon="2", proveedor="GAMA", precio="57*"),
+    ]
+
+
+def test_excluded_offers_stay_in_the_output_with_their_reason_in_input_order():
+    salida = aplicar_postproceso(_mezcla(), _perfil())
+    assert [(o.renglon, o.proveedor, o.incluida, o.motivo_exclusion) for o in salida] == [
+        ("1", "ALFA", False, "vencimiento"),
+        ("1", "GAMA", False, "alt"),
+        ("2", "ALFA", True, None),
+        ("2", "BETA", False, "desestimada"),
+        ("2", "GAMA", False, "vencimiento"),
+    ]
+
+
+def test_reapplying_the_post_process_on_its_output_gives_the_same_result():
+    perfil = _perfil()
+    primera = aplicar_postproceso(_mezcla(), perfil)
+    assert aplicar_postproceso(primera, perfil) == primera
+    desde_json = [OfertaExtraida.model_validate(o.model_dump()) for o in primera]
+    assert aplicar_postproceso(desde_json, perfil) == primera
+
+
+def test_the_input_offers_are_not_modified():
+    ofertas = _mezcla()
+    copia = [o.model_copy(deep=True) for o in ofertas]
+    aplicar_postproceso(ofertas, _perfil())
+    assert ofertas == copia

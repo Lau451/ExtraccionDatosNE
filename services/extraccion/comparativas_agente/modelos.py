@@ -23,6 +23,9 @@ TipoProblema = Literal[
     "desplazamiento",
 ]
 
+# Why the post-process left a valid offer out (spec "criterios de oferta válida", design 3.7).
+MotivoExclusion = Literal["alt", "desestimada", "vencimiento", "duplicada"]
+
 
 class PerfilEstructura(BaseModel):
     """How one document is laid out, from the structure analyzer (design 3.2)."""
@@ -79,6 +82,23 @@ class OfertaExtraida(BaseModel):
     nota: str = ""                    # the provider's own remark for this renglon
     alt: bool = False
     desestimada: bool = False
+    adjudicada: bool = False          # the awarded offer in a (pre)adjudication sheet or report (CO-2)
+
+
+class OfertaProcesada(OfertaExtraida):
+    """One offer after the post-process (design 3.7): the raw offer, so the post-process can be
+    re-applied on the JSON, plus its normalized values and whether it is a valid offer."""
+
+    precio_normalizado: str           # 2 decimals, half-up
+    marca_normalizada: str = Field(min_length=1)
+    incluida: bool
+    motivo_exclusion: Optional[MotivoExclusion] = None
+
+    @model_validator(mode="after")
+    def _motivo_solo_si_excluida(self) -> OfertaProcesada:
+        if self.incluida == (self.motivo_exclusion is not None):
+            raise ValueError("motivo_exclusion va solo, y siempre, en una oferta excluida")
+        return self
 
 
 class ResultadoBloque(BaseModel):

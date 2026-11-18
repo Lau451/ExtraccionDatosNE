@@ -202,8 +202,18 @@
        proveedor en un bloque posterior se descarta; los renglones sin número toman su posición entre
        todos los del documento. Con `numeracion_reinicia_por_seccion` la sección cambia con la hoja o
        cuando vuelve un número ya visto; el renglón de salida no lleva la sección (pendiente en 1.11).
-- [ ] 1.10b Test + `postproceso.py`: criterios CO-1 a CO-11 y normalizaciones, con un caso por
+- [x] 1.10b Test + `postproceso.py`: criterios CO-1 a CO-11 y normalizaciones, con un caso por
        criterio; versión registrada en la traza.
+       `aplicar_postproceso(ofertas, perfil)` -> `list[OfertaProcesada]` (oferta cruda + `precio_normalizado`,
+       `marca_normalizada`, `incluida`, `motivo_exclusion`), en el orden de entrada; re-aplicarlo da lo mismo.
+       `CRITERIOS_OFERTA_V1`/`CRITERIOS_OFERTA_VERSION` y `MARCAS_TIPEO_VERSION` para la traza. `marcas_tipeo.json`
+       reúne las reglas con que se armaron los esperados (0.1b/0.1c, `revision/_scratch`: pasada global de
+       marcas, tipeos por documento, palabras de la auditoría de vencimientos); deja todas las marcas de los 21
+       esperados igual. Interpretaciones: CO-1 no sale en el resultado; CO-2 usa `OfertaExtraida.adjudicada`
+       (nuevo; el prompt todavía no lo pide); CO-3 vale también con la misma marca; CO-6 cuenta cualquier fecha
+       suelta (sin comparar con hoy); CO-9 = misma fila repetida que copia el precio del renglón anterior o
+       siguiente; con Observaciones y sin Marca la marca sigue saliendo de `marca`. El extractor descarta hoy
+       "57*" (`_limpiar_precio`): el `*` de CO-6 no llega hasta 1.11.
 - [ ] 1.11 Test + `orquestador.py` mínimo y fachada en `robot_comparativas.py` detrás de
        `COMPARATIVAS_AGENTE`.
 - [ ] 1.12 Medición contra la etapa 0.
