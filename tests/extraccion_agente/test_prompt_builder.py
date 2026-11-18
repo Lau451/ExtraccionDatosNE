@@ -143,6 +143,8 @@ def test_layer_1_keeps_the_proven_rules_of_the_current_prompt():
     assert "Return ALL renglones" in base
     # The model reports, the post-process (design 3.7) decides.
     assert "Do not exclude" in base
+    # CO-2: the awarded offer, only when the document marks it (task 1.11).
+    assert '"adjudicada": true only if the document marks this offer as the awarded one' in base
 
 
 def test_prompt_example_matches_the_output_of_design_3_4():
@@ -153,9 +155,9 @@ def test_prompt_example_matches_the_output_of_design_3_4():
     renglon = ejemplo["renglones"][0]
     assert set(renglon) == {"renglon", "ofertas"}
     for oferta in renglon["ofertas"]:
-        assert set(oferta) == {"p", "precio", "marca", "nota", "alt", "desestimada"}
+        assert set(oferta) == {"p", "precio", "marca", "nota", "alt", "desestimada", "adjudicada"}
         assert isinstance(oferta["p"], int)
-        assert isinstance(oferta["alt"], bool) and isinstance(oferta["desestimada"], bool)
+        assert all(isinstance(oferta[clave], bool) for clave in ("alt", "desestimada", "adjudicada"))
 
 
 # ---------------------------------------------------------------------------

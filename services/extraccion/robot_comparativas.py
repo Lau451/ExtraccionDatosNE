@@ -18,6 +18,10 @@ Extracts price comparison documents using Gemini with two chunking strategies:
      no API call; the top 3 per renglon is applied in presupuestacion, DEC-3).
   4. Write the same offers and the warnings to a JSON next to the CSV.
 
+  With COMPARATIVAS_AGENTE=on, procesar_comparativa delegates the extraction to
+  comparativas_agente.ejecutar (task 1.11) and writes the same CSV and JSON
+  (_procesar_con_agente); off (default) keeps the flow above.
+
 Public API (signature unchanged from prior version):
   procesar_comparativa(ruta_archivo, nombre_original) -> ResultadoComparativa
 
@@ -40,7 +44,7 @@ from uuid import UUID
 
 from google.genai import types
 
-from services.extraccion.config import CLIENT, get_output_dir, get_processed_dir, COMPARATIVAS_OUTPUT_BASE, DATA_DIR, get_next_client, generate_with_fallback
+from services.extraccion.config import CLIENT, get_output_dir, get_processed_dir, COMPARATIVAS_OUTPUT_BASE, DATA_DIR, get_next_client, generate_with_fallback, comparativas_agente_activo
 from services.extraccion.robot import obtener_cliente, nombre_unico
 from services.extraccion.gemini_errors import handle_gemini_errors, GeminiQuotaExceededError, GeminiRateLimitError, GeminiTruncationError
 from services.extraccion.persistent_chunking import guardar_chunk
@@ -982,12 +986,7 @@ def _ofertas_con_precio(all_data: dict) -> list[dict]:
             precio_limpio = _limpiar_precio(str(precio_raw))
             if not precio_limpio:
                 continue
-            validas.append({
-                "renglon": renglon,
-                "proveedor": str(proveedor).replace(";", "").strip() or "sin proveedor",
-                "marca": str(marca_proveedor).replace(";", "").strip() or "sin marca",
-                "precio": precio_limpio,
-            })
+            validas.append(_oferta_csv(renglon, proveedor, marca_proveedor, precio_limpio))
 
         if not validas:
             logger.warning("Renglon %s has no valid prices from any provider, skipping", renglon)
@@ -995,6 +994,17 @@ def _ofertas_con_precio(all_data: dict) -> list[dict]:
         ofertas.extend(validas)
 
     return ofertas
+
+
+def _oferta_csv(renglon, proveedor, marca, precio: str) -> dict:
+    """One offer with the values the CSV gets: ";" removed, "sin proveedor" / "sin marca"
+    when empty."""
+    return {
+        "renglon": renglon,
+        "proveedor": str(proveedor).replace(";", "").strip() or "sin proveedor",
+        "marca": str(marca).replace(";", "").strip() or "sin marca",
+        "precio": precio,
+    }
 
 
 def _filas_csv(all_data: dict, cliente: str) -> list[dict]:
@@ -1013,10 +1023,16 @@ def _filas_csv(all_data: dict, cliente: str) -> list[dict]:
         List of row dicts with keys: renglon, proveedor, marca,
         precio, cliente — ready for csv.DictWriter.
     """
+    return _ordenar_filas(_ofertas_con_precio(all_data), cliente)
+
+
+def _ordenar_filas(ofertas: list[dict], cliente: str) -> list[dict]:
+    """CSV rows of offers in reading order: renglones in first-seen order, then ascending
+    price (ties keep the reading order), with the cliente column (see _filas_csv)."""
     cliente_clean = str(cliente).replace(";", "")
 
     por_renglon: dict = {}
-    for oferta in _ofertas_con_precio(all_data):
+    for oferta in ofertas:
         por_renglon.setdefault(oferta["renglon"], []).append(oferta)
 
     rows: list[dict] = []
@@ -1062,7 +1078,6 @@ def _escribir_resultado_json(
     Returns:
         Path to the JSON, or None if it could not be written.
     """
-    resultado_path = csv_path.with_suffix(".json")
     resultado = {
         "version": RESULTADO_JSON_VERSION,
         "tipo_documento": "comparativa",
@@ -1075,6 +1090,13 @@ def _escribir_resultado_json(
             for oferta in _ofertas_con_precio(all_data)
         ],
     }
+    return _guardar_resultado_json(resultado, csv_path)
+
+
+def _guardar_resultado_json(resultado: dict, csv_path: Path) -> Optional[Path]:
+    """Write resultado next to the CSV (same folder and name, .json), UTF-8 without ASCII
+    escapes. A write error is logged and returns None (see _escribir_resultado_json)."""
+    resultado_path = csv_path.with_suffix(".json")
     try:
         with open(resultado_path, "w", encoding="utf-8") as f:
             json.dump(resultado, f, ensure_ascii=False, indent=2)
@@ -1159,6 +1181,84 @@ class ResultadoComparativa:
     resultado_path: Optional[Path] = None
 
 
+# Full-result JSON written by the agent (_procesar_con_agente): version 1 plus excluded offers
+# and the trace. "ofertas" keeps the meaning of version 1 (the offers the CSV gets), so readers
+# of version 1 (linea_base_comparativas) still read only included offers.
+RESULTADO_JSON_VERSION_AGENTE = 2
+
+
+def _oferta_json_agente(oferta) -> dict:
+    """One OfertaProcesada as the JSON keeps it: the CSV values, the post-process decision and,
+    under "extraida", what the model read, so the post-process can be re-applied (design 3.7)."""
+    return {
+        **_oferta_csv(oferta.renglon, oferta.proveedor, oferta.marca_normalizada, oferta.precio_normalizado),
+        "incluida": oferta.incluida,
+        "motivo_exclusion": oferta.motivo_exclusion,
+        "extraida": oferta.model_dump(include={"precio", "marca", "nota", "alt", "desestimada", "adjudicada"}),
+    }
+
+
+def _procesar_con_agente(
+    ruta_archivo: Path,
+    nombre_archivo: str,
+    nombre_base: str,
+    extension: str,
+    cliente: str,
+    instrucciones_extra: Optional[str],
+) -> ResultadoComparativa:
+    """COMPARATIVAS_AGENTE=on: extract with comparativas_agente.ejecutar and write the same
+    outputs as the previous flow (design 2).
+
+    - CSV: the included offers, same columns, cleaning, order and path as _filas_csv and
+      _escribir_csv. Excluded offers never reach it (spec, "resultado completo").
+    - JSON next to the CSV (version RESULTADO_JSON_VERSION_AGENTE): the version 1 fields,
+      "ofertas" (included) and "excluidas" (with motivo_exclusion) in reading order, and
+      "traza" (Traza plus the typo map version and the fingerprint). A write error is logged
+      and gives resultado_path None, as before.
+    - advertencias: the agent's, one per block part it could not extract (partial).
+
+    Not done here, unlike the previous flow: the per-chunk partial results in Supabase
+    (guardar_chunk) and the parsed Markdown copy (_guardar_docling_output).
+    """
+    # Lazy import: the agent is loaded only when the flag is on.
+    from services.extraccion import comparativas_agente  # noqa: PLC0415
+
+    resultado = comparativas_agente.ejecutar(ruta_archivo, instrucciones_cliente=instrucciones_extra)
+
+    incluidas = [o for o in resultado.ofertas if o.incluida]
+    rows = _ordenar_filas(
+        [_oferta_csv(o.renglon, o.proveedor, o.marca_normalizada, o.precio_normalizado) for o in incluidas],
+        cliente,
+    )
+    csv_path = _escribir_csv(rows, nombre_base, cliente)
+    resultado_path = _guardar_resultado_json(
+        {
+            "version": RESULTADO_JSON_VERSION_AGENTE,
+            "tipo_documento": "comparativa",
+            "archivo": nombre_archivo,
+            "cliente": cliente,
+            "proveedores": resultado.proveedores,
+            "advertencias": resultado.advertencias,
+            "ofertas": [_oferta_json_agente(o) for o in incluidas],
+            "excluidas": [_oferta_json_agente(o) for o in resultado.ofertas if not o.incluida],
+            "traza": {
+                **resultado.traza.model_dump(mode="json"),
+                "marcas_tipeo": resultado.marcas_tipeo,
+                "huella": resultado.huella,
+            },
+        },
+        csv_path,
+    )
+
+    _mover_a_procesados(ruta_archivo, nombre_base, extension, cliente)
+
+    return ResultadoComparativa(
+        csv_path=csv_path,
+        advertencias=list(resultado.advertencias),
+        resultado_path=resultado_path,
+    )
+
+
 def procesar_comparativa(
     ruta_archivo: Path,
     nombre_original: Optional[str] = None,
@@ -1168,6 +1268,9 @@ def procesar_comparativa(
     instrucciones_extra: Optional[str] = None,  # §8: formato por cliente, ver v_formato_para_prompt
 ) -> ResultadoComparativa:
     """Process a price comparison document using optimized single-extraction flow.
+
+    With COMPARATIVAS_AGENTE=on the agent extracts instead (_procesar_con_agente):
+    same return value and outputs. The steps below are the flow with the flag off.
 
     Pipeline:
       1. Parse document to Markdown via parse_document() (parser router).
@@ -1219,6 +1322,12 @@ def procesar_comparativa(
         nombre_original or ruta_archivo.name,
         cliente,
     )
+
+    if comparativas_agente_activo():
+        return _procesar_con_agente(
+            ruta_archivo, nombre_original or ruta_archivo.name, nombre_base, extension, cliente,
+            instrucciones_extra,
+        )
 
     prompt_efectivo = (
         f"{_PROMPT_UNIFIED}\n\nINSTRUCCIONES ESPECIFICAS DE ESTE CLIENTE:\n{instrucciones_extra}\n"

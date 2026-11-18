@@ -10,6 +10,7 @@ from services.extraccion.comparativas_agente.postproceso import (
     MARCAS_TIPEO_VERSION,
     SIN_MARCA,
     aplicar_postproceso,
+    es_oferta,
     mapa_de_marcas,
     normalizar_marca,
 )
@@ -61,6 +62,12 @@ def test_co1_a_cell_without_price_with_price_0_or_no_cotiza_is_not_an_offer(prec
     ofertas = [_o(precio="12,50"), _o(proveedor="BETA", precio=precio), _o(proveedor="GAMA", precio="13")]
     salida = aplicar_postproceso(ofertas, _perfil())
     assert [(o.proveedor, o.precio_normalizado) for o in salida] == [("ALFA", "12.50"), ("GAMA", "13.00")]
+    assert es_oferta(precio, _perfil()) is False
+
+
+@pytest.mark.parametrize("precio", ["12,50", "$1.234,56", "57*", " 7 "])
+def test_co1_the_extractor_reads_a_price_as_the_post_process_does(precio):
+    assert es_oferta(precio, _perfil()) is True
 
 
 def test_co2_an_alternative_offer_is_excluded_as_alt():

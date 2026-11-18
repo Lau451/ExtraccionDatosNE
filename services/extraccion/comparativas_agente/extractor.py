@@ -2,8 +2,10 @@
 
 One Gemini call per block with the layered prompt (prompt_builder) and a response_schema built
 from the layer 1 example (EJEMPLO_SALIDA), so prompt and schema cannot drift apart. Each
-response is expanded right away: "p" indexes perfil.proveedores (the numbered list of layer 2),
-renglon keeps only the item number and precio is cleaned.
+response is expanded right away: "p" indexes perfil.proveedores (the numbered list of layer 2)
+and renglon keeps only the item number. precio stays as written ("57*" keeps the short-expiry mark
+of CO-6): the post-process normalizes it. A cell that is no offer (CO-1: no price, price 0 or a
+"no cotiza" text, read as the post-process reads it) is dropped and counted in the log.
 
 - Truncation (MAX_TOKENS or invalid JSON): the block is split in halves (bloques.dividir_bloque,
   both keep contexto) recursively down to one renglon. A part that still truncates, or fails
@@ -27,7 +29,9 @@ Sections (perfil.numeracion_reinicia_por_seccion): the key includes the section.
 changes with the sheet and, in reading order, when an item number already seen in the current
 section comes back (not the renglon still open, which continues across a block boundary).
 Limits: a restart is noticed only when a number repeats, and a renglon the model repeats out of
-order also opens a section. The output renglon carries the number only, not the section.
+order also opens a section. The output renglon is "<section>-<number>", with the 1-based section
+ordinal ("1-1", "2-1"), for every renglon of such a document, so the CSV never merges two
+sections' "1". The ordinal, not the sheet name: a section opened by a repeated number has none.
 """
 
 from __future__ import annotations
@@ -47,6 +51,7 @@ from services.extraccion.gemini_errors import GeminiTruncationError, handle_gemi
 
 from .bloques import dividir_bloque
 from .modelos import Bloque, OfertaExtraida, PerfilEstructura, Problema, ResultadoBloque
+from .postproceso import es_oferta
 from .prompt_builder import EJEMPLO_SALIDA, PROMPT_BASE_VERSION, construir_prompt
 
 logger = logging.getLogger(__name__)
@@ -123,7 +128,6 @@ _RE_NUMERO_RENGLON = re.compile(
     re.IGNORECASE,
 )
 _SIN_PROVEEDOR = "sin proveedor"
-_SIN_PRECIO = ("", "-", "n/a", "no cotiza", "sin precio", "s/p")
 
 
 def _numero_de_renglon(crudo: Any) -> str:
@@ -145,25 +149,6 @@ def _nombre_de_proveedor(crudo: Any, posicion: int) -> str:
     if nombre.isdigit():
         return f"Proveedor {nombre}"
     return nombre
-
-
-def _limpiar_precio(crudo: Any) -> str:
-    """Price as a number string with 2 decimals ("$1.234,56" -> "1234.56"), or "" if invalid."""
-    texto = str(crudo).strip() if crudo is not None else ""
-    if texto.lower() in _SIN_PRECIO:
-        return ""
-    limpio = re.sub(r"[$€\s]|USD|ARS", "", texto)
-    if "," in limpio and "." in limpio:
-        limpio = limpio.replace(".", "").replace(",", ".")
-    elif "," in limpio:
-        limpio = limpio.replace(",", ".")
-    elif limpio.count(".") > 1:
-        entero, decimales = limpio.rsplit(".", 1)
-        limpio = entero.replace(".", "") + "." + decimales
-    try:
-        return f"{float(limpio):.2f}"
-    except ValueError:
-        return ""
 
 
 def _texto(crudo: Any) -> str:
@@ -226,8 +211,8 @@ def _renglones_de(texto: str, perfil: PerfilEstructura, indice: int) -> list[_Re
             if isinstance(p, bool) or not isinstance(p, int) or not 0 <= p < len(proveedores):
                 fuera_de_lista += 1
                 continue
-            precio = _limpiar_precio(oferta.get("precio"))
-            if not precio:
+            precio = _texto(oferta.get("precio"))
+            if not es_oferta(precio, perfil):
                 sin_precio += 1
                 continue
             expandidas.append(OfertaExtraida(
@@ -238,6 +223,7 @@ def _renglones_de(texto: str, perfil: PerfilEstructura, indice: int) -> list[_Re
                 nota=_texto(oferta.get("nota")),
                 alt=oferta.get("alt") is True,
                 desestimada=oferta.get("desestimada") is True,
+                adjudicada=oferta.get("adjudicada") is True,
             ))
         leidos.append(_Renglon(numero, expandidas))
     if fuera_de_lista:
@@ -402,7 +388,8 @@ def unir_resultados(
     perfil: PerfilEstructura,
 ) -> list[OfertaExtraida]:
     """Offers of every block, by block then reading order, with the profile's provider names,
-    normalized renglones and the first block's offer for a renglon and provider (module doc)."""
+    normalized renglones (labeled with their section when numbering restarts) and the first
+    block's offer for a renglon and provider (module doc)."""
     canonicos: dict[str, str] = {}
     for posicion, crudo in enumerate(perfil.proveedores):
         nombre = _nombre_de_proveedor(crudo, posicion)
@@ -432,7 +419,8 @@ def unir_resultados(
             if primer_bloque.setdefault(clave, resultado.bloque) != resultado.bloque:
                 descartadas += 1
                 continue
-            unidas.append(oferta.model_copy(update={"renglon": renglon, "proveedor": proveedor}))
+            etiqueta = f"{seccion + 1}-{renglon}" if reinicia else renglon
+            unidas.append(oferta.model_copy(update={"renglon": etiqueta, "proveedor": proveedor}))
         if descartadas:
             logger.info(
                 "Bloque %d: %d ofertas ya leídas en un bloque anterior (mismo renglón y proveedor)",

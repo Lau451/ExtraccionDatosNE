@@ -70,7 +70,10 @@ def _respuesta(datos, finish_reason: str = "STOP") -> MagicMock:
 
 
 def _oferta(p=0, precio="12.50", marca="ELEA", **extra) -> dict:
-    return {"p": p, "precio": precio, "marca": marca, "nota": "", "alt": False, "desestimada": False, **extra}
+    return {
+        "p": p, "precio": precio, "marca": marca, "nota": "", "alt": False, "desestimada": False,
+        "adjudicada": False, **extra,
+    }
 
 
 def _renglones_del_prompt(prompt: str) -> list[str]:
@@ -126,7 +129,7 @@ def test_schema_matches_the_layer_1_example():
     assert _forma(ex.RESPONSE_SCHEMA) == _forma_ejemplo(EJEMPLO_SALIDA)
     oferta = ex.RESPONSE_SCHEMA.properties["renglones"].items.properties["ofertas"].items.properties
     assert oferta["p"].type == types.Type.INTEGER
-    assert oferta["alt"].type == oferta["desestimada"].type == types.Type.BOOLEAN
+    assert oferta["alt"].type == oferta["desestimada"].type == oferta["adjudicada"].type == types.Type.BOOLEAN
 
 
 def test_configs_serialize_for_the_sdk():
@@ -159,19 +162,22 @@ def test_offers_get_provider_names_from_the_profile(gemini, caplog):
     gemini.return_value = _respuesta({"renglones": [{"renglon": "1", "ofertas": [
         _oferta(0, "12,50", "ELEA", nota="Vto 4/27"),
         _oferta(1, "$1.234,56", "KLONAL", alt=True),
-        _oferta(2, "3.00", "sin marca", desestimada=True),
-        _oferta(3, "4", ""),
+        _oferta(2, "3.00", "sin marca", desestimada=True, adjudicada=True),
+        _oferta(3, " 4 ", ""),
         _oferta(4, "5"), _oferta(-1, "5"), _oferta(True, "5"), _oferta("0", "5"), _oferta(1.0, "5"),
     ]}]})
 
     with caplog.at_level(logging.WARNING, logger=ex.logger.name):
         resultado = ex.extraer_bloques([_bloque(0, 1)], _perfil())
 
+    # The price stays as written (the post-process normalizes it, design 3.7).
     assert resultado.resultados[0].ofertas == [
-        OfertaExtraida(renglon="1", proveedor="DROGUERIA ALFA S.A.", precio="12.50", marca="ELEA", nota="Vto 4/27"),
-        OfertaExtraida(renglon="1", proveedor="Beta SRL", precio="1234.56", marca="KLONAL", alt=True),
-        OfertaExtraida(renglon="1", proveedor="Proveedor 3", precio="3.00", marca="sin marca", desestimada=True),
-        OfertaExtraida(renglon="1", proveedor="Proveedor 9", precio="4.00", marca=""),
+        OfertaExtraida(renglon="1", proveedor="DROGUERIA ALFA S.A.", precio="12,50", marca="ELEA", nota="Vto 4/27"),
+        OfertaExtraida(renglon="1", proveedor="Beta SRL", precio="$1.234,56", marca="KLONAL", alt=True),
+        OfertaExtraida(
+            renglon="1", proveedor="Proveedor 3", precio="3.00", marca="sin marca", desestimada=True, adjudicada=True,
+        ),
+        OfertaExtraida(renglon="1", proveedor="Proveedor 9", precio="4", marca=""),
     ]
     assert "5 ofertas con proveedor fuera de la lista" in caplog.text
 
@@ -190,13 +196,15 @@ def test_renglon_keeps_only_the_item_number(gemini, crudo, esperado):
 def test_offers_without_a_valid_price_are_dropped_and_counted(gemini, caplog):
     gemini.return_value = _respuesta({"renglones": [{"renglon": "1", "ofertas": [
         _oferta(0, "no cotiza"), _oferta(1, ""), _oferta(2, "abc"), _oferta(3, "7,5"),
+        _oferta(0, "0"), _oferta(1, "NO COTIZA "), _oferta(2, "57*"),
     ]}]})
 
     with caplog.at_level(logging.WARNING, logger=ex.logger.name):
         resultado = ex.extraer_bloques([_bloque(0, 1)], _perfil())
 
-    assert [(o.proveedor, o.precio) for o in resultado.ofertas] == [("Proveedor 9", "7.50")]
-    assert "3 ofertas sin precio válido" in caplog.text
+    # CO-1: no price, price 0 or "no cotiza" is no offer. "57*" is one: its * reaches CO-6.
+    assert [(o.proveedor, o.precio) for o in resultado.ofertas] == [("Proveedor 9", "7,5"), ("Proveedor 3", "57*")]
+    assert "5 ofertas sin precio válido" in caplog.text
     assert resultado.problemas == []
 
 
@@ -227,7 +235,7 @@ def test_truncation_splits_recursively_keeping_contexto_in_both_halves(gemini):
     assert [_renglones_del_prompt(p) for p in _prompts(gemini)] == [
         ["1", "2", "3"], ["1"], ["2", "3"], ["2"], ["3"]]
     assert all(bloque.contexto in p and "Titulo" in p and "DROGUERIA ALFA" in p for p in _prompts(gemini))
-    assert [(o.renglon, o.precio) for o in resultado.ofertas] == [("1", "1.00"), ("2", "2.00"), ("3", "3.00")]
+    assert [(o.renglon, o.precio) for o in resultado.ofertas] == [("1", "1,00"), ("2", "2,00"), ("3", "3,00")]
     assert resultado.problemas == []
 
 
@@ -353,7 +361,7 @@ def test_empty_renglones_are_numbered_by_position_across_blocks(gemini):
     resultado = ex.extraer_bloques([_bloque(0, 1), _bloque(1, 2)], _perfil())
 
     assert [(o.renglon, o.precio) for o in resultado.ofertas] == [
-        ("1", "1.00"), ("3", "3.00"), ("4", "4.00"), ("4", "5.00")]
+        ("1", "1"), ("3", "3"), ("4", "4"), ("4", "5")]
 
 
 # --- Union -------------------------------------------------------------------------------------
@@ -420,8 +428,10 @@ def test_union_with_restarting_numbering_keeps_each_sheet_apart():
     bloques = [_bloque(0, hoja="Seccion A"), _bloque(1, hoja="Seccion B")]
     resultados = [_res(0, _o("1", "Beta SRL", "1.00")), _res(1, _o("1", "Beta SRL", "2.00"))]
 
-    assert [o.precio for o in ex.unir_resultados(resultados, bloques, perfil)] == ["1.00", "2.00"]
-    assert [o.precio for o in ex.unir_resultados(resultados, bloques, _perfil())] == ["1.00"]
+    # The output renglon carries the section ordinal, so the CSV does not merge the two "1".
+    assert [(o.renglon, o.precio) for o in ex.unir_resultados(resultados, bloques, perfil)] == [
+        ("1-1", "1.00"), ("2-1", "2.00")]
+    assert [(o.renglon, o.precio) for o in ex.unir_resultados(resultados, bloques, _perfil())] == [("1", "1.00")]
 
 
 def test_union_with_restarting_numbering_opens_a_section_when_a_number_repeats():
@@ -436,4 +446,11 @@ def test_union_with_restarting_numbering_opens_a_section_when_a_number_repeats()
     ofertas = ex.unir_resultados(resultados, bloques, perfil)
 
     assert [(o.renglon, o.precio) for o in ofertas] == [
-        ("1", "1.00"), ("2", "2.00"), ("1", "3.00"), ("2", "5.00")]
+        ("1-1", "1.00"), ("1-2", "2.00"), ("2-1", "3.00"), ("2-2", "5.00")]
+
+
+def test_union_with_restarting_numbering_labels_the_first_section_too():
+    perfil = _perfil(reinicia=True)
+    resultados = [_res(0, _o("01", "Beta SRL"), _o("3.1", "Beta SRL"))]
+
+    assert [o.renglon for o in ex.unir_resultados(resultados, [_bloque(0)], perfil)] == ["1-1", "1-3.1"]

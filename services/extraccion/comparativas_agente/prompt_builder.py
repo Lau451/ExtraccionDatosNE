@@ -30,8 +30,10 @@ PROMPT_BASE_VERSION = "PROMPT_BASE_V1"
 # Adapted from robot_comparativas._PROMPT_UNIFIED, keeping its proven rules (item number only in
 # renglon, no catalog codes in marca, "sin marca", unit price as a number string, only quoting
 # providers, ALL renglones). Changes: "p" indexes the provider list of layer 2 instead of a
-# per-response "proveedores", and the model reports nota/alt/desestimada without deciding on
-# them (the post-process applies CO-1 to CO-11, design 3.7). Changing it means a new version.
+# per-response "proveedores", and the model reports nota/alt/desestimada/adjudicada without
+# deciding on them (the post-process applies CO-1 to CO-11, design 3.7). Changing it means a new
+# version once a trace with it is stored (task 2.5); adjudicada and the "*" of a price were added
+# in task 1.11, before any extraction ran with V1.
 PROMPT_BASE_V1 = """Extract the offers from one block of a price comparison document (comparativa de precios).
 
 The document lists items (renglones) with their number, description and quantity, and the
@@ -49,8 +51,8 @@ Return ONLY valid JSON:
     {
       "renglon": "12",
       "ofertas": [
-        {"p": 0, "precio": "12.50", "marca": "ELEA", "nota": "Vto 4/27", "alt": false, "desestimada": false},
-        {"p": 2, "precio": "13.00", "marca": "sin marca", "nota": "", "alt": true, "desestimada": false}
+        {"p": 0, "precio": "12.50", "marca": "ELEA", "nota": "Vto 4/27", "alt": false, "desestimada": false, "adjudicada": false},
+        {"p": 2, "precio": "13.00", "marca": "sin marca", "nota": "", "alt": true, "desestimada": false, "adjudicada": false}
       ]
     }
   ]
@@ -60,12 +62,13 @@ RULES:
 - "renglon": the item number exactly as written in the document ("12", "3.1", "R12"). Never put the product description here. If the document has no item numbers, use an empty string ""
 - "p": the number of the provider in the PROVIDERS list of DOCUMENT STRUCTURE (0-based). A provider listed as "(no name, position N)" keeps its number. Never use a provider that is not in the list
 - "ofertas": only providers that quote this renglon, in reading order. Leave out those that don't quote; use an empty list if nobody quotes. If one provider has two prices in the renglon, return both as separate offers, in reading order
-- "precio": unit price as a number string, not the line total
+- "precio": unit price as a number string, not the line total. Keep a "*" written next to the price ("57*")
 - "marca": the brand text of that provider's offer as written, no catalog codes (PM/C. numbers). Use "sin marca" if no brand is found
 - "nota": the provider's own remark for this offer (observation, expiry, conditions) as written; "" if there is none. Not the item description, not a note for the whole renglon, not document headers
 - "alt": true only if the document marks this offer as alternative (ALT, alternativa)
 - "desestimada": true only if the document says this offer was rejected (desestimada, rechazada, descalificada)
-- Do not exclude, correct or normalize offers: report expired, alternative and rejected offers too, with their nota, alt and desestimada
+- "adjudicada": true only if the document marks this offer as the awarded one (adjudicada, preadjudicada, ganadora), as in an adjudication report or a pre-adjudication sheet
+- Do not exclude, correct or normalize offers: report expired, alternative, rejected and awarded offers too, with their nota, alt, desestimada and adjudicada
 - Extract renglones only from BLOCK TEXT; BLOCK CONTEXT is for reference
 - Return ALL renglones of BLOCK TEXT"""
 
@@ -75,8 +78,14 @@ EJEMPLO_SALIDA = {
         {
             "renglon": "12",
             "ofertas": [
-                {"p": 0, "precio": "12.50", "marca": "ELEA", "nota": "Vto 4/27", "alt": False, "desestimada": False},
-                {"p": 2, "precio": "13.00", "marca": "sin marca", "nota": "", "alt": True, "desestimada": False},
+                {
+                    "p": 0, "precio": "12.50", "marca": "ELEA", "nota": "Vto 4/27",
+                    "alt": False, "desestimada": False, "adjudicada": False,
+                },
+                {
+                    "p": 2, "precio": "13.00", "marca": "sin marca", "nota": "",
+                    "alt": True, "desestimada": False, "adjudicada": False,
+                },
             ],
         }
     ]

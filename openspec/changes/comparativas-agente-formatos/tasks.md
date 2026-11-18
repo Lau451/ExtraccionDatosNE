@@ -215,8 +215,30 @@
        siguiente; con Observaciones y sin Marca la marca sigue saliendo de `marca`. El extractor descarta hoy
        "57*" (`_limpiar_precio`): el `*` de CO-6 no llega hasta 1.11.
        Interpretaciones confirmadas por el usuario el 18/11/2026 (CO-6 queda con cualquier fecha suelta).
-- [ ] 1.11 Test + `orquestador.py` mínimo y fachada en `robot_comparativas.py` detrás de
+- [x] 1.11 Test + `orquestador.py` mínimo y fachada en `robot_comparativas.py` detrás de
        `COMPARATIVAS_AGENTE`.
+       El paquete expone solo `ejecutar(ruta_archivo, instrucciones_cliente=None)` -> `ResultadoAgente(ofertas,
+       advertencias, proveedores, traza, huella, marcas_tipeo)`: `parse_document_fragmentos` -> `analizar_estructura`
+       -> `cortar_en_bloques` -> `extraer_bloques` -> `aplicar_postproceso`. Cada problema del extractor es una
+       advertencia (la extracción queda en `partial`, 0.4); sin ninguna oferta incluida falla como antes
+       (`json.JSONDecodeError` "No offer with a valid price in the document"). `Traza` lleva prompt base, criterios,
+       capas y problemas; la versión del mapa de tipeos y la huella van en el resultado (`Traza` no tiene campo).
+       Con `COMPARATIVAS_AGENTE=on`, `procesar_comparativa` (misma firma, pasa `instrucciones_extra`) delega en
+       `ejecutar` y escribe el mismo CSV (solo incluidas, mismas columnas, limpieza, orden y ruta), el JSON al lado
+       (`version` 2: los campos de la 1, `ofertas` = incluidas, `excluidas` con `motivo_exclusion`, cada una con lo
+       leído por el modelo en `extraida` para re-aplicar el post-proceso, y `traza`), `resultado_path` y
+       `advertencias`. `ofertas` sigue siendo lo que lleva el CSV, así `linea_base_comparativas.py` mide solo las
+       incluidas. Con `off` (o un valor desconocido) el flujo anterior queda igual byte a byte (tests de
+       caracterización en `tests/extraccion/test_comparativas_agente_fachada.py`, en verde antes del cambio).
+       Huecos de 1.10b cerrados: el extractor deja el precio como está escrito ("57*" llega a CO-6) y descarta
+       con la misma lectura del post-proceso (`es_oferta`, CO-1) contando en el log; `adjudicada` está en la capa 1
+       (regla y ejemplo) y en el `response_schema`. `PROMPT_BASE_V1` se cambió sin subir la versión: ninguna
+       extracción corrió ni guardó traza con ella. Con `numeracion_reinicia_por_seccion` el renglón de salida es
+       `"<sección>-<n>"` con el ordinal de la sección desde 1 ("1-1", "2-1"), en todos los renglones del documento;
+       el ordinal y no la hoja porque una sección abierta por un número repetido no tiene nombre.
+       Falta: validadores y reproceso (etapa 2), memoria (etapa 3), persistir la traza (2.5), resultados
+       parciales por chunk en Supabase (`guardar_chunk`) y la copia del Markdown (`_guardar_docling_output`) en el
+       flujo del agente, y `NoProvidersDetectedError` (sin proveedores falla por falta de ofertas incluidas).
 - [ ] 1.12 Medición contra la etapa 0.
 
 ## Etapa 2 — Validación y reproceso

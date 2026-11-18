@@ -1,0 +1,157 @@
+"""Minimal orchestrator (openspec comparativas-agente-formatos, task 1.11, design 1 and 3.8):
+parse -> analyze -> cut -> extract -> post-process, with the trace. No validators, reprocessing
+or memory yet (stages 2 and 3).
+
+Every collaborator is mocked: no test parses a real file or calls Gemini.
+"""
+
+import json
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+import services.extraccion.comparativas_agente as agente
+import services.extraccion.comparativas_agente.orquestador as orq
+from services.extraccion.comparativas_agente.analizador import AnalisisEstructuraError, ResultadoAnalisis, SenalesParser
+from services.extraccion.comparativas_agente.extractor import ResultadoExtraccion
+from services.extraccion.comparativas_agente.modelos import (
+    Bloque,
+    OfertaExtraida,
+    PerfilEstructura,
+    Problema,
+    ResultadoBloque,
+    Traza,
+)
+from services.extraccion.comparativas_agente.postproceso import CRITERIOS_OFERTA_VERSION, MARCAS_TIPEO_VERSION
+from services.extraccion.parsers import Fragmento
+
+RUTA = Path("CLI_comparativa.pdf")
+FRAGMENTOS = [Fragmento(paginas=(1, 1), hoja=None, texto="| 1 | Producto | 10 |")]
+PERFIL = PerfilEstructura(
+    layout="proveedores_en_columnas",
+    patron_renglon=r"^\d+$",
+    columnas={"renglon": "columna Renglon", "marca": "columna Marca"},
+    ubicacion_marca="columna propia",
+    ubicacion_proveedor="encabezado de columna",
+    proveedores=["ALFA", "BETA"],
+    no_cotiza=["NO COTIZA"],
+    encabezados_repetidos=False,
+    tablas_partidas_entre_paginas=False,
+    numeracion_reinicia_por_seccion=False,
+    confianza=0.9,
+)
+ANALISIS = ResultadoAnalisis(
+    perfil=PERFIL, huella="abc123",
+    senales=SenalesParser(columnas_por_tabla={}, encabezado_repetido=False, fragmentos_sin_tabla=[]),
+)
+BLOQUES = [Bloque(indice=0, paginas=(1, 1), texto="| 1 |", contexto="ctx"),
+           Bloque(indice=1, paginas=(2, 2), texto="| 2 |", contexto="ctx")]
+PERDIDO = Problema(tipo="bloque_sin_extraer", severidad="error", bloque=1,
+                   detalle="No se pudo extraer (página 2): respuesta truncada")
+
+
+def _o(renglon="1", proveedor="ALFA", precio="10", **extra) -> OfertaExtraida:
+    return OfertaExtraida(renglon=renglon, proveedor=proveedor, precio=precio, marca="ELEA", **extra)
+
+
+def _extraccion(ofertas, problemas=()) -> ResultadoExtraccion:
+    return ResultadoExtraccion(
+        resultados=[ResultadoBloque(bloque=0, ofertas=list(ofertas)), ResultadoBloque(bloque=1, problemas=list(problemas))],
+        ofertas=list(ofertas),
+        problemas=list(problemas),
+        capas=(1, 2, 3),
+        version_prompt="PROMPT_BASE_V1",
+    )
+
+
+@pytest.fixture
+def pasos():
+    """Every collaborator mocked; the post-process is the real one (pure code)."""
+    llamadas = MagicMock()
+    with patch("services.extraccion.parsers.parse_document_fragmentos", return_value=FRAGMENTOS) as parsear, \
+         patch.object(orq, "analizar_estructura", return_value=ANALISIS) as analizar, \
+         patch.object(orq, "cortar_en_bloques", return_value=BLOQUES) as cortar, \
+         patch.object(orq, "extraer_bloques", return_value=_extraccion([_o()])) as extraer, \
+         patch.object(orq, "aplicar_postproceso", wraps=orq.aplicar_postproceso) as postprocesar:
+        for nombre, simulado in [("parsear", parsear), ("analizar", analizar), ("cortar", cortar),
+                                 ("extraer", extraer), ("postprocesar", postprocesar)]:
+            llamadas.attach_mock(simulado, nombre)
+        yield llamadas
+
+
+def test_the_package_exposes_only_ejecutar():
+    assert agente.__all__ == ["ejecutar"]
+    assert agente.ejecutar is orq.ejecutar
+
+
+def test_steps_run_in_order_each_with_the_previous_output(pasos):
+    ofertas = [_o()]
+    pasos.extraer.return_value = _extraccion(ofertas)
+
+    agente.ejecutar(RUTA, instrucciones_cliente="Usar precio unitario")
+
+    assert [llamada[0] for llamada in pasos.mock_calls] == [
+        "parsear", "analizar", "cortar", "extraer", "postprocesar"]
+    pasos.parsear.assert_called_once_with(RUTA)
+    pasos.analizar.assert_called_once_with(FRAGMENTOS)
+    pasos.cortar.assert_called_once_with(FRAGMENTOS, PERFIL)
+    pasos.extraer.assert_called_once_with(BLOQUES, PERFIL, "Usar precio unitario")
+    pasos.postprocesar.assert_called_once_with(ofertas, PERFIL)
+
+
+def test_instructions_default_to_none(pasos):
+    agente.ejecutar(RUTA)
+
+    pasos.extraer.assert_called_once_with(BLOQUES, PERFIL, None)
+
+
+def test_result_carries_every_processed_offer_providers_and_trace(pasos):
+    pasos.extraer.return_value = _extraccion([
+        _o(precio="57*"), _o(proveedor="BETA", precio="9", alt=True), _o(renglon="2", precio="12,5"),
+    ])
+
+    resultado = agente.ejecutar(RUTA)
+
+    assert [(o.renglon, o.proveedor, o.precio_normalizado, o.incluida, o.motivo_exclusion) for o in resultado.ofertas] == [
+        ("1", "ALFA", "57.00", False, "vencimiento"),
+        ("1", "BETA", "9.00", False, "alt"),
+        ("2", "ALFA", "12.50", True, None),
+    ]
+    assert resultado.proveedores == ["ALFA", "BETA"]
+    assert resultado.advertencias == []
+    assert resultado.traza == Traza(
+        prompt_base="PROMPT_BASE_V1", criterios=CRITERIOS_OFERTA_VERSION, capas=[1, 2, 3], problemas=[],
+    )
+    assert resultado.marcas_tipeo == MARCAS_TIPEO_VERSION
+    assert resultado.huella == "abc123"
+
+
+def test_a_lost_block_is_a_warning_in_the_result_and_the_trace(pasos):
+    pasos.extraer.return_value = _extraccion([_o()], problemas=[PERDIDO])
+
+    resultado = agente.ejecutar(RUTA)
+
+    assert resultado.advertencias == ["No se pudo extraer (página 2): respuesta truncada"]
+    assert resultado.traza.problemas == [PERDIDO]
+    assert [o.incluida for o in resultado.ofertas] == [True]
+
+
+@pytest.mark.parametrize("ofertas", [
+    [],
+    [_o(precio="no cotiza")],
+    [_o(precio="10", desestimada=True), _o(proveedor="BETA", precio="8", nota="Vto 4/27")],
+])
+def test_no_included_offer_fails_as_before(pasos, ofertas):
+    pasos.extraer.return_value = _extraccion(ofertas, problemas=[PERDIDO])
+
+    with pytest.raises(json.JSONDecodeError, match="No offer with a valid price in the document"):
+        agente.ejecutar(RUTA)
+
+
+def test_an_analysis_failure_propagates(pasos):
+    pasos.analizar.side_effect = AnalisisEstructuraError("documento sin fragmentos")
+
+    with pytest.raises(AnalisisEstructuraError):
+        agente.ejecutar(RUTA)
+    pasos.extraer.assert_not_called()

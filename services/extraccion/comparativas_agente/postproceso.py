@@ -174,6 +174,16 @@ def _leer_precio(crudo: str, no_cotiza: set[str]) -> tuple[Optional[str], bool]:
     return f"{Decimal(centavos) / 100:.2f}", asterisco
 
 
+def _textos_no_cotiza(perfil: PerfilEstructura) -> set[str]:
+    return _NO_COTIZA | {t.strip().casefold() for t in perfil.no_cotiza}
+
+
+def es_oferta(precio: str, perfil: PerfilEstructura) -> bool:
+    """CO-1 on a raw price: False for no price, price 0 or a "no cotiza" text. The extractor
+    drops those cells with this same reading, so it keeps the price as written ("57*")."""
+    return _leer_precio(precio, _textos_no_cotiza(perfil))[0] is not None
+
+
 # ---------------------------------------------------------------------------
 # Criteria
 # ---------------------------------------------------------------------------
@@ -210,7 +220,7 @@ def aplicar_postproceso(ofertas: Sequence[OfertaExtraida], perfil: PerfilEstruct
     CO-10 (renglon with quantity 0 or not bought) and CO-11 (price far from the rest) never
     exclude: those offers are processed as any other, with their price as written.
     """
-    no_cotiza = _NO_COTIZA | {t.strip().casefold() for t in perfil.no_cotiza}
+    no_cotiza = _textos_no_cotiza(perfil)
     con_marca = _hay_columna_de_marca(perfil)
 
     # CO-1: no price, price 0 or "no cotiza" is no offer.
