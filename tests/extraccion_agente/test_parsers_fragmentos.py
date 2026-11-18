@@ -1,5 +1,5 @@
 """`parse_document_fragmentos`: el documento en fragmentos con procedencia (páginas u hoja)
-(openspec comparativas-agente-formatos, tareas 1.3 y 1.4).
+(openspec comparativas-agente-formatos, tareas 1.3, 1.4, 1.5 y 1.5b).
 
 Docling y Gemini Vision se reemplazan con monkeypatch: ninguna prueba llama a servicios externos.
 """
@@ -265,15 +265,17 @@ class TestPdfEscaneado:
 
 
 class TestOtrosFormatos:
-    def test_excel_lleva_el_nombre_de_la_hoja_y_el_mismo_texto(self, tmp_path):
+    def test_excel_un_fragmento_por_hoja_y_la_primera_igual_que_parse_document(self, tmp_path):
         xlsx = tmp_path / "comparativa.xlsx"
         generar_xlsx(xlsx)
 
-        assert parse_document_fragmentos(xlsx) == [
-            Fragmento(paginas=None, hoja="Comparativa", texto=parse_document(xlsx)),
-        ]
+        fragmentos = parse_document_fragmentos(xlsx)
 
-    def test_ods_lleva_el_nombre_de_la_hoja_y_el_mismo_texto(self, tmp_path):
+        assert fragmentos[0] == Fragmento(paginas=None, hoja="Comparativa", texto=parse_document(xlsx))
+        assert [f.hoja for f in fragmentos] == ["Comparativa", "Notas"]
+        assert _filas(fragmentos[1].texto) == [["no se lee hoy"]]
+
+    def test_ods_un_fragmento_por_hoja(self, tmp_path):
         import pandas as pd
 
         ods = tmp_path / "comparativa.ods"
@@ -283,9 +285,11 @@ class TestOtrosFormatos:
             )
             pd.DataFrame([["otra"]]).to_excel(escritor, sheet_name="Notas", header=False, index=False)
 
-        assert parse_document_fragmentos(ods) == [
-            Fragmento(paginas=None, hoja="Precios", texto=parse_document(ods)),
-        ]
+        fragmentos = parse_document_fragmentos(ods)
+
+        assert fragmentos[0] == Fragmento(paginas=None, hoja="Precios", texto=parse_document(ods))
+        assert [f.hoja for f in fragmentos] == ["Precios", "Notas"]
+        assert _filas(fragmentos[1].texto) == [["otra"]]
 
     def test_html_sin_procedencia(self, tmp_path):
         html = tmp_path / "lista.html"
@@ -303,6 +307,116 @@ class TestOtrosFormatos:
         assert parse_document_fragmentos(imagen) == [
             Fragmento(paginas=None, hoja=None, texto="linea 1\nlinea 2"),
         ]
+
+
+def _filas(texto: str) -> list[list[str]]:
+    """Las celdas de cada fila de datos de una tabla Markdown (sin encabezado ni separador)."""
+    return [
+        [celda.strip() for celda in linea.strip("|").split("|")]
+        for linea in texto.split("\n")[2:]
+    ]
+
+
+class TestHojasDeCalculo:
+    def test_todas_las_hojas_en_orden_y_sin_las_vacias(self, tmp_path):
+        from openpyxl import Workbook
+
+        libro = Workbook()
+        libro.active.title = "Precios"
+        libro.active.append(["Renglon", "ALFA"])
+        libro.active.append([1, 100])
+        libro.create_sheet("Vacia")
+        libro.create_sheet("Marcas").append(["Renglon", "Marca"])
+        libro["Marcas"].append([1, "ELEA"])
+        xlsx = tmp_path / "hojas.xlsx"
+        libro.save(xlsx)
+
+        fragmentos = parse_document_fragmentos(xlsx)
+
+        assert [f.hoja for f in fragmentos] == ["Precios", "Marcas"]
+        assert [f.paginas for f in fragmentos] == [None, None]
+        assert _filas(fragmentos[0].texto) == [["Renglon", "ALFA"], ["1", "100"]]
+        assert _filas(fragmentos[1].texto) == [["Renglon", "Marca"], ["1", "ELEA"]]
+
+    def test_libro_sin_datos_no_devuelve_fragmentos(self, tmp_path):
+        from openpyxl import Workbook
+
+        libro = Workbook()
+        libro.create_sheet("Otra")
+        xlsx = tmp_path / "vacio.xlsx"
+        libro.save(xlsx)
+
+        assert parse_document_fragmentos(xlsx) == []
+
+    def test_primera_hoja_oculta_y_la_comparativa_en_la_segunda(self, tmp_path):
+        """El caso de c10150: la primera hoja está oculta y no es la comparativa; los precios
+        están en la segunda, con filas y columnas ocultas."""
+        from openpyxl import Workbook
+
+        libro = Workbook()
+        pedido = libro.active
+        pedido.title = "Pedido"
+        pedido.sheet_state = "hidden"
+        pedido.append(["Renglon", "Descripcion"])
+        pedido.append([1, "LAVANDINA X 1L"])
+        comparativa = libro.create_sheet("Comparativa")
+        comparativa.append(["Renglon", "Descripcion", "ALFA", "BETA"])
+        comparativa.append([1, "LAVANDINA X 1L", 150.5, 160])
+        comparativa.row_dimensions[2].hidden = True
+        comparativa.column_dimensions["C"].hidden = True
+        xlsx = tmp_path / "c_oculta.xlsx"
+        libro.save(xlsx)
+
+        fragmentos = parse_document_fragmentos(xlsx)
+
+        assert [f.hoja for f in fragmentos] == ["Pedido", "Comparativa"]
+        assert _filas(fragmentos[1].texto) == [
+            ["Renglon", "Descripcion", "ALFA", "BETA"],
+            ["1", "LAVANDINA X 1L", "150.5", "160"],
+        ]
+
+    def test_filas_y_columnas_ocultas_o_agrupadas_se_leen(self, tmp_path):
+        from openpyxl import Workbook
+
+        libro = Workbook()
+        hoja = libro.active
+        hoja.title = "Precios"
+        hoja.append(["Renglon", "Oculta", "ALFA"])
+        hoja.append([1, "X", 100])
+        hoja.append([2, "Y", 200])
+        hoja.append([3, "Z", 300])
+        hoja.column_dimensions["B"].hidden = True
+        hoja.row_dimensions[2].hidden = True
+        hoja.row_dimensions[3].outlineLevel = 1
+        hoja.row_dimensions[3].hidden = True
+        hoja.auto_filter.ref = "A1:C4"
+        xlsx = tmp_path / "ocultas.xlsx"
+        libro.save(xlsx)
+
+        assert _filas(parse_document_fragmentos(xlsx)[0].texto) == [
+            ["Renglon", "Oculta", "ALFA"],
+            ["1", "X", "100"],
+            ["2", "Y", "200"],
+            ["3", "Z", "300"],
+        ]
+
+    def test_ods_todas_las_hojas_sin_las_vacias(self, tmp_path):
+        import pandas as pd
+
+        ods = tmp_path / "hojas.ods"
+        with pd.ExcelWriter(ods, engine="odf") as escritor:
+            pd.DataFrame([["Renglon", "ALFA"], [1, 100]]).to_excel(
+                escritor, sheet_name="Precios", header=False, index=False
+            )
+            pd.DataFrame().to_excel(escritor, sheet_name="Vacia", header=False, index=False)
+            pd.DataFrame([["Renglon", "Marca"], [1, "ELEA"]]).to_excel(
+                escritor, sheet_name="Marcas", header=False, index=False
+            )
+
+        fragmentos = parse_document_fragmentos(ods)
+
+        assert [f.hoja for f in fragmentos] == ["Precios", "Marcas"]
+        assert _filas(fragmentos[1].texto) == [["Renglon", "Marca"], ["1", "ELEA"]]
 
 
 class TestErrores:

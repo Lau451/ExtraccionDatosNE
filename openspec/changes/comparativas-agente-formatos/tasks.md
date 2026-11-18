@@ -143,9 +143,17 @@
       Solo en `parse_document_fragmentos` (PDF nativo, `_page_text_and_tables`): el texto fuera de
       los recuadros de `find_tables()` va junto a las tablas en orden vertical (título, tabla, nota);
       el texto de las celdas no se repite. `parse_document` sigue descartando ese texto.
-- [ ] 1.5 Test + cambio en `parsers.py`: leer todas las hojas de Excel/ODS.
-- [ ] 1.5b Test + cambio en `parsers.py`: leer filas y columnas ocultas de Excel (c10150 falló por
+- [x] 1.5 Test + cambio en `parsers.py`: leer todas las hojas de Excel/ODS.
+      Solo en `parse_document_fragmentos` (`_parse_spreadsheet_fragmentos`): un fragmento por hoja
+      en el orden del libro, con su nombre, incluidas las ocultas; las hojas vacías se saltean. La
+      primera hoja sale con el mismo texto que `parse_document`, que sigue leyendo solo esa.
+- [x] 1.5b Test + cambio en `parsers.py`: leer filas y columnas ocultas de Excel (c10150 falló por
        esto).
+       La causa real de c10150 no eran las filas ocultas: pandas ya las lee (y las columnas
+       ocultas, agrupadas y filtradas). La primera hoja del libro está oculta y no es la
+       comparativa; los precios están en la segunda hoja, que no se leía. Lo resuelve 1.5. Tests
+       con filas, columnas, grupos y autofiltro ocultos en `.xlsx`; en `.xls` y `.ods` pandas
+       tampoco mira la visibilidad, sin test para `.xls` (no hay `xlwt` para generarlo).
 - [ ] 1.6 Test + cambio en `parsers.py`: `is_scanned_pdf` muestrea páginas repartidas, no solo las 3
       primeras.
 - [ ] 1.7 Test + `analizador.py`: muestra del documento, llamada con `response_schema`, cálculo de

@@ -1198,24 +1198,33 @@ def _parse_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
 
 
 def _parse_spreadsheet_fragmentos(filepath: Path) -> list[Fragmento]:
-    """One fragment for the first sheet, with the same Markdown as
-    `_parse_excel` / `_parse_ods` and the sheet name as provenance."""
+    """One fragment per sheet, in workbook order, with the same Markdown as
+    `_parse_excel` / `_parse_ods` and the sheet name as provenance.
+
+    Hidden sheets are included (a workbook may hide the first sheet and keep
+    the prices in the next one). Empty sheets are skipped. Hidden, grouped
+    or filtered-out rows and hidden columns are read like any other: pandas
+    ignores visibility with openpyxl (.xlsx), xlrd (.xls) and odf (.ods).
+    """
     ext = filepath.suffix.lower()
     engine = "odf" if ext == ".ods" else "xlrd" if ext == ".xls" else "openpyxl"
+    fragmentos: list[Fragmento] = []
     with pd.ExcelFile(filepath, engine=engine) as libro:
-        hoja = str(libro.sheet_names[0])
-        df = libro.parse(libro.sheet_names[0], header=None)
+        for nombre in libro.sheet_names:
+            hoja = str(nombre)
+            df = libro.parse(nombre, header=None)
 
-    if df.empty:
-        logger.info("Parsed spreadsheet: %s sheet=%s (empty)", filepath.name, hoja)
-        return []
+            if df.empty:
+                logger.info("Parsed spreadsheet: %s sheet=%s (empty)", filepath.name, hoja)
+                continue
 
-    markdown = df.fillna("").to_markdown(index=False)
-    logger.info(
-        "Parsed spreadsheet: %s sheet=%s (%d rows, %d columns)",
-        filepath.name, hoja, df.shape[0], df.shape[1],
-    )
-    return [Fragmento(paginas=None, hoja=hoja, texto=markdown)]
+            markdown = df.fillna("").to_markdown(index=False)
+            logger.info(
+                "Parsed spreadsheet: %s sheet=%s (%d rows, %d columns)",
+                filepath.name, hoja, df.shape[0], df.shape[1],
+            )
+            fragmentos.append(Fragmento(paginas=None, hoja=hoja, texto=markdown))
+    return fragmentos
 
 
 def _parse_html_fragmentos(filepath: Path) -> list[Fragmento]:
