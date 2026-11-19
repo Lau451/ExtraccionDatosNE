@@ -363,9 +363,17 @@
        Siguen por debajo de la etapa 0: CP 30-26, PlanillaPreAdj, LIC PRIV 12-26 y Faltas Ocasa; diferencias
        de 1 a 7 ofertas en COMP 93-458-011, Comparativa (3), 05-26 y Muni Rivadavia (a confirmar en la
        corrida completa).
+- [ ] 1.24 Test + `bloques.py`: CP 30-26 (139 páginas, `proveedores_en_filas`, `patron_renglon` "Item: - (\d+) -",
+       renglones en filas de una sola celda "| Item: - 1 - UTILES MENORES ... |") sale en UN solo bloque de
+       301.600 caracteres con renglones "00..1"; el extractor lo parte por truncamiento y pierde 10 renglones
+       (832/1066 contra 963 en la etapa 0). PlanillaPreAdj (118 páginas) también sale en un bloque de 133.584.
+       Diagnosticar por qué el corte no abre los renglones y corregirlo; además ningún bloque debe pasar un
+       tope de caracteres (cortar entre renglones, nunca dentro de uno). Evidencia sin Gemini en
+       `%TEMP%/diag/<doc>/` (fragmentos.md, perfil.json, bloques.txt).
 - [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
-- [ ] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0).
+- [ ] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0). PlanillaPreAdj
+       tiene lo mismo: pdfplumber junta varias filas en una ("| 4 4 4 4 4 4 4 | | 2 3 4 5 6 7 8 | PILOÑA S.A. |").
 
 ## Etapa 2 — Validación y reproceso
 
