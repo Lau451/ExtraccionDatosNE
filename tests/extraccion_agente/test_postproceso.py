@@ -277,6 +277,28 @@ def test_without_marca_nor_observaciones_column_every_offer_is_sin_marca():
     assert [o.marca_normalizada for o in salida] == [SIN_MARCA, SIN_MARCA]
 
 
+_SIN_ROL_DE_MARCA = {"renglon": "ITEM", "descripcion": "DESCRIPCION", "precio_unitario": "P. UNIT"}
+
+
+def test_a_brand_column_in_the_document_headers_keeps_the_brands_without_a_marca_role():
+    """Task 1.21: the analyzer may omit the marca role; the parser saw a Marca header cell."""
+    salida = aplicar_postproceso([_o(marca="DENVAER"), _o(proveedor="BETA", marca="KLONAL")],
+                                 _perfil(columnas=_SIN_ROL_DE_MARCA), columna_de_marca=True)
+    assert [o.marca_normalizada for o in salida] == ["DENVER", "KLONAL"]
+
+
+def test_without_a_brand_header_nor_role_every_offer_stays_sin_marca():
+    """Decision 1.16: "Observaciones : X" inside a description is no column (the signal is False)."""
+    (procesada,) = aplicar_postproceso([_o(marca="VANNIER")], _perfil(columnas=_SIN_ROL_DE_MARCA),
+                                       columna_de_marca=False)
+    assert procesada.marca_normalizada == SIN_MARCA
+
+
+def test_a_marca_role_without_a_brand_header_still_keeps_the_brands():
+    (procesada,) = aplicar_postproceso([_o(marca="ELEA")], _perfil(), columna_de_marca=False)
+    assert procesada.marca_normalizada == "ELEA"
+
+
 # ---------------------------------------------------------------------------
 # Output contract
 # ---------------------------------------------------------------------------

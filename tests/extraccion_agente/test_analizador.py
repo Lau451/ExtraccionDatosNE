@@ -175,6 +175,50 @@ def test_senales_sin_encabezado_repetido():
     assert senales.fragmentos_sin_tabla == []
 
 
+# Task 1.21: whether a brand column exists is also read from the document's table headers.
+
+@pytest.mark.parametrize("nombre", ["MARCA", "Laboratorio", "OBSERVACIONES", "Marca ofrecida", "Marca/Laboratorio",
+                                    "Observación"])
+def test_senales_columna_de_marca_por_una_celda_de_encabezado(nombre):
+    fragmentos = _paginas(_tabla(["Renglón", "Descripción", nombre, "P.Unit"], ["1", "PARACETAMOL", "ELEA", "10,00"]))
+    assert an.calcular_senales(fragmentos).columna_de_marca is True
+
+
+def test_senales_columna_de_marca_en_una_fila_de_encabezado_que_no_abre_la_tabla():
+    """A spreadsheet is parsed with header=None: the table opens with the column numbers and
+    the document's header is the next row (or a later one, under a title)."""
+    fragmentos = [Fragmento(paginas=None, hoja="Hoja1", texto=_tabla(
+        ["0", "1", "2", "3"],
+        ["LICITACION 05", "", "", ""],
+        ["RENGLON", "DESCRIPCION", "MARCA", "PRECIO"],
+        ["1", "PARACETAMOL", "ELEA", "10,00"],
+    ))]
+    assert an.calcular_senales(fragmentos).columna_de_marca is True
+
+
+def test_senales_observaciones_dentro_de_una_descripcion_no_es_columna():
+    """Decision 1.16 (PlanillaPreAdj): "Observaciones : X" inside a description cell is no column."""
+    fragmentos = _paginas(
+        "Observaciones del pliego: ver anexo\n\n"
+        + _tabla(["Renglón", "Descripción", "Proveedor", "P.Unit"],
+                 ["1", "GASA ESTERIL Observaciones : VANNIER", "ALFA", "10,00"],
+                 ["2", "Observaciones : VANNIER", "BETA", "11,00"]),
+    )
+    assert an.calcular_senales(fragmentos).columna_de_marca is False
+
+
+def test_senales_sin_celda_de_marca_no_hay_columna_de_marca():
+    fragmentos = _paginas(_tabla(["Renglón", "Descripción", "Sin marca", "P.Unit"], ["1", "X", "", "10,00"]))
+    assert an.calcular_senales(fragmentos).columna_de_marca is False
+
+
+def test_analizar_estructura_devuelve_la_senal_de_marca(gemini):
+    gemini.return_value = _respuesta(json.dumps(PERFIL_JSON))
+    resultado = an.analizar_estructura(_paginas(_tabla(["Item", "MARCA", "P.Unit"], ["1", "ELEA", "10,00"])))
+    assert "marca" not in resultado.perfil.columnas
+    assert resultado.senales.columna_de_marca is True
+
+
 # --- Gemini call ---------------------------------------------------------------------------
 
 def test_respuesta_valida_da_el_perfil_con_columnas_como_dict(gemini):

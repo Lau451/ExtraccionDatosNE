@@ -214,14 +214,20 @@ def _motivo_propio(oferta: OfertaExtraida, asterisco: bool) -> Optional[MotivoEx
     return None
 
 
-def aplicar_postproceso(ofertas: Sequence[OfertaExtraida], perfil: PerfilEstructura) -> list[OfertaProcesada]:
+def aplicar_postproceso(
+    ofertas: Sequence[OfertaExtraida], perfil: PerfilEstructura, *, columna_de_marca: bool = False,
+) -> list[OfertaProcesada]:
     """Apply CRITERIOS_OFERTA_V1 and the normalizations to the joined offers (module doc).
+
+    columna_de_marca: the parser saw a Marca/Laboratorio/Observaciones header cell in the
+    document (SenalesParser, task 1.21). The brand is kept when it is True or when the profile
+    has a brand column role; the model may omit that role.
 
     CO-10 (renglon with quantity 0 or not bought) and CO-11 (price far from the rest) never
     exclude: those offers are processed as any other, with their price as written.
     """
     no_cotiza = _textos_no_cotiza(perfil)
-    con_marca = _hay_columna_de_marca(perfil)
+    con_marca = columna_de_marca or _hay_columna_de_marca(perfil)
 
     # CO-1: no price, price 0 or "no cotiza" is no offer.
     validas: list[tuple[OfertaExtraida, str, Optional[MotivoExclusion]]] = []

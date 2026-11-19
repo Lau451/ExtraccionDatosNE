@@ -332,9 +332,13 @@
        Hecho: `proveedor_abierto` = lista vacía (cualquier layout) o layout en filas con lista solo de códigos
        (las entradas en blanco no cuentan; una lista solo de blancos no es de códigos). Con proveedores en
        columnas y lista de códigos sigue el índice: los códigos de un encabezado son una lista cerrada.
-- [ ] 1.21 Test + `analizador.py`/`postproceso.py`/`orquestador.py`: si hay columna de marca se decide también
+- [x] 1.21 Test + `analizador.py`/`postproceso.py`/`orquestador.py`: si hay columna de marca se decide también
        por los encabezados de las tablas del documento (una celda de encabezado con Marca, Laboratorio u
        Observaciones), no solo por el rol que devuelve el modelo. Misma regla de 1.16 (solo columnas).
+       Hecho: `SenalesParser.columna_de_marca` (cualquier fila con forma de encabezado, porque las planillas
+       se leen con `header=None`; la celda empieza con marca/laboratorio/observacion, hasta 4 palabras y sin
+       ":valor") -> `aplicar_postproceso(..., columna_de_marca=)` desde el orquestador. La señal no se guarda
+       en el JSON: re-aplicar el post-proceso sobre un resultado guardado vuelve a decidir solo por el rol.
 - [ ] 1.22 Secciones falsas por una tabla inicial que no es de ofertas (Descartables, Medicamentos JUNIO):
        diagnosticar qué tabla es y cortarla antes de extraer, o no abrir sección con ella.
 - [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación

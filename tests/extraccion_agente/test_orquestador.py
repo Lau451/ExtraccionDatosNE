@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import services.extraccion.comparativas_agente as agente
+import services.extraccion.comparativas_agente.analizador as analizador
 import services.extraccion.comparativas_agente.orquestador as orq
 from services.extraccion.comparativas_agente.analizador import AnalisisEstructuraError, ResultadoAnalisis, SenalesParser
 from services.extraccion.comparativas_agente.extractor import ResultadoExtraccion
@@ -97,7 +98,7 @@ def test_steps_run_in_order_each_with_the_previous_output(pasos):
     pasos.analizar.assert_called_once_with(FRAGMENTOS)
     pasos.cortar.assert_called_once_with(FRAGMENTOS, PERFIL)
     pasos.extraer.assert_called_once_with(BLOQUES, PERFIL, "Usar precio unitario")
-    pasos.postprocesar.assert_called_once_with(ofertas, PERFIL)
+    pasos.postprocesar.assert_called_once_with(ofertas, PERFIL, columna_de_marca=False)
 
 
 def test_instructions_default_to_none(pasos):
@@ -147,6 +148,38 @@ def test_no_included_offer_fails_as_before(pasos, ofertas):
 
     with pytest.raises(json.JSONDecodeError, match="No offer with a valid price in the document"):
         agente.ejecutar(RUTA)
+
+
+PERFIL_SIN_ROL_DE_MARCA = PERFIL.model_copy(update={"columnas": {"renglon": "columna Renglon"}})
+
+
+@pytest.mark.parametrize("columna_de_marca, marca", [(True, "ELEA"), (False, "sin marca")])
+def test_the_parsers_brand_column_signal_reaches_the_post_process(pasos, columna_de_marca, marca):
+    """Task 1.21: the profile has no marca role; the brand follows the document's headers."""
+    senales = SenalesParser(columnas_por_tabla={}, encabezado_repetido=False, fragmentos_sin_tabla=[],
+                            columna_de_marca=columna_de_marca)
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=PERFIL_SIN_ROL_DE_MARCA, huella="abc123", senales=senales)
+
+    resultado = agente.ejecutar(RUTA)
+
+    pasos.postprocesar.assert_called_once_with([_o()], PERFIL_SIN_ROL_DE_MARCA, columna_de_marca=columna_de_marca)
+    assert [o.marca_normalizada for o in resultado.ofertas] == [marca]
+
+
+def test_end_to_end_a_marca_header_cell_keeps_the_brands(pasos):
+    """Real analyzer signals (only Gemini mocked): a MARCA header cell, a profile without the role."""
+    fragmentos = [Fragmento(paginas=(1, 1), hoja=None,
+                            texto="| Renglon | MARCA | ALFA |\n| --- | --- | --- |\n| 1 | ELEA | 10 |")]
+    pasos.parsear.return_value = fragmentos
+    perfil_json = {**PERFIL_SIN_ROL_DE_MARCA.model_dump(), "ambiguedades": [],
+                   "columnas": [{"rol": "renglon", "como_reconocerla": "columna Renglon"}]}
+    respuesta = MagicMock(text=json.dumps(perfil_json), candidates=[MagicMock(finish_reason="STOP")])
+    with patch("services.extraccion.comparativas_agente.analizador.get_next_client", return_value=MagicMock()), \
+         patch("services.extraccion.comparativas_agente.analizador.generate_with_fallback", return_value=respuesta):
+        pasos.analizar.side_effect = analizador.analizar_estructura
+        resultado = agente.ejecutar(RUTA)
+
+    assert [o.marca_normalizada for o in resultado.ofertas] == ["ELEA"]
 
 
 def test_an_analysis_failure_propagates(pasos):

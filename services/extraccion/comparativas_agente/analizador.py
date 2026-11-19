@@ -61,6 +61,7 @@ class SenalesParser:
     columnas_por_tabla: dict[int, int]      # column count -> number of tables with it
     encabezado_repetido: bool               # the same header row opens two or more tables
     fragmentos_sin_tabla: list[str]         # provenance labels
+    columna_de_marca: bool = False          # a table header cell names Marca/Laboratorio/Observaciones
 
 
 @dataclass(frozen=True)
@@ -175,11 +176,40 @@ def _normalizar(texto: str) -> str:
     return " ".join(re.sub(r"[^a-z]+", " ", sin_acentos).split())
 
 
+# Header names of a brand column (task 1.21, spec "Normalizaciones del post-proceso").
+_NOMBRES_DE_MARCA = frozenset({"marca", "marcas", "laboratorio", "laboratorios", "observacion", "observaciones"})
+_ROTULO_CON_VALOR = re.compile(r":\s*\S")
+
+
+def _nombra_columna_de_marca(celda: str) -> bool:
+    """'MARCA', 'Laboratorio', 'Marca ofrecida', 'Marca/Laboratorio': a short cell opened by a
+    brand column name. 'Observaciones : X' is a label with its value, not a header (decision 1.16)."""
+    palabras = _normalizar(celda).split()
+    return (
+        bool(palabras) and palabras[0] in _NOMBRES_DE_MARCA and len(palabras) <= 4
+        and not _ROTULO_CON_VALOR.search(celda)
+    )
+
+
+def _hay_encabezado_de_marca(texto: str) -> bool:
+    """A header row of a markdown table (any row that looks like one, _es_encabezado: a spreadsheet
+    is parsed with header=None, so its table opens with the column numbers) has a cell naming a
+    brand column."""
+    for linea in texto.splitlines():
+        limpia = linea.strip()
+        if len(limpia) > 1 and limpia.startswith("|") and limpia.endswith("|"):
+            celdas = _celdas(limpia)
+            if _es_encabezado(celdas) and any(_nombra_columna_de_marca(c) for c in celdas):
+                return True
+    return False
+
+
 def calcular_senales(fragmentos: list[Fragmento]) -> SenalesParser:
     """Signals over all fragments (cheap: no model involved)."""
     columnas: Counter[int] = Counter()
     vistos: Counter[tuple[str, ...]] = Counter()
     sin_tabla = []
+    columna_de_marca = any(_hay_encabezado_de_marca(f.texto) for f in fragmentos)
     for fragmento in fragmentos:
         encabezados = _encabezados_de_tablas(fragmento.texto)
         if not encabezados:
@@ -193,6 +223,7 @@ def calcular_senales(fragmentos: list[Fragmento]) -> SenalesParser:
         columnas_por_tabla=dict(columnas),
         encabezado_repetido=any(veces > 1 for veces in vistos.values()),
         fragmentos_sin_tabla=sin_tabla,
+        columna_de_marca=columna_de_marca,
     )
 
 

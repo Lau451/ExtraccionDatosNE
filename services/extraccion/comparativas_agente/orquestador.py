@@ -55,7 +55,7 @@ def ejecutar(ruta_archivo: Path, instrucciones_cliente: Optional[str] = None) ->
     perfil = analisis.perfil
     bloques = cortar_en_bloques(fragmentos, perfil)
     extraccion = extraer_bloques(bloques, perfil, instrucciones_cliente)
-    ofertas = aplicar_postproceso(extraccion.ofertas, perfil)
+    ofertas = aplicar_postproceso(extraccion.ofertas, perfil, columna_de_marca=analisis.senales.columna_de_marca)
 
     incluidas = sum(oferta.incluida for oferta in ofertas)
     logger.info(
