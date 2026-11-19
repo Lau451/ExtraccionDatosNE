@@ -160,22 +160,43 @@ def test_configs_serialize_for_the_sdk():
         types.GenerateContentConfig.model_validate(config.model_dump(mode="json", exclude_none=True))
 
 
-def test_call_uses_schema_temperature_zero_thinking_off_and_own_fallback(gemini):
+def test_call_uses_schema_thinking_low_and_minimal_fallback(gemini):
+    # Task 1.27: both models are Gemini 3, so neither gets thinking_budget=0 / temperature=0.
     gemini.return_value = _respuesta({"renglones": []})
     bloque = _bloque(0, 1)
     ex.extraer_bloques([bloque], _perfil(), instrucciones_cliente="Usar precio unitario")
 
     config = gemini.call_args.kwargs["config"]
     fallback = gemini.call_args.kwargs["fallback_config"]
-    assert config.response_mime_type == "application/json"
+    assert config.response_mime_type == fallback.response_mime_type == "application/json"
     assert config.response_schema is fallback.response_schema is ex.RESPONSE_SCHEMA
-    assert config.temperature == 0 and config.thinking_config.thinking_budget == 0
     assert config.max_output_tokens == fallback.max_output_tokens == 65_536
-    assert fallback.temperature is None
+    assert config.temperature is None and fallback.temperature is None
+    assert config.thinking_config.thinking_budget is None
+    assert config.thinking_config.thinking_level == types.ThinkingLevel.LOW
+    assert fallback.thinking_config.thinking_budget is None
     assert fallback.thinking_config.thinking_level == types.ThinkingLevel.MINIMAL
     # The whole input is the layered prompt of the block.
     prompt = gemini.call_args.args[1]
     assert prompt == ex.construir_prompt(_perfil(), bloque, "Usar precio unitario").texto
+
+
+@pytest.mark.parametrize("proveedores", [None, []], ids=["indice", "abierto"])
+def test_the_extractor_calls_gemini_3_8_flash_low_and_falls_back_to_3_flash_preview_minimal(proveedores):
+    """Task 1.27: the agent's own models reach the client in both schema modes; the first call
+    fails, the second is the fallback."""
+    cliente = MagicMock()
+    cliente.models.generate_content.side_effect = [Exception("503"), _respuesta({"renglones": []})]
+    perfil = _perfil(proveedores=proveedores)
+    with patch.object(ex, "get_next_client", return_value=cliente):
+        ex.extraer_bloques([_bloque(0, 1)], perfil)
+
+    primaria, respaldo = cliente.models.generate_content.call_args_list
+    assert primaria.kwargs["model"] == "gemini-3.8-flash"
+    assert primaria.kwargs["config"].thinking_config.thinking_level == types.ThinkingLevel.LOW
+    assert respaldo.kwargs["model"] == "gemini-3-flash-preview"
+    assert respaldo.kwargs["config"].thinking_config.thinking_level == types.ThinkingLevel.MINIMAL
+    assert primaria.kwargs["config"].response_schema is respaldo.kwargs["config"].response_schema
 
 
 # --- One block ---------------------------------------------------------------------------------

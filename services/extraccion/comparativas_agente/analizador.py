@@ -22,6 +22,7 @@ from pydantic import ValidationError
 from services.extraccion.config import generate_with_fallback, get_next_client
 from services.extraccion.gemini_errors import GeminiTruncationError, handle_gemini_errors
 
+from .modelo_ia import MODELO_PRINCIPAL, MODELO_RESPALDO, config_json
 from .modelos import Layout, PerfilEstructura
 
 if TYPE_CHECKING:
@@ -306,23 +307,11 @@ _RESPONSE_SCHEMA = types.Schema(
     ],
 )
 
-# Same split as robot_comparativas: thinking off for the 2.5 primary (thinking_budget is its
-# control), default temperature and MINIMAL thinking for the Gemini 3 fallback. The profile
-# is small, so the output cap is far below the extraction one.
-_JSON_CONFIG = types.GenerateContentConfig(
-    response_mime_type="application/json",
-    response_schema=_RESPONSE_SCHEMA,
-    temperature=0,
-    thinking_config=types.ThinkingConfig(thinking_budget=0),
-    max_output_tokens=8_192,
-)
-
-_JSON_CONFIG_FALLBACK = types.GenerateContentConfig(
-    response_mime_type="application/json",
-    response_schema=_RESPONSE_SCHEMA,
-    thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL),
-    max_output_tokens=8_192,
-)
+# The agent's own models (modelo_ia, task 1.27): LOW thinking for the principal, MINIMAL for
+# the fallback, default temperature. The profile is small, so the output cap is far below the
+# extraction one.
+_JSON_CONFIG = config_json(_RESPONSE_SCHEMA, 8_192)
+_JSON_CONFIG_FALLBACK = config_json(_RESPONSE_SCHEMA, 8_192, respaldo=True)
 
 _PROMPT_ANALISIS = """You analyze the STRUCTURE of a price comparison document (comparativa de ofertas) \
 from an Argentine public tender. You only describe how the document is laid out; do not \
@@ -370,6 +359,7 @@ def _llamar_gemini(contenido: str) -> str:
     """Raw JSON text. Validation runs outside so a bad profile is not retried as an API error."""
     response = generate_with_fallback(
         get_next_client(), contenido, config=_JSON_CONFIG, fallback_config=_JSON_CONFIG_FALLBACK,
+        primary_model=MODELO_PRINCIPAL, fallback_model=MODELO_RESPALDO,
     )
     finish_reason = str(response.candidates[0].finish_reason) if response.candidates else None
     logger.info("Análisis de estructura: %d chars, finish_reason=%s", len(response.text), finish_reason)

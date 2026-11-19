@@ -238,19 +238,36 @@ def test_respuesta_valida_da_el_perfil_con_columnas_como_dict(gemini):
     assert "columns per table" in contenido.lower()
 
 
-def test_la_llamada_usa_schema_temperatura_cero_y_thinking_cero_con_fallback_propio(gemini):
+def test_la_llamada_usa_schema_thinking_low_y_fallback_minimal(gemini):
+    # Task 1.27: both models are Gemini 3, so neither gets thinking_budget=0 / temperature=0.
     gemini.return_value = _respuesta(json.dumps(PERFIL_JSON))
     an.analizar_estructura(_paginas("texto"))
 
     config = gemini.call_args.kwargs["config"]
     fallback = gemini.call_args.kwargs["fallback_config"]
-    assert config.response_mime_type == "application/json"
-    assert config.response_schema is an._RESPONSE_SCHEMA
-    assert config.temperature == 0
-    assert config.thinking_config.thinking_budget == 0
-    assert fallback.response_schema is an._RESPONSE_SCHEMA
-    assert fallback.temperature is None
+    assert config.response_mime_type == fallback.response_mime_type == "application/json"
+    assert config.response_schema is fallback.response_schema is an._RESPONSE_SCHEMA
+    assert config.max_output_tokens == fallback.max_output_tokens == 8_192
+    assert config.temperature is None and fallback.temperature is None
+    assert config.thinking_config.thinking_budget is None
+    assert config.thinking_config.thinking_level == types.ThinkingLevel.LOW
+    assert fallback.thinking_config.thinking_budget is None
     assert fallback.thinking_config.thinking_level == types.ThinkingLevel.MINIMAL
+
+
+def test_el_analizador_llama_a_gemini_3_8_flash_low_y_cae_a_3_flash_preview_minimal():
+    """Task 1.27: the agent's own models reach the client; the first call fails, the second is
+    the fallback."""
+    cliente = MagicMock()
+    cliente.models.generate_content.side_effect = [Exception("503"), _respuesta(json.dumps(PERFIL_JSON))]
+    with patch.object(an, "get_next_client", return_value=cliente):
+        an.analizar_estructura(_paginas("texto"))
+
+    primaria, respaldo = cliente.models.generate_content.call_args_list
+    assert primaria.kwargs["model"] == "gemini-3.8-flash"
+    assert primaria.kwargs["config"].thinking_config.thinking_level == types.ThinkingLevel.LOW
+    assert respaldo.kwargs["model"] == "gemini-3-flash-preview"
+    assert respaldo.kwargs["config"].thinking_config.thinking_level == types.ThinkingLevel.MINIMAL
 
 
 def test_schema_restringe_layout_y_representa_columnas_como_lista():

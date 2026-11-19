@@ -151,3 +151,41 @@ def test_llamada_posicional_sin_config_como_parsers():
         call(model=PRIMARY_MODEL, contents=["prompt", "archivo"]),
         call(model=FALLBACK_MODEL, contents=["prompt", "archivo"]),
     ]
+
+
+def test_un_llamador_que_no_es_el_agente_sigue_con_gemini_2_5_flash_y_su_config():
+    """Task 1.27 cambia solo el agente de comparativas: los demas llamadores (robot clasico,
+    ordenes de compra, parsers) siguen con gemini-2.5-flash y el config que pasan."""
+    config = MagicMock()
+    fallback_config = MagicMock()
+    client = _mock_client([Exception("503"), MagicMock()])
+
+    generate_with_fallback(client, "contenido", config=config, fallback_config=fallback_config)
+
+    assert PRIMARY_MODEL == "gemini-2.5-flash"
+    assert FALLBACK_MODEL == "gemini-3-flash-preview"
+    assert client.models.generate_content.call_args_list == [
+        call(model="gemini-2.5-flash", contents="contenido", config=config),
+        call(model="gemini-3-flash-preview", contents="contenido", config=fallback_config),
+    ]
+
+
+def test_modelos_propios_reemplazan_a_los_de_config_en_ambas_llamadas(caplog):
+    """Task 1.27: primary_model/fallback_model (los usa el agente) eligen los modelos de esa
+    llamada; el warning nombra los modelos realmente usados."""
+    import logging
+    config = MagicMock()
+    fallback_config = MagicMock()
+    client = _mock_client([Exception("503"), MagicMock()])
+
+    with caplog.at_level(logging.WARNING, logger="services.extraccion.config"):
+        generate_with_fallback(
+            client, "contenido", config=config, fallback_config=fallback_config,
+            primary_model="modelo-a", fallback_model="modelo-b",
+        )
+
+    assert client.models.generate_content.call_args_list == [
+        call(model="modelo-a", contents="contenido", config=config),
+        call(model="modelo-b", contents="contenido", config=fallback_config),
+    ]
+    assert any("modelo-a" in m and "modelo-b" in m for m in caplog.messages)

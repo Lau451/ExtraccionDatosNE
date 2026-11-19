@@ -93,17 +93,23 @@ def get_next_client():
         _client_index = (_client_index + 1) % len(CLIENTS)
     return client
 
-def generate_with_fallback(client, contents, config=None, *, fallback_config=None):
-    """fallback_config replaces config only on the FALLBACK_MODEL call (models may need
-    different settings); without it the fallback reuses config."""
-    kwargs = {"model": PRIMARY_MODEL, "contents": contents}
+def generate_with_fallback(
+    client, contents, config=None, *, fallback_config=None, primary_model=None, fallback_model=None,
+):
+    """fallback_config replaces config only on the fallback call (models may need different
+    settings); without it the fallback reuses config. primary_model/fallback_model override
+    PRIMARY_MODEL/FALLBACK_MODEL for this call only (the comparativas agent, task 1.27); every
+    other caller leaves them unset."""
+    primario = primary_model or PRIMARY_MODEL
+    respaldo = fallback_model or FALLBACK_MODEL
+    kwargs = {"model": primario, "contents": contents}
     if config is not None:
         kwargs["config"] = config
     try:
         return client.models.generate_content(**kwargs)
     except Exception as exc:
-        _logger.warning("Modelo primario %s falló (%s) — reintentando con %s", PRIMARY_MODEL, exc, FALLBACK_MODEL)
-        kwargs["model"] = FALLBACK_MODEL
+        _logger.warning("Modelo primario %s falló (%s) — reintentando con %s", primario, exc, respaldo)
+        kwargs["model"] = respaldo
         if fallback_config is not None:
             kwargs["config"] = fallback_config
         return client.models.generate_content(**kwargs)

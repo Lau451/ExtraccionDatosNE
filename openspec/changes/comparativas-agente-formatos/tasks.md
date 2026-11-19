@@ -432,6 +432,15 @@
        Siguen por debajo de la etapa 0: PlanillaPreAdj 429 -> 81/660 (1.19), Faltas Ocasa 123 -> 90/313,
        066 MED 142 -> 139, Comparativa (3) 1727 -> 1720, Muni Rivadavia 258 -> 256. Nuevo: CP 30-26 queda
        1065/1066 pero con marcas 0.9% (95% con 2.5 flash); F-LPR-034-26 sigue en 0/64 (1.19).
+- [x] 1.27 Test + `comparativas_agente`: modelo propio del agente. Decisión del usuario (1.26): "Sí, solo el
+       agente de comparativas": el analizador y el extractor del agente usan `gemini-3.8-flash` con
+       `thinking_level` LOW (rechaza MINIMAL con 400 INVALID_ARGUMENT) y, si falla, `gemini-3-flash-preview` con
+       MINIMAL (su configuración de respaldo actual). `config.PRIMARY_MODEL`/`FALLBACK_MODEL` y
+       `generate_with_fallback` no cambian para los demás extractores (órdenes de compra, robot clásico),
+       que siguen con `gemini-2.5-flash`. Medición de referencia: `linea_base/20261119-162906`.
+       Hecho: `comparativas_agente/modelo_ia.py` reúne los modelos y el config JSON (LOW / MINIMAL, sin
+       `thinking_budget` ni temperatura) y `generate_with_fallback` suma `primary_model`/`fallback_model` opcionales
+       (sin ellos, igual que antes); analizador y extractor los pasan.
 - [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
 - [ ] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0). PlanillaPreAdj

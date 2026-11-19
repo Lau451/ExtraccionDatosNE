@@ -64,6 +64,7 @@ from services.extraccion.config import generate_with_fallback, get_next_client
 from services.extraccion.gemini_errors import GeminiTruncationError, handle_gemini_errors
 
 from .bloques import dividir_bloque
+from .modelo_ia import MODELO_PRINCIPAL, MODELO_RESPALDO, config_json
 from .modelos import Bloque, OfertaExtraida, PerfilEstructura, Problema, ResultadoBloque
 from .postproceso import es_oferta
 from .prompt_builder import (
@@ -131,32 +132,14 @@ def _schema_indice() -> types.Schema:
 RESPONSE_SCHEMA = _schema_indice()
 RESPONSE_SCHEMA_ABIERTO = _schema_de(EJEMPLO_SALIDA_ABIERTO)   # open provider mode (task 1.17)
 
-# As robot_comparativas and the analyzer (PA-4): thinking off and temperature 0 for the 2.5
-# primary, default temperature and MINIMAL thinking for the Gemini 3 fallback; the whole
-# output budget (gemini-2.5-flash max) goes to the JSON.
-def _config(schema: types.Schema) -> types.GenerateContentConfig:
-    return types.GenerateContentConfig(
-        response_mime_type="application/json",
-        response_schema=schema,
-        temperature=0,
-        thinking_config=types.ThinkingConfig(thinking_budget=0),
-        max_output_tokens=65_536,
-    )
-
-
-def _config_fallback(schema: types.Schema) -> types.GenerateContentConfig:
-    return types.GenerateContentConfig(
-        response_mime_type="application/json",
-        response_schema=schema,
-        thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL),
-        max_output_tokens=65_536,
-    )
-
-
-_JSON_CONFIG = _config(RESPONSE_SCHEMA)
-_JSON_CONFIG_FALLBACK = _config_fallback(RESPONSE_SCHEMA)
-_JSON_CONFIG_ABIERTO = _config(RESPONSE_SCHEMA_ABIERTO)
-_JSON_CONFIG_FALLBACK_ABIERTO = _config_fallback(RESPONSE_SCHEMA_ABIERTO)
+# As the analyzer, the agent's own models (modelo_ia, task 1.27): LOW thinking for the
+# principal, MINIMAL for the fallback, default temperature; an output budget of 65_536 tokens
+# goes to the JSON.
+_MAX_SALIDA = 65_536
+_JSON_CONFIG = config_json(RESPONSE_SCHEMA, _MAX_SALIDA)
+_JSON_CONFIG_FALLBACK = config_json(RESPONSE_SCHEMA, _MAX_SALIDA, respaldo=True)
+_JSON_CONFIG_ABIERTO = config_json(RESPONSE_SCHEMA_ABIERTO, _MAX_SALIDA)
+_JSON_CONFIG_FALLBACK_ABIERTO = config_json(RESPONSE_SCHEMA_ABIERTO, _MAX_SALIDA, respaldo=True)
 
 
 # ---------------------------------------------------------------------------
@@ -228,7 +211,10 @@ def _llamar_gemini(prompt: str, abierto: bool = False) -> str:
     config, fallback = (
         (_JSON_CONFIG_ABIERTO, _JSON_CONFIG_FALLBACK_ABIERTO) if abierto else (_JSON_CONFIG, _JSON_CONFIG_FALLBACK)
     )
-    response = generate_with_fallback(get_next_client(), prompt, config=config, fallback_config=fallback)
+    response = generate_with_fallback(
+        get_next_client(), prompt, config=config, fallback_config=fallback,
+        primary_model=MODELO_PRINCIPAL, fallback_model=MODELO_RESPALDO,
+    )
     finish_reason = str(response.candidates[0].finish_reason) if response.candidates else None
     logger.info("Extracción de bloque: %d chars, finish_reason=%s", len(response.text), finish_reason)
     if finish_reason and "MAX_TOKENS" in finish_reason:
