@@ -311,6 +311,24 @@ def _llamar_gemini(contenido: str) -> str:
     return response.text
 
 
+def _columnas_por_rol(columnas: list) -> dict:
+    """role -> how to recognize it. A repeated role (one marca/precio pair per provider, as in a
+    document with providers in columns) joins its descriptions in reading order."""
+    por_rol: dict = {}
+    for columna in columnas:
+        if not isinstance(columna, dict):
+            continue
+        rol, como = columna.get("rol"), columna.get("como_reconocerla")
+        if not isinstance(rol, str) or not rol.strip():
+            raise AnalisisEstructuraError(f"rol de columna vacío o inválido en el perfil: {rol!r}")
+        if rol in por_rol and isinstance(como, str) and isinstance(por_rol[rol], str):
+            if como not in por_rol[rol].split(" | "):
+                por_rol[rol] = f"{por_rol[rol]} | {como}"
+        else:
+            por_rol.setdefault(rol, como)
+    return por_rol
+
+
 def _perfil_desde_respuesta(texto: str) -> PerfilEstructura:
     try:
         datos = json.loads(texto)
@@ -320,13 +338,7 @@ def _perfil_desde_respuesta(texto: str) -> PerfilEstructura:
         raise AnalisisEstructuraError(f"el perfil debe ser un objeto JSON, llegó {type(datos).__name__}")
     columnas = datos.get("columnas")
     if isinstance(columnas, list):
-        roles = [c.get("rol") if isinstance(c, dict) else None for c in columnas]
-        repetidos = sorted({r for r in roles if roles.count(r) > 1}, key=str)
-        if repetidos:
-            raise AnalisisEstructuraError(f"roles de columna repetidos en el perfil: {repetidos}")
-        datos["columnas"] = {
-            c.get("rol"): c.get("como_reconocerla") for c in columnas if isinstance(c, dict)
-        }
+        datos["columnas"] = _columnas_por_rol(columnas)
     try:
         return PerfilEstructura.model_validate(datos)
     except ValidationError as exc:

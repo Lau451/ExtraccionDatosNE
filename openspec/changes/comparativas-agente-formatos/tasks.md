@@ -264,6 +264,14 @@
          `AnalisisEstructuraError: roles de columna repetidos` (`['marca', 'precio_unitario']` y
          `['otro']`); el analizador rechaza cualquier perfil con un rol repetido, y en 93-458-011 hay
          un par marca/precio por proveedor.
+- [x] 1.13 Test + `analizador.py`: un rol de columna repetido en la respuesta (un par marca/precio por
+       proveedor) deja de ser error; las descripciones de ese rol se unen en una sola entrada de
+       `columnas`. Sigue siendo error un `rol` vacío o que no es texto.
+- [x] 1.14 Test + `extractor.py`: con `numeracion_reinicia_por_seccion`, el renglón lleva la sección
+       ("1-1") solo si el documento termina con más de una sección; con una sola sale como está ("1").
+- [ ] 1.15 Correcciones del extractor para proveedores (066-2026 MED, nov_26, LIC PRIV 12-26, PEDIDO 725),
+       la primera tabla de Medicamentos JUNIO y adjudicaciones (F-LPR-034-26), a definir con la medición
+       de 1.13 y 1.14.
 
 ## Etapa 2 — Validación y reproceso
 

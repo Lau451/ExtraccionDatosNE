@@ -451,6 +451,15 @@ def test_union_with_restarting_numbering_opens_a_section_when_a_number_repeats()
 
 def test_union_with_restarting_numbering_labels_the_first_section_too():
     perfil = _perfil(reinicia=True)
-    resultados = [_res(0, _o("01", "Beta SRL"), _o("3.1", "Beta SRL"))]
+    resultados = [_res(0, _o("01", "Beta SRL"), _o("3.1", "Beta SRL"), _o("1", "Beta SRL", "9.00"))]
 
-    assert [o.renglon for o in ex.unir_resultados(resultados, [_bloque(0)], perfil)] == ["1-1", "1-3.1"]
+    assert [o.renglon for o in ex.unir_resultados(resultados, [_bloque(0)], perfil)] == ["1-1", "1-3.1", "2-1"]
+
+
+def test_union_with_restarting_numbering_but_a_single_section_keeps_plain_renglones():
+    # Pliego 461-2026: the analyzer said numbering restarts, the document has one section.
+    perfil = _perfil(reinicia=True)
+    bloques = [_bloque(0, hoja="Hoja1"), _bloque(1, hoja="Hoja1")]
+    resultados = [_res(0, _o("01", "Beta SRL"), _o("2", "Beta SRL")), _res(1, _o("3.1", "Beta SRL"))]
+
+    assert [o.renglon for o in ex.unir_resultados(resultados, bloques, perfil)] == ["1", "2", "3.1"]

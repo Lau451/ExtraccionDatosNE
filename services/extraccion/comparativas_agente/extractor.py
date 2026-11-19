@@ -29,9 +29,9 @@ Sections (perfil.numeracion_reinicia_por_seccion): the key includes the section.
 changes with the sheet and, in reading order, when an item number already seen in the current
 section comes back (not the renglon still open, which continues across a block boundary).
 Limits: a restart is noticed only when a number repeats, and a renglon the model repeats out of
-order also opens a section. The output renglon is "<section>-<number>", with the 1-based section
-ordinal ("1-1", "2-1"), for every renglon of such a document, so the CSV never merges two
-sections' "1". The ordinal, not the sheet name: a section opened by a repeated number has none.
+order also opens a section. When the document ends with more than one section, the output
+renglon is "<section>-<number>", with the 1-based section ordinal ("1-1", "2-1"), for every
+renglon, so the CSV never merges two sections' "1"; with a single section it stays plain ("1"). The ordinal, not the sheet name: a section opened by a repeated number has none.
 """
 
 from __future__ import annotations
@@ -398,6 +398,7 @@ def unir_resultados(
     reinicia = perfil.numeracion_reinicia_por_seccion
 
     unidas: list[OfertaExtraida] = []
+    secciones: list[int] = []
     primer_bloque: dict[tuple[int, str, str], int] = {}
     seccion, hoja_actual, abierto, vistos = 0, None, None, set()
     for resultado in sorted(resultados, key=lambda r: r.bloque):
@@ -419,11 +420,13 @@ def unir_resultados(
             if primer_bloque.setdefault(clave, resultado.bloque) != resultado.bloque:
                 descartadas += 1
                 continue
-            etiqueta = f"{seccion + 1}-{renglon}" if reinicia else renglon
-            unidas.append(oferta.model_copy(update={"renglon": etiqueta, "proveedor": proveedor}))
+            unidas.append(oferta.model_copy(update={"renglon": renglon, "proveedor": proveedor}))
+            secciones.append(seccion)
         if descartadas:
             logger.info(
                 "Bloque %d: %d ofertas ya leídas en un bloque anterior (mismo renglón y proveedor)",
                 resultado.bloque, descartadas,
             )
+    if reinicia and any(secciones):
+        return [o.model_copy(update={"renglon": f"{s + 1}-{o.renglon}"}) for o, s in zip(unidas, secciones)]
     return unidas

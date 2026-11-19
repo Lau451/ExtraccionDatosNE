@@ -179,14 +179,35 @@ def test_prompt_pide_solo_estructura_sin_precios():
     json.dumps({**PERFIL_JSON, "layout": "desconocido"}),
     json.dumps({**PERFIL_JSON, "confianza": 1.5}),
     json.dumps({k: v for k, v in PERFIL_JSON.items() if k != "proveedores"}),
-    json.dumps({**PERFIL_JSON, "columnas": [{"rol": "marca", "como_reconocerla": "a"},
-                                             {"rol": "marca", "como_reconocerla": "b"}]}),
+    json.dumps({**PERFIL_JSON, "columnas": [{"rol": "", "como_reconocerla": "a"}]}),
+    json.dumps({**PERFIL_JSON, "columnas": [{"rol": 3, "como_reconocerla": "a"}]}),
     json.dumps([PERFIL_JSON]),
 ])
 def test_respuesta_invalida_es_error_del_analizador_sin_reintentar(gemini, texto):
     gemini.return_value = _respuesta(texto)
     with pytest.raises(an.AnalisisEstructuraError):
         an.analizar_estructura(_paginas("texto"))
+    assert gemini.call_count == 1
+
+
+def test_rol_repetido_une_sus_descripciones_en_una_entrada(gemini):
+    # COMP 93-458-011: one marca/precio pair per provider, so the model repeats both roles.
+    columnas = [
+        {"rol": "renglon", "como_reconocerla": "columna Item"},
+        {"rol": "marca", "como_reconocerla": "Marca bajo ALFA"},
+        {"rol": "precio_unitario", "como_reconocerla": "P.Unit bajo ALFA"},
+        {"rol": "marca", "como_reconocerla": "Marca bajo BETA"},
+        {"rol": "precio_unitario", "como_reconocerla": "P.Unit bajo BETA"},
+    ]
+    gemini.return_value = _respuesta(json.dumps({**PERFIL_JSON, "columnas": columnas}))
+
+    perfil = an.analizar_estructura(_paginas("texto")).perfil
+
+    assert perfil.columnas == {
+        "renglon": "columna Item",
+        "marca": "Marca bajo ALFA | Marca bajo BETA",
+        "precio_unitario": "P.Unit bajo ALFA | P.Unit bajo BETA",
+    }
     assert gemini.call_count == 1
 
 
