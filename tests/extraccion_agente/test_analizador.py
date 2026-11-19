@@ -174,6 +174,16 @@ def test_prompt_pide_solo_estructura_sin_precios():
     assert "do not transcribe prices" in an._PROMPT_ANALISIS.lower()
 
 
+def test_prompt_pide_proveedores_por_nombre_propio_y_en_orden():
+    # 066-2026 MED ("OFERENTE Nº 1" over the name), PEDIDO 725 (unnamed columns), nov_26 (vendor ids).
+    prompt = an._PROMPT_ANALISIS
+    assert "OFERENTE Nº 3" in prompt
+    assert 'give "" for it, keeping its position' in prompt
+    assert "one entry per provider column or block, in order" in prompt
+    assert "vendor" in prompt and "list those codes" in prompt
+    assert "A brand, a laboratory or a note is never a provider" in prompt
+
+
 @pytest.mark.parametrize("texto", [
     "{no es json",
     json.dumps({**PERFIL_JSON, "layout": "desconocido"}),

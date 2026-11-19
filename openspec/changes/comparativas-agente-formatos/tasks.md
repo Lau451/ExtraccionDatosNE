@@ -273,8 +273,31 @@
        COMP 93-458-011 sin salida -> 59/59 (marcas 72.9%), Medicamentos JUNIO 0 -> 1636/1645,
        Pliego 461 0 -> 79/79, PlanillaPreAdj sin salida -> 62/660 (etapa 0: 429/660; el modelo
        arranca en el renglón 4 con otros proveedores y sin marcas).
-- [ ] 1.15 Correcciones del extractor para proveedores (066-2026 MED, nov_26, LIC PRIV 12-26, PEDIDO 725),
-       PlanillaPreAdj y adjudicaciones (F-LPR-034-26), a definir mirando el Markdown de cada uno.
+- [x] 1.15 Test + `analizador.py`: el prompt pide la lista de proveedores con el nombre propio (no la
+       etiqueta genérica "OFERENTE Nº N" cuando el nombre está debajo), una entrada por columna o bloque
+       en orden, `""` para una columna sin nombre, el código cuando el proveedor es solo un número de
+       vendedor, y nunca una marca o una nota.
+       Diagnóstico (perfiles reales, una llamada al analizador por documento): 066-2026 MED da
+       `["OFERENTE Nº 1", ...]` aunque los nombres están en la fila de abajo; PEDIDO 725 da `["NUEVA ERA"]`
+       (la única columna con nombre, todas las ofertas caen en ella); nov_26 da marcas
+       (`["mircosul", "ROSPAW", ...]`) y el rol `proveedor` en `Observacion`, cuando el proveedor es `IDVen`.
+       Medición (`linea_base/20261119-094506`): PEDIDO 725 18 -> 160/160. 066-2026 MED sigue en 0/142: la
+       hoja tiene 1.156.751 caracteres por el relleno de las celdas Markdown, y la fila con los nombres
+       no entra en la muestra (1.15b). nov_26 sale sin ofertas: el perfil trae 0 proveedores y el
+       extractor descarta las 1085 por fuera de lista (antes 0/992 correctas también; 1.17).
+- [ ] 1.15b Test + `analizador.py`: la muestra colapsa los espacios de relleno de las celdas Markdown
+       antes de recortar, para que una hoja ancha muestre sus filas de encabezado completas.
+- [~] 1.16 Marca de PlanillaPreAdj: viene como "Observaciones : X" dentro de la descripción, sin columna
+       propia; el post-proceso decide por el nombre del rol (`_hay_columna_de_marca`) y deja todo en
+       `sin marca`. **Decisión del usuario (2026-11-19): queda estricto**, la marca sale solo de una columna
+       Marca/Laboratorio/Observaciones; no se cambia nada. Sigue abierto que falta el 80% de sus
+       ofertas (causa sin ver), se mira en la corrida completa.
+- [ ] 1.17 nov_26 con proveedores por código: la lista cerrada sale de una muestra y el extractor descarta
+       los índices fuera de la lista; con muchos vendedores falta una lista abierta (cambia la salida
+       compacta por índice de 0.6). Medir después de 1.15.
+- [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
+       no tienen número de renglón y `bloques` las pega al último renglón abierto.
+- [ ] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0).
 
 ## Etapa 2 — Validación y reproceso
 

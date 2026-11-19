@@ -276,7 +276,12 @@ offer with the provider in a cell), bloque_por_proveedor (one section per provid
 - columnas: one entry per column role (renglon, descripcion, cantidad, precio_unitario, \
 precio_total, marca, or another role if needed), with how to recognize that column.
 - ubicacion_marca and ubicacion_proveedor: where the brand and the provider name are found.
-- proveedores: every provider name, exactly as written. no_cotiza: texts meaning "does not quote".
+- proveedores: one entry per provider column or block, in order, with each name exactly as written. \
+Use the provider's own name: when a header has a generic label ("OFERENTE Nº 3", "Proveedor 3", \
+"Oferta 3") and the name in another header row, give the name. When a provider column has no name \
+at all, give "" for it, keeping its position. When the provider is only a code or number (a vendor \
+id column), list those codes. A brand, a laboratory or a note is never a provider.
+- no_cotiza: texts meaning "does not quote".
 - encabezados_repetidos, tablas_partidas_entre_paginas, numeracion_reinicia_por_seccion.
 - ambiguedades: anything unclear about the structure. confianza: 0 to 1."""
 
