@@ -239,7 +239,31 @@
        Falta: validadores y reproceso (etapa 2), memoria (etapa 3), persistir la traza (2.5), resultados
        parciales por chunk en Supabase (`guardar_chunk`) y la copia del Markdown (`_guardar_docling_output`) en el
        flujo del agente, y `NoProvidersDetectedError` (sin proveedores falla por falta de ofertas incluidas).
-- [ ] 1.12 Medición contra la etapa 0.
+- [x] 1.12 Medición contra la etapa 0.
+       Corrida `linea_base/20261119-083653` con `COMPARATIVAS_AGENTE=on` (21 archivos, 19 con salida,
+       43 min). Etapa 0 = `20261118-084327` con el reproceso `20261118-091901`. Sobre los 17 documentos
+       con salida en ambas: renglones 2074 -> 1932 de 2251, ofertas 7828 -> 8352 de 12879
+       (60.8% -> 64.8%), marcas 81.3% -> 85.8%, faltan 4656 -> 3927, inventadas 1313 -> 2699,
+       precio 395 -> 600; top 3 3613 -> 3930. Total de la corrida (19 docs): ofertas 62.0%, marcas 86.3%.
+       **La etapa 1 no se acepta todavía**: mejora el total pero empeoran documentos.
+       Mejoran Descartables (18 -> 1586 de 1666), 06-26 FARMACIA (144 -> 472), ANAULA (1495 -> 1582)
+       y salen c10150 (311/311, antes sin salida) y F-LPR-034-26 (antes sin salida, 0/64).
+       Empeoran, con causa leída en el CSV:
+       - Pliego 461-2026 (78 -> 0 de 79) y Medicamentos JUNIO (17 -> 0): el analizador marca
+         `numeracion_reinicia_por_seccion` y los renglones salen "1-1"; en 461 proveedor, marca y
+         precio coinciden, solo falla el renglón. En JUNIO además lee otra columna como precio (800000).
+       - 066-2026 MED (142 -> 0): proveedores como "OFERENTE Nº 10" en vez del nombre de la leyenda.
+       - medicamentos_nov_26 (638 -> 0): toma la marca como proveedor ("mircosul") en vez del número
+         de proveedor ("Proveedor 9").
+       - LIC PRIV 12-26 (64 -> 5) y PEDIDO 725 (80 -> 18): proveedores cruzados con marca y precio
+         entre columnas; nombres recortados ("Drog Centenar").
+       - F-LPR-034-26: un adjudicado por renglón, pero con otro proveedor y otro precio (166315 contra 18.23).
+       - CP 30-26 (963 -> 750), PRECIOS LIC 05 (1470 -> 1318), Faltas Ocasa (123 -> 81): menos
+         renglones recuperados o precio distinto.
+       - COMP 93-458-011 (59/59) y PlanillaPreAdj (429/660) quedan sin salida:
+         `AnalisisEstructuraError: roles de columna repetidos` (`['marca', 'precio_unitario']` y
+         `['otro']`); el analizador rechaza cualquier perfil con un rol repetido, y en 93-458-011 hay
+         un par marca/precio por proveedor.
 
 ## Etapa 2 — Validación y reproceso
 
