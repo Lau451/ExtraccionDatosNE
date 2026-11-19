@@ -7,6 +7,7 @@ Fragments and profiles are built directly: no files, no Gemini.
 
 import pytest
 
+from services.extraccion.comparativas_agente import bloques as modulo_bloques
 from services.extraccion.comparativas_agente.bloques import (
     MAX_CARACTERES_CONTEXTO,
     MAX_OFERTAS_POR_BLOQUE,
@@ -376,6 +377,123 @@ def test_numbering_restarting_by_section_is_kept_as_written():
     assert _renglones(bloques) == [("1", "2"), ("1", "2")]
     # Text between sections stays with the preceding renglon.
     assert "Seccion B" in bloques[0].texto
+
+
+# ---------------------------------------------------------------------------
+# Labeled renglon rows of one cell (task 1.24, COMPARA CP 30-26)
+# ---------------------------------------------------------------------------
+
+_ITEM = r"Item: - (\d+) -"
+
+
+def _encabezado_de_pagina(numero: int) -> str:
+    """The page header tables of CP 30-26: municipal title and the column header, no rows."""
+    titulo = _tabla(["Municipalidad de Chascomus", "", f"Hoja: {numero} de 3 Fecha: 21/05/2026"],
+                    ["Tipo Concurso de precios", "N°/Año 30/2026", "Hora 09:30"])
+    columnas = _tabla(["Alt", "Proveedor", "Detalle", "U.Medida", "Cantidad", "Precio", "Costo Total", "E.T."])
+    return titulo + "\n\n" + columnas + "\n\n"
+
+
+def _item(numero: int) -> str:
+    return f"Item: - {numero} - AGUJA {numero} PRESENTACION POR UNIDAD Cantidad: 3,500.000 - Costo Estimado: 55.755,00"
+
+
+def _oferta(codigo: int, proveedor: str, precio: str) -> str:
+    return f"{codigo} {proveedor} AGUJA UNIDAD 3,500.000 {precio} 54.460,00 C. QUIRURGICO--CORONET"
+
+
+def _documento_de_items() -> list[Fragmento]:
+    """Three pages as pdfplumber reads CP 30-26: every table has one column; the renglon row
+    lands in the markdown header position, alone (item 1) or after the last provider of the
+    previous renglon merged into the same cell (item 2), or among the rows (item 3)."""
+    pagina1 = _encabezado_de_pagina(1) + _tabla([_item(1)], [_oferta(4853, "SEISEME SA", "15,56000")])
+    pagina2 = _encabezado_de_pagina(2) + _tabla(
+        [_oferta(3277, "NUEVA ERA ROSARIO SRL", "16,00000") + " " + _item(2)],
+        [_oferta(3017, "DROGUERIA CUENCA SRL", "14,80000")],
+        [_item(3)],
+        [_oferta(4031, "PROPATO HNOS SAIC", "16,20000")],
+    )
+    pagina3 = _encabezado_de_pagina(3) + _tabla([_oferta(2982, "PROVIMED LA PLATA SRL", "18,00000")])
+    return [_pagina(1, pagina1), _pagina(2, pagina2), _pagina(3, pagina3)]
+
+
+def test_labeled_pattern_opens_renglones_in_single_cell_rows_keyed_by_item_number():
+    bloques = cortar_en_bloques(_documento_de_items(), _perfil(_ITEM, layout="proveedores_en_filas"),
+                                max_ofertas_por_bloque=1)
+
+    assert [(b.renglon_desde, b.renglon_hasta, b.paginas) for b in bloques] == [
+        ("1", "1", (1, 2)), ("2", "2", (2, 2)), ("3", "3", (2, 3)),
+    ]
+    # The provider merged before "Item: - 2 -" is the last offer of renglon 1.
+    assert "SEISEME SA" in bloques[0].texto and "NUEVA ERA ROSARIO SRL" in bloques[0].texto
+    assert "Item: - 2 -" not in bloques[0].texto
+    assert bloques[1].texto.splitlines()[0] == _fila(_item(2))
+    assert "DROGUERIA CUENCA SRL" in bloques[1].texto and "PROPATO" not in bloques[1].texto
+    assert "PROPATO HNOS SAIC" in bloques[2].texto and "PROVIMED LA PLATA SRL" in bloques[2].texto
+
+
+def test_block_of_labeled_renglones_splits_again_by_item_number():
+    perfil = _perfil(_ITEM, layout="proveedores_en_filas")
+    bloque = _bloque_de(*_documento_de_items(), perfil=perfil)
+
+    assert _renglones([bloque]) == [("1", "3")]
+    assert _renglones(dividir_bloque(bloque, perfil)) == [("1", "1"), ("2", "3")]
+
+
+def test_unlabeled_pattern_never_opens_a_renglon_inside_a_cell():
+    # "^\d+$" and "\d+" only match a cell from its start: a number inside a one-cell row
+    # (a page title, a merged description) is not a renglon.
+    pagina1 = _tabla(ENCABEZADO, ["1", "A", "1,00", "", ""])
+    pagina2 = _tabla(["Hoja 2 de 3"], ["Paracetamol 500 mg 20 comprimidos"]) + "\n\n" + _tabla(ENCABEZADO, ["2", "B", "1,00", "", ""])
+    for patron in (r"^\d+$", r"\d+"):
+        bloques = cortar_en_bloques([_pagina(1, pagina1), _pagina(2, pagina2)], _perfil(patron), max_ofertas_por_bloque=1)
+
+        assert _renglones(bloques) == [("1", "1"), ("2", "2")]
+        assert "Hoja 2 de 3" in bloques[0].texto and "Paracetamol 500 mg 20 comprimidos" in bloques[0].texto
+
+
+# ---------------------------------------------------------------------------
+# Character cap (task 1.24)
+# ---------------------------------------------------------------------------
+
+
+def _tabla_larga(cantidad: int, largo: int) -> str:
+    return _tabla(ENCABEZADO, *[[str(n), f"Producto {n} " + "x" * largo, "1,00", "", ""] for n in range(1, cantidad + 1)])
+
+
+def test_blocks_close_before_exceeding_the_character_cap():
+    bloques = cortar_en_bloques([_pagina(1, _tabla_larga(10, 980))], _perfil(), max_ofertas_por_bloque=10_000,
+                                max_caracteres_por_bloque=3_000)
+
+    # Each row is ~1,020 characters: two renglones per block.
+    assert _renglones(bloques) == [("1", "2"), ("3", "4"), ("5", "6"), ("7", "8"), ("9", "10")]
+    assert all(len(b.texto) <= 3_000 for b in bloques)
+    assert [n.strip() for n in _numeros_en_bloques(bloques)] == [str(n) for n in range(1, 11)]
+
+
+def test_renglon_larger_than_the_character_cap_forms_its_own_block():
+    tabla = _tabla(ENCABEZADO, ["1", "A", "1,00", "", ""], ["2", "B " + "x" * 5_000, "1,00", "", ""],
+                   ["", "marca " + "y" * 5_000, "", "", ""], ["3", "C", "1,00", "", ""])
+    bloques = cortar_en_bloques([_pagina(1, tabla)], _perfil(), max_ofertas_por_bloque=10_000,
+                                max_caracteres_por_bloque=3_000)
+
+    # Renglon 2 is never cut: its two rows stay together in a block over the cap.
+    assert _renglones(bloques) == [("1", "1"), ("2", "2"), ("3", "3")]
+    assert len(bloques[1].texto) > 3_000 and len(bloques[1].texto.splitlines()) == 2
+
+
+def test_default_character_cap_is_used_when_not_given():
+    tope = modulo_bloques.MAX_CARACTERES_POR_BLOQUE
+    bloques = cortar_en_bloques([_pagina(1, _tabla_larga(2 * tope // 1_000, 980))], _perfil(), max_ofertas_por_bloque=10_000)
+
+    assert len(bloques) > 1
+    assert all(len(b.texto) <= tope for b in bloques)
+
+
+@pytest.mark.parametrize("limite", [0, -1])
+def test_character_cap_must_be_positive(limite):
+    with pytest.raises(ValueError):
+        cortar_en_bloques([_pagina(1, _tabla_de(1))], _perfil(), max_caracteres_por_bloque=limite)
 
 
 def test_no_fragments_gives_no_blocks():

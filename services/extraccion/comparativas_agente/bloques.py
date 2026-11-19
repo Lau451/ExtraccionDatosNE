@@ -13,6 +13,14 @@ Rules:
   a table is its leftmost column where some row matches, so a quantity or price further right
   never opens a renglon. Text lines open renglones only when no table row does (documents
   without tables): in a document with tables, text is titles and notes.
+- A renglon's key is the profile regex's first group when it has one ("Item: - (\\d+) -" keys
+  "Item: - 12 - ..." as "12"), else the matched text as written.
+- Labeled renglon rows of one cell (task 1.24, COMPARA CP 30-26: "| Item: - 1 - UTILES ... |"):
+  when the profile regex starts with a label (a letter, not anchored), a one-cell row opens a
+  renglon where the label appears, even after other text: pdfplumber merges the last provider
+  row of the previous renglon into the same cell. The text before the label stays with the
+  previous renglon as a row of its own. A cell matches only from its start in any other case
+  ("^\\d+$", "\\d+", a row of several cells), so a number inside a title is never a renglon.
 - Everything from one renglon start to the next (continuation rows, provider rows, brand
   second lines, notes, rows at the top of the next page) stays in that renglon; consecutive
   starts with the same number (provider rows repeating it) are the same renglon.
@@ -21,16 +29,17 @@ Rules:
   in texto. A header row that is really data (pdfplumber's continuation pages have no header,
   so their first row lands there) goes back to the rows and the table continues. Text before the first
   renglon of a sheet also goes in contexto. Text-only content is never dropped.
-- Blocks are sized by expected offers (max_ofertas_por_bloque), never mix Excel sheets nor
-  tables with different headers, and a renglon larger than the limit is a block on its own
-  (splitting it on truncation is the extractor's job, design 3.5).
+- Blocks are sized by expected offers (max_ofertas_por_bloque) and by the characters of their
+  texto (max_caracteres_por_bloque, task 1.24), never mix Excel sheets nor tables with different
+  headers, and a renglon larger than either limit is a block on its own (splitting it on
+  truncation is the extractor's job, design 3.5).
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Callable, Optional
+from typing import TYPE_CHECKING, Optional
 
 from .modelos import Bloque, PerfilEstructura
 
@@ -42,6 +51,10 @@ if TYPE_CHECKING:
 # tokens with its share of the renglon wrapper; 400 offers are ~16k tokens, a quarter of the
 # budget, leaving room for long brands and notes, thinking tokens (PA-4) and estimate errors.
 MAX_OFERTAS_POR_BLOQUE = 400
+# A safety net for when the offer estimate misses (task 1.24: CP 30-26 came out as one block of
+# 301,600 characters). A provider row is ~80-100 characters, so 400 of them are ~40k characters
+# (~10k input tokens); the cut stays between renglones, never inside one.
+MAX_CARACTERES_POR_BLOQUE = 40_000
 # contexto is repeated in every block: ~1k tokens at most of input per call.
 MAX_CARACTERES_CONTEXTO = 4_000
 _OMITIDO = "\n[...]\n"
@@ -92,6 +105,10 @@ class _Seccion:
 def _es_fila(linea: str) -> bool:
     limpia = linea.strip()
     return len(limpia) > 1 and limpia.startswith("|") and limpia.endswith("|")
+
+
+def _fila_de(celda: str) -> str:
+    return f"| {celda} |"
 
 
 def _celdas(linea: str) -> list[str]:
@@ -166,10 +183,8 @@ def _sin_encabezado_falso(
     como_dato = _Tabla(None, [fila, *tabla.filas])
     if _parece_dato(celdas, activo):
         return como_dato
-    if not en_texto:
-        columna = _columna_de_renglon(inicio, como_dato)
-        if columna is not None and columna < len(celdas) and celdas[columna] and inicio(celdas[columna]):
-            return como_dato
+    if not en_texto and _corte(inicio, celdas, _columna_de_renglon(inicio, como_dato)):
+        return como_dato
     return tabla
 
 
@@ -177,14 +192,51 @@ def _sin_encabezado_falso(
 # Renglon starts
 # ---------------------------------------------------------------------------
 
-_Inicio = Callable[[str], Optional[str]]   # cell or line -> matched text, or None
+class _Inicio:
+    """How a renglon starts: called with a cell or line, the renglon's key when it starts there.
+    buscar also finds a labeled start inside a one-cell row (see the module rules)."""
+
+    def __init__(self, regex: re.Pattern, *, etiquetado: bool = False, por_grupo: bool = False) -> None:
+        self._regex = regex
+        self._etiquetado = etiquetado
+        self._por_grupo = por_grupo
+
+    def _clave(self, coincidencia: re.Match) -> Optional[str]:
+        if self._por_grupo and self._regex.groups and coincidencia.group(1):
+            return coincidencia.group(1).strip() or None
+        return coincidencia.group(0).strip() or None
+
+    def __call__(self, texto: str) -> Optional[str]:
+        coincidencia = self._regex.match(texto)
+        return self._clave(coincidencia) if coincidencia else None
+
+    def buscar(self, texto: str) -> Optional[tuple[int, str]]:
+        """(where the renglon starts in texto, its key)."""
+        if not self._etiquetado:
+            clave = self(texto)
+            return (0, clave) if clave else None
+        for coincidencia in self._regex.finditer(texto):
+            clave = self._clave(coincidencia)
+            if clave:
+                return coincidencia.start(), clave
+        return None
 
 
-def _con_regex(regex: re.Pattern) -> _Inicio:
-    def inicio(texto: str) -> Optional[str]:
-        coincidencia = regex.match(texto)
-        return (coincidencia.group(0).strip() or None) if coincidencia else None
-    return inicio
+def _es_etiquetado(patron: str) -> bool:
+    """The pattern starts with a literal label ("Item: - (\\d+) -", "Rengl[oó]n \\d+"), not with an
+    anchor, a digit class or a group."""
+    return bool(re.match(r"[^\W\d_]", patron))
+
+
+def _corte(inicio: _Inicio, celdas: list[str], columna: Optional[int]) -> Optional[tuple[int, str]]:
+    """(where the renglon starts in the renglon cell, its key), or None when the row does not
+    open one. Only a one-cell row is searched inside (labeled patterns)."""
+    if columna is None or columna >= len(celdas) or not celdas[columna]:
+        return None
+    if len(celdas) == 1:
+        return inicio.buscar(celdas[0])
+    clave = inicio(celdas[columna])
+    return (0, clave) if clave else None
 
 
 def _inicio_en_linea(inicio: _Inicio, linea: str) -> Optional[str]:
@@ -201,7 +253,7 @@ def _columna_de_renglon(inicio: _Inicio, tabla: _Tabla) -> Optional[int]:
     filas = [_celdas(f) for f in tabla.filas]
     ancho = max((len(c) for c in filas), default=0)
     for columna in range(ancho):
-        if any(columna < len(c) and c[columna] and inicio(c[columna]) for c in filas):
+        if any(_corte(inicio, c, columna) for c in filas):
             return columna
     return None
 
@@ -216,10 +268,12 @@ def _elegir_inicio(patron: str, segmentos: list[str | _Tabla]) -> tuple[_Inicio,
     """(how a renglon starts, whether text lines are the renglones)."""
     candidatos: list[_Inicio] = []
     try:
-        candidatos.append(_con_regex(re.compile(patron, re.IGNORECASE)))
+        regex = re.compile(patron, re.IGNORECASE)
     except re.error:
         pass
-    candidatos.append(_con_regex(_RE_NUMERO_ITEM))
+    else:
+        candidatos.append(_Inicio(regex, etiquetado=_es_etiquetado(patron), por_grupo=True))
+    candidatos.append(_Inicio(_RE_NUMERO_ITEM))
     for en_texto in (False, True):
         for inicio in candidatos:
             if _hay_inicios(inicio, segmentos, en_texto):
@@ -281,12 +335,16 @@ def _recorrer(fragmentos: list[Fragmento], perfil: PerfilEstructura) -> list[_Se
                     agregar(list(segmento.encabezado), paginas)
             for fila in segmento.filas:
                 celdas = _celdas(fila)
-                valor = celdas[columna] if columna is not None and columna < len(celdas) else ""
-                clave = valor if valor and inicio(valor) else None
-                if clave:
-                    abrir(clave, columna, fila, paginas, celdas)
-                else:
+                corte = _corte(inicio, celdas, columna)
+                if corte is None:
                     agregar([fila], paginas, celdas)
+                    continue
+                posicion, clave = corte
+                if posicion > 0:   # a one-cell row: the text before the label is the previous renglon's
+                    previo, resto = celdas[0][:posicion].rstrip(), celdas[0][posicion:]
+                    agregar([_fila_de(previo)], paginas, [previo])
+                    fila, celdas = _fila_de(resto), [resto]
+                abrir(clave, columna, fila, paginas, celdas)
     return secciones
 
 
@@ -351,10 +409,13 @@ def cortar_en_bloques(
     fragmentos: list[Fragmento],
     perfil: PerfilEstructura,
     max_ofertas_por_bloque: int = MAX_OFERTAS_POR_BLOQUE,
+    max_caracteres_por_bloque: int = MAX_CARACTERES_POR_BLOQUE,
 ) -> list[Bloque]:
     """Blocks of whole renglones, in document order, each with its contexto."""
     if max_ofertas_por_bloque < 1:
         raise ValueError(f"max_ofertas_por_bloque debe ser positivo: {max_ofertas_por_bloque}")
+    if max_caracteres_por_bloque < 1:
+        raise ValueError(f"max_caracteres_por_bloque debe ser positivo: {max_caracteres_por_bloque}")
 
     bloques: list[Bloque] = []
 
@@ -381,13 +442,16 @@ def cortar_en_bloques(
                 ))
             continue
         grupo: list[_Renglon] = []
-        ofertas = 0
+        ofertas = caracteres = 0
         for renglon in seccion.renglones:
             esperadas = _ofertas_esperadas(renglon, perfil)
+            largo = len("\n".join(renglon.lineas))   # plus 1 for the "\n" joining it to the group
             otra_tabla = grupo and _clave_encabezado(renglon.encabezado) != _clave_encabezado(grupo[0].encabezado)
-            if grupo and (otra_tabla or ofertas + esperadas > max_ofertas_por_bloque):
+            excede = ofertas + esperadas > max_ofertas_por_bloque or caracteres + 1 + largo > max_caracteres_por_bloque
+            if grupo and (otra_tabla or excede):
                 emitir(grupo, seccion)
-                grupo, ofertas = [], 0
+                grupo, ofertas, caracteres = [], 0, 0
+            caracteres += largo + (1 if grupo else 0)
             grupo.append(renglon)
             ofertas += esperadas
         emitir(grupo, seccion)

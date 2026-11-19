@@ -363,13 +363,24 @@
        Siguen por debajo de la etapa 0: CP 30-26, PlanillaPreAdj, LIC PRIV 12-26 y Faltas Ocasa; diferencias
        de 1 a 7 ofertas en COMP 93-458-011, Comparativa (3), 05-26 y Muni Rivadavia (a confirmar en la
        corrida completa).
-- [ ] 1.24 Test + `bloques.py`: CP 30-26 (139 páginas, `proveedores_en_filas`, `patron_renglon` "Item: - (\d+) -",
+- [x] 1.24 Test + `bloques.py`: CP 30-26 (139 páginas, `proveedores_en_filas`, `patron_renglon` "Item: - (\d+) -",
        renglones en filas de una sola celda "| Item: - 1 - UTILES MENORES ... |") sale en UN solo bloque de
        301.600 caracteres con renglones "00..1"; el extractor lo parte por truncamiento y pierde 10 renglones
        (832/1066 contra 963 en la etapa 0). PlanillaPreAdj (118 páginas) también sale en un bloque de 133.584.
        Diagnosticar por qué el corte no abre los renglones y corregirlo; además ningún bloque debe pasar un
        tope de caracteres (cortar entre renglones, nunca dentro de uno). Evidencia sin Gemini en
        `%TEMP%/diag/<doc>/` (fragmentos.md, perfil.json, bloques.txt).
+       - Causa: el renglón vive en una fila de una sola celda y `patron_renglon` solo se probaba desde el
+         inicio de la celda; pdfplumber pega la última fila de proveedor del renglón anterior en la misma
+         celda ("| 3277 NUEVA ERA ... Item: - 2 - ... |"), así que esos renglones nunca abrían.
+       - Con un patrón etiquetado (empieza con una letra, sin ancla), una fila de una celda abre el renglón
+         donde aparece la etiqueta; el texto anterior queda como fila propia del renglón previo. "^\d+$",
+         "\d+" y las filas de varias celdas siguen probando solo desde el inicio. La clave del renglón es
+         el primer grupo del patrón del perfil ("Item: - 1 -" -> "1"); el respaldo `_RE_NUMERO_ITEM` no cambia.
+       - `max_caracteres_por_bloque` (por defecto `MAX_CARACTERES_POR_BLOQUE` = 40.000, ~400 filas de
+         proveedor): el bloque cierra antes de pasarlo; un renglón más grande va solo. PlanillaPreAdj puede
+         seguir mal por el aplanado de celdas de 1.19. Los archivos de `%TEMP%/diag/` ya no estaban:
+         pendiente de medir con la corrida.
 - [x] 1.25 Test + `extractor.py`/`prompt_builder.py`: proveedor fuera de la lista en modo índice. Faltas Ocasa
        (60 páginas, proveedores en columnas) tiene 18 proveedores en el esperado y el perfil lista 5 (los de la
        muestra): cada tabla trae su grupo de proveedores en el encabezado y el extractor descarta todo lo que no
