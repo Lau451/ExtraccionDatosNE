@@ -269,9 +269,12 @@
        `columnas`. Sigue siendo error un `rol` vacío o que no es texto.
 - [x] 1.14 Test + `extractor.py`: con `numeracion_reinicia_por_seccion`, el renglón lleva la sección
        ("1-1") solo si el documento termina con más de una sección; con una sola sale como está ("1").
+       Medición de 1.13 y 1.14 (commit `e402758`, corrida `linea_base/20261119-092902`, 4 docs):
+       COMP 93-458-011 sin salida -> 59/59 (marcas 72.9%), Medicamentos JUNIO 0 -> 1636/1645,
+       Pliego 461 0 -> 79/79, PlanillaPreAdj sin salida -> 62/660 (etapa 0: 429/660; el modelo
+       arranca en el renglón 4 con otros proveedores y sin marcas).
 - [ ] 1.15 Correcciones del extractor para proveedores (066-2026 MED, nov_26, LIC PRIV 12-26, PEDIDO 725),
-       la primera tabla de Medicamentos JUNIO y adjudicaciones (F-LPR-034-26), a definir con la medición
-       de 1.13 y 1.14.
+       PlanillaPreAdj y adjudicaciones (F-LPR-034-26), a definir mirando el Markdown de cada uno.
 
 ## Etapa 2 — Validación y reproceso
 
