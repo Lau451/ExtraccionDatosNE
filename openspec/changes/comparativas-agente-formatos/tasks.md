@@ -425,6 +425,13 @@
          prueba (`160916`) cayó al respaldo `gemini-3-flash-preview` en las 36 llamadas: no cuenta.
        - Con 3.8 flash (LOW) ningún documento queda por debajo de la etapa 0; tarda ~11 min contra ~6,5 de
          3-flash-preview en estos 5 documentos.
+       Corrida completa con 3.8 flash LOW (`linea_base/20261119-162906`, 21 archivos, 41 min, sin caídas al
+       respaldo): sobre los 19 documentos comunes con la etapa 0, ofertas 8316 -> 12684 de 13598 (61.2% ->
+       93.3%), inventadas 1413 -> 330, marcas 6622 -> 9692. Medicamentos JUNIO 17 -> 1639/1645, PRECIOS LIC 05
+       1475/1475, PEDIDO 725 159/160, FARMACIA 144 -> 1006/1037, Descartables 18 -> 1661/1666.
+       Siguen por debajo de la etapa 0: PlanillaPreAdj 429 -> 81/660 (1.19), Faltas Ocasa 123 -> 90/313,
+       066 MED 142 -> 139, Comparativa (3) 1727 -> 1720, Muni Rivadavia 258 -> 256. Nuevo: CP 30-26 queda
+       1065/1066 pero con marcas 0.9% (95% con 2.5 flash); F-LPR-034-26 sigue en 0/64 (1.19).
 - [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
 - [ ] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0). PlanillaPreAdj
