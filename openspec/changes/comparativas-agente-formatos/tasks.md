@@ -326,9 +326,12 @@
          una primera tabla que no es de ofertas ("1;Alquimia S.R.L.;sin marca;800000.00") abre una segunda
          sección. El analizador da `numeracion_reinicia_por_seccion` distinto en cada corrida (1.22).
        - Faltas Ocasa 123 -> 39, PlanillaPreAdj 429 -> 58, LIC PRIV 12-26 64 -> 5 (1.18).
-- [ ] 1.20 Test + `extractor.py`/`prompt_builder.py`: el modo abierto de 1.17 solo con la lista de proveedores
+- [x] 1.20 Test + `extractor.py`/`prompt_builder.py`: el modo abierto de 1.17 solo con la lista de proveedores
        del perfil vacía o hecha solo de códigos (todos números); con nombres en la lista, aunque el layout
        sea en filas, vuelve el índice de 0.6. Las reglas de nombres de 1.17 no cambian.
+       Hecho: `proveedor_abierto` = lista vacía (cualquier layout) o layout en filas con lista solo de códigos
+       (las entradas en blanco no cuentan; una lista solo de blancos no es de códigos). Con proveedores en
+       columnas y lista de códigos sigue el índice: los códigos de un encabezado son una lista cerrada.
 - [ ] 1.21 Test + `analizador.py`/`postproceso.py`/`orquestador.py`: si hay columna de marca se decide también
        por los encabezados de las tablas del documento (una celda de encabezado con Marca, Laboratorio u
        Observaciones), no solo por el rol que devuelve el modelo. Misma regla de 1.16 (solo columnas).

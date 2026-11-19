@@ -15,9 +15,10 @@ Later layers add, never replace: layer 1 always opens the prompt byte for byte. 
 block's contexto and texto, delimited. Layer 2 carries the document's provider list, which
 lives only in this document's prompt (design 4): the builder neither caches nor logs it.
 
-Provider mode (task 1.17): with providers in columns or blocks and a non-empty list, "p" indexes
-the numbered list of layer 2 (task 0.6). With layout proveedores_en_filas or an empty list
-(proveedor_abierto), the list cannot cover every vendor: layer 2 says MODO_PROVEEDOR_ABIERTO,
+Provider mode (tasks 1.17 and 1.20): with a non-empty list, "p" indexes the numbered list of
+layer 2 (task 0.6), whatever the layout. Only with an empty list, or with layout
+proveedores_en_filas and a list of vendor codes only (proveedor_abierto), the list cannot cover
+every vendor: layer 2 says MODO_PROVEEDOR_ABIERTO,
 shows the known names without numbers and the model writes "proveedor" as in the row
 (EJEMPLO_SALIDA_ABIERTO, the extractor's open response_schema) instead of "p".
 """
@@ -160,8 +161,14 @@ def estimar_tokens(texto: str) -> int:
 
 
 def proveedor_abierto(perfil: PerfilEstructura) -> bool:
-    """Open provider mode (module doc): providers in rows, or no provider list to index."""
-    return perfil.layout == "proveedores_en_filas" or not perfil.proveedores
+    """Open provider mode (module doc): no provider list to index, or providers in rows with a
+    list of vendor codes only (task 1.20: blank entries do not count, a list of only blanks is
+    no codes). Any name in the list keeps the index of task 0.6, also with rows."""
+    if not perfil.proveedores:
+        return True
+    nombres = [nombre.strip() for nombre in perfil.proveedores if nombre.strip()]
+    solo_codigos = bool(nombres) and all(nombre.isdigit() for nombre in nombres)
+    return perfil.layout == "proveedores_en_filas" and solo_codigos
 
 
 def construir_prompt(

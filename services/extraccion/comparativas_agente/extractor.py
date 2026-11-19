@@ -7,12 +7,12 @@ and renglon keeps only the item number. precio stays as written ("57*" keeps the
 of CO-6): the post-process normalizes it. A cell that is no offer (CO-1: no price, price 0 or a
 "no cotiza" text, read as the post-process reads it) is dropped and counted in the log.
 
-Open provider mode (prompt_builder.proveedor_abierto: layout proveedores_en_filas or an empty
-perfil.proveedores, task 1.17): the call uses RESPONSE_SCHEMA_ABIERTO, with "proveedor" as written
+Open provider mode (prompt_builder.proveedor_abierto: an empty perfil.proveedores, or layout
+proveedores_en_filas with a list of vendor codes only; tasks 1.17 and 1.20): the call uses RESPONSE_SCHEMA_ABIERTO, with "proveedor" as written
 instead of "p", and no offer is dropped as out of the list. A vendor code -> "Proveedor <code>";
 no name nor code -> "Sin proveedor N", numbered within each renglon in document order (the union
-renumbers them across blocks and never takes two of them for the same provider). With providers in
-columns and a list, "p" indexes it as in task 0.6.
+renumbers them across blocks and never takes two of them for the same provider). With any name in
+the list, whatever the layout, "p" indexes it as in task 0.6.
 
 - Truncation (MAX_TOKENS or invalid JSON): the block is split in halves (bloques.dividir_bloque,
   both keep contexto) recursively down to one renglon. A part that still truncates, or fails

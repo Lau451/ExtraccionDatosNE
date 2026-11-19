@@ -320,20 +320,33 @@ def test_block_contexto_and_texto_follow_the_layers_delimited():
 
 
 # ---------------------------------------------------------------------------
-# Open provider (task 1.17)
+# Open provider (tasks 1.17 and 1.20)
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("cambios, abierto", [
-    (dict(layout="proveedores_en_filas"), True),
+    # An empty list: open with any layout (1.17).
     (dict(layout="proveedores_en_filas", proveedores=[]), True),
     (dict(layout="proveedores_en_columnas", proveedores=[]), True),
+    (dict(layout="bloque_por_proveedor", proveedores=[]), True),
     (dict(layout="mixto", proveedores=[]), True),
+    # Rows with a list of vendor codes only (nov_26): open; "" entries do not count (1.20).
+    (dict(layout="proveedores_en_filas", proveedores=["9", "5455"]), True),
+    (dict(layout="proveedores_en_filas", proveedores=[" 9 ", "", "5455"]), True),
+    # Rows with any name in the list (CP 30-26): the index of 0.6 (1.20).
+    (dict(layout="proveedores_en_filas"), False),
+    (dict(layout="proveedores_en_filas", proveedores=["PROVIMED LA PLATA SRL"]), False),
+    (dict(layout="proveedores_en_filas", proveedores=["9", "PROVIMED LA PLATA SRL"]), False),
+    (dict(layout="proveedores_en_filas", proveedores=["2982 PROVIMED"]), False),
+    # A list of only "" is no codes: index, as 1.17 left it (1.20).
+    (dict(layout="proveedores_en_filas", proveedores=["", "  "]), False),
+    # Columns or blocks with a list: the index of 0.6, named or codes (1.17).
     (dict(layout="proveedores_en_columnas"), False),
+    (dict(layout="proveedores_en_columnas", proveedores=["9", "5455"]), False),
     (dict(layout="bloque_por_proveedor"), False),
     (dict(layout="mixto"), False),
 ])
-def test_open_provider_mode_applies_with_rows_or_an_empty_list(cambios, abierto):
+def test_open_provider_mode_applies_with_an_empty_list_or_rows_of_codes(cambios, abierto):
     perfil = _perfil(**cambios)
     capa = _seccion(pb.construir_prompt(perfil, _bloque()).texto, pb.TITULO_CAPA_2)
 
@@ -343,11 +356,21 @@ def test_open_provider_mode_applies_with_rows_or_an_empty_list(cambios, abierto)
 
 
 def test_open_mode_lists_known_providers_without_indices():
+    perfil = _perfil(layout="proveedores_en_filas", proveedores=["9", "", "5455"])
+    capa = _seccion(pb.construir_prompt(perfil, _bloque()).texto, pb.TITULO_CAPA_2)
+
+    assert "- 9\n" in capa and "- 5455\n" in capa
+    assert "0: 9" not in capa and "2: 5455" not in capa
+    assert json.dumps(pb.EJEMPLO_SALIDA_ABIERTO["renglones"][0]["ofertas"][0], ensure_ascii=False) in capa
+
+
+def test_row_layout_with_named_providers_numbers_the_list_for_p():
+    # CP 30-26: open mode wrote "2982 PROVIMED LA PLATA SRL" instead of the listed name (1.20).
     capa = _seccion(pb.construir_prompt(_perfil(layout="proveedores_en_filas"), _bloque()).texto, pb.TITULO_CAPA_2)
 
-    assert "- DROGUERIA ALFA" in capa and "- DROGUERIA GAMMA" in capa
-    assert "0: DROGUERIA ALFA" not in capa
-    assert json.dumps(pb.EJEMPLO_SALIDA_ABIERTO["renglones"][0]["ofertas"][0], ensure_ascii=False) in capa
+    assert 'PROVIDERS (use the number as "p"):' in capa
+    assert "0: DROGUERIA ALFA" in capa and "1: (no name, position 2)" in capa and "2: DROGUERIA GAMMA" in capa
+    assert pb.MODO_PROVEEDOR_ABIERTO not in capa
 
 
 def test_open_mode_with_no_providers_says_so():

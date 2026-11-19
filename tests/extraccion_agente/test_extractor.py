@@ -465,7 +465,7 @@ def test_union_with_restarting_numbering_but_a_single_section_keeps_plain_renglo
     assert [o.renglon for o in ex.unir_resultados(resultados, bloques, perfil)] == ["1", "2", "3.1"]
 
 
-# --- Open provider (task 1.17) -----------------------------------------------------------------
+# --- Open provider (tasks 1.17 and 1.20) -------------------------------------------------------
 
 
 def _perfil_layout(layout: str, proveedores) -> PerfilEstructura:
@@ -492,9 +492,10 @@ def test_open_schema_has_proveedor_as_a_string_instead_of_p():
         types.GenerateContentConfig.model_validate(config.model_dump(mode="json", exclude_none=True))
 
 
-@pytest.mark.parametrize("proveedores", [[], ["DROGUERIA ALFA S.A."]])
-def test_row_layout_keeps_offers_with_the_provider_as_written(gemini, caplog, proveedores):
-    # nov_26: vendor codes in the row, 0 providers in the profile (1085 offers dropped before 1.17).
+@pytest.mark.parametrize("proveedores", [[], ["9", "5455"], ["9", ""]])
+def test_row_layout_without_names_keeps_offers_with_the_provider_as_written(gemini, caplog, proveedores):
+    # nov_26: vendor codes in the row, 0 providers in the profile (1085 offers dropped before 1.17);
+    # a list of codes only is open too (1.20).
     gemini.return_value = _respuesta({"renglones": [{"renglon": "1", "ofertas": [
         _abierta("9", "12,50"), _abierta(" 5455 ", "13,00"), _abierta("Drogueria Alfa SA", "14,00"),
         _abierta("Gamma", "no cotiza"),
@@ -503,9 +504,8 @@ def test_row_layout_keeps_offers_with_the_provider_as_written(gemini, caplog, pr
     with caplog.at_level(logging.WARNING, logger=ex.logger.name):
         resultado = ex.extraer_bloques([_bloque(0, 1)], _perfil_layout("proveedores_en_filas", proveedores))
 
-    alfa = "DROGUERIA ALFA S.A." if proveedores else "Drogueria Alfa SA"
     assert [(o.renglon, o.proveedor, o.precio) for o in resultado.ofertas] == [
-        ("1", "Proveedor 9", "12,50"), ("1", "Proveedor 5455", "13,00"), ("1", alfa, "14,00")]
+        ("1", "Proveedor 9", "12,50"), ("1", "Proveedor 5455", "13,00"), ("1", "Drogueria Alfa SA", "14,00")]
     assert "fuera de la lista" not in caplog.text
     assert "1 ofertas sin precio válido" in caplog.text
     assert _schema_usado(gemini) == (ex.RESPONSE_SCHEMA_ABIERTO, ex.RESPONSE_SCHEMA_ABIERTO)
@@ -541,8 +541,9 @@ def test_empty_provider_list_with_a_columns_layout_is_open_too(gemini, caplog):
     assert _schema_usado(gemini) == (ex.RESPONSE_SCHEMA_ABIERTO, ex.RESPONSE_SCHEMA_ABIERTO)
 
 
-@pytest.mark.parametrize("layout", ["proveedores_en_columnas", "bloque_por_proveedor", "mixto"])
-def test_columns_layout_with_a_list_keeps_the_index_and_drops_out_of_list(gemini, caplog, layout):
+@pytest.mark.parametrize("layout", ["proveedores_en_columnas", "bloque_por_proveedor", "mixto", "proveedores_en_filas"])
+def test_a_list_with_names_keeps_the_index_and_drops_out_of_list(gemini, caplog, layout):
+    # Rows too (CP 30-26, 1.20): open mode wrote "2982 PROVIMED LA PLATA SRL", not the listed name.
     gemini.return_value = _respuesta({"renglones": [{"renglon": "1", "ofertas": [
         _oferta(2, "1"), {**_oferta(9, "2"), "proveedor": "Gamma"}, {**_abierta("Gamma", "3")},
     ]}]})
@@ -555,6 +556,7 @@ def test_columns_layout_with_a_list_keeps_the_index_and_drops_out_of_list(gemini
     assert "2 ofertas con proveedor fuera de la lista" in caplog.text
     assert _schema_usado(gemini) == (ex.RESPONSE_SCHEMA, ex.RESPONSE_SCHEMA)
     assert "PROVIDER MODE: open. Do not use" not in gemini.call_args.args[1]
+    assert 'PROVIDERS (use the number as "p"):\n0: DROGUERIA ALFA S.A.\n1: Beta SRL\n' in gemini.call_args.args[1]
 
 
 def test_union_in_open_mode_numbers_unnamed_offers_across_blocks_without_collapsing():
