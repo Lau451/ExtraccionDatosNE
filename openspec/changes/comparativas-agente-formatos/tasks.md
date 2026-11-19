@@ -441,6 +441,13 @@
        Hecho: `comparativas_agente/modelo_ia.py` reúne los modelos y el config JSON (LOW / MINIMAL, sin
        `thinking_budget` ni temperatura) y `generate_with_fallback` suma `primary_model`/`fallback_model` opcionales
        (sin ellos, igual que antes); analizador y extractor los pasan.
+- [ ] 1.28 Set de control contra el sobreajuste. Los arreglos 1.13-1.27 se midieron siempre sobre los mismos 21
+       documentos, así que el 93% de `20261119-162906` es optimista. El usuario junta comparativas nuevas, de
+       clientes y sistemas distintos y que no estén en el set de referencia, en la carpeta "nuevas compas"
+       (8 a 10 si se puede). Se corre el agente sobre ellas, el usuario corrige los esperados contra el
+       documento original (no contra el borrador) y se mide. Regla: el set de control se mide al cerrar cada
+       etapa y nunca se arregla mirando sus fallas; solo se corrigen fallas que respondan a una forma de
+       documento esperable en otras comparativas.
 - [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
 - [ ] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0). PlanillaPreAdj
