@@ -106,11 +106,22 @@ def _prompts(gemini) -> list[str]:
 
 def _forma(schema: types.Schema):
     if schema.type == types.Type.OBJECT:
-        assert set(schema.required) == set(schema.properties)
         return {clave: _forma(valor) for clave, valor in schema.properties.items()}
     if schema.type == types.Type.ARRAY:
         return [_forma(schema.items)]
     return schema.type
+
+
+def _opcionales(schema: types.Schema, ruta: str = "") -> set[str]:
+    """Paths of the object keys left out of required."""
+    if schema.type == types.Type.OBJECT:
+        fuera = {f"{ruta}{clave}" for clave in schema.properties if clave not in (schema.required or [])}
+        for clave, valor in schema.properties.items():
+            fuera |= _opcionales(valor, f"{ruta}{clave}.")
+        return fuera
+    if schema.type == types.Type.ARRAY:
+        return _opcionales(schema.items, ruta)
+    return set()
 
 
 def _forma_ejemplo(valor):
@@ -126,10 +137,22 @@ def _forma_ejemplo(valor):
 
 
 def test_schema_matches_the_layer_1_example():
-    assert _forma(ex.RESPONSE_SCHEMA) == _forma_ejemplo(EJEMPLO_SALIDA)
+    forma = _forma_ejemplo(EJEMPLO_SALIDA)
+    forma["renglones"][0]["ofertas"][0]["proveedor"] = types.Type.STRING   # task 1.25
+    assert _forma(ex.RESPONSE_SCHEMA) == forma
     oferta = ex.RESPONSE_SCHEMA.properties["renglones"].items.properties["ofertas"].items.properties
     assert oferta["p"].type == types.Type.INTEGER
     assert oferta["alt"].type == oferta["desestimada"].type == oferta["adjudicada"].type == types.Type.BOOLEAN
+
+
+def test_index_schema_lets_p_be_null_and_adds_an_optional_proveedor():
+    # Task 1.25: an offer of a provider not in the list has no "p" and its name in "proveedor".
+    oferta = ex.RESPONSE_SCHEMA.properties["renglones"].items.properties["ofertas"].items
+    assert oferta.properties["p"].nullable is True
+    assert oferta.properties["proveedor"].type == types.Type.STRING
+    assert _opcionales(ex.RESPONSE_SCHEMA) == {"renglones.ofertas.p", "renglones.ofertas.proveedor"}
+    # Every other key stays required and not nullable.
+    assert all(not v.nullable for k, v in oferta.properties.items() if k != "p")
 
 
 def test_configs_serialize_for_the_sdk():
@@ -487,6 +510,8 @@ def test_open_schema_has_proveedor_as_a_string_instead_of_p():
     assert oferta.properties["proveedor"].type == types.Type.STRING
     assert "p" not in oferta.properties
     assert _forma(ex.RESPONSE_SCHEMA_ABIERTO) == _forma_ejemplo(ex.EJEMPLO_SALIDA_ABIERTO)
+    assert _opcionales(ex.RESPONSE_SCHEMA_ABIERTO) == set()   # unchanged by task 1.25
+    assert not any(v.nullable for v in oferta.properties.values())
     for config in (ex._JSON_CONFIG_ABIERTO, ex._JSON_CONFIG_FALLBACK_ABIERTO):
         assert config.response_schema is ex.RESPONSE_SCHEMA_ABIERTO
         types.GenerateContentConfig.model_validate(config.model_dump(mode="json", exclude_none=True))
@@ -546,13 +571,16 @@ def test_a_list_with_names_keeps_the_index_and_drops_out_of_list(gemini, caplog,
     # Rows too (CP 30-26, 1.20): open mode wrote "2982 PROVIMED LA PLATA SRL", not the listed name.
     gemini.return_value = _respuesta({"renglones": [{"renglon": "1", "ofertas": [
         _oferta(2, "1"), {**_oferta(9, "2"), "proveedor": "Gamma"}, {**_abierta("Gamma", "3")},
+        _oferta(9, "4"), _oferta(None, "5"),
     ]}]})
 
     with caplog.at_level(logging.WARNING, logger=ex.logger.name):
         resultado = ex.extraer_bloques([_bloque(0, 1)], _perfil_layout(layout, PROVEEDORES))
 
-    # The unnamed column keeps "Proveedor N" by position (0.6); a written provider is not read.
-    assert [(o.proveedor, o.precio) for o in resultado.ofertas] == [("Proveedor 3", "1")]
+    # The unnamed column keeps "Proveedor N" by position (0.6); a provider written instead of a
+    # valid "p" is read (1.25); without one the offer is out of the list.
+    assert [(o.proveedor, o.precio) for o in resultado.ofertas] == [
+        ("Proveedor 3", "1"), ("Gamma", "2"), ("Gamma", "3")]
     assert "2 ofertas con proveedor fuera de la lista" in caplog.text
     assert _schema_usado(gemini) == (ex.RESPONSE_SCHEMA, ex.RESPONSE_SCHEMA)
     assert "PROVIDER MODE: open. Do not use" not in gemini.call_args.args[1]
@@ -583,3 +611,82 @@ def test_union_in_open_mode_numbers_unnamed_offers_across_blocks_without_collaps
 ])
 def test_provider_name_drops_a_leading_vendor_code(crudo, nombre):
     assert ex._nombre_de_proveedor(crudo, 0) == nombre
+
+
+# --- Provider out of the list in the index mode (task 1.25) ------------------------------------
+
+
+def _sin_p(proveedor=None, precio="12.50", p="falta") -> dict:
+    """An index-mode offer with "p" missing (default), null or out of range, maybe with "proveedor"."""
+    oferta = _oferta(0, precio)
+    if p == "falta":
+        del oferta["p"]
+    else:
+        oferta["p"] = p
+    return oferta if proveedor is None else {**oferta, "proveedor": proveedor}
+
+
+@pytest.mark.parametrize("p", ["falta", None, 4, -1, True, "0", 1.0])
+def test_index_mode_keeps_an_unlisted_provider_written_in_proveedor(gemini, caplog, p):
+    # Faltas Ocasa: each table has its own providers in its header; the profile lists 5 of 18.
+    gemini.return_value = _respuesta({"renglones": [{"renglon": "1", "ofertas": [
+        _sin_p("DROGUERIA DELTA", "1", p=p),
+        _sin_p("2982 PROVIMED LA PLATA SRL", "2", p=p),   # vendor code dropped (1.23)
+        _sin_p(" 5455 ", "3", p=p),                        # a code -> "Proveedor <code>" (1.17)
+        _sin_p("Gamma", "no cotiza", p=p),                 # still no offer (CO-1)
+    ]}]})
+
+    with caplog.at_level(logging.WARNING, logger=ex.logger.name):
+        resultado = ex.extraer_bloques([_bloque(0, 1)], _perfil())
+
+    assert [(o.renglon, o.proveedor, o.precio) for o in resultado.ofertas] == [
+        ("1", "DROGUERIA DELTA", "1"), ("1", "PROVIMED LA PLATA SRL", "2"), ("1", "Proveedor 5455", "3")]
+    assert "fuera de la lista" not in caplog.text
+    assert "1 ofertas sin precio válido" in caplog.text
+    assert _schema_usado(gemini) == (ex.RESPONSE_SCHEMA, ex.RESPONSE_SCHEMA)
+
+
+def test_index_mode_ignores_proveedor_when_p_is_valid(gemini):
+    gemini.return_value = _respuesta({"renglones": [{"renglon": "1", "ofertas": [
+        {**_oferta(1, "1"), "proveedor": "DROGUERIA DELTA"}, {**_oferta(0, "2"), "proveedor": ""},
+        {**_oferta(2, "3"), "proveedor": None},
+    ]}]})
+
+    resultado = ex.extraer_bloques([_bloque(0, 1)], _perfil())
+
+    assert [(o.proveedor, o.precio) for o in resultado.ofertas] == [
+        ("Beta SRL", "1"), ("DROGUERIA ALFA S.A.", "2"), ("Proveedor 3", "3")]
+
+
+@pytest.mark.parametrize("proveedor", ["falta", None, "", "   ", "Sin proveedor"])
+def test_index_mode_without_a_valid_p_nor_a_written_provider_is_out_of_the_list(gemini, caplog, proveedor):
+    escrito = {} if proveedor == "falta" else {"proveedor": proveedor}
+    gemini.return_value = _respuesta({"renglones": [{"renglon": "1", "ofertas": [
+        {**_sin_p(p="falta"), **escrito}, {**_sin_p(p=None), **escrito}, {**_sin_p(p=9), **escrito},
+        _oferta(0, "4"),
+    ]}]})
+
+    with caplog.at_level(logging.WARNING, logger=ex.logger.name):
+        resultado = ex.extraer_bloques([_bloque(0, 1)], _perfil())
+
+    assert [(o.proveedor, o.precio) for o in resultado.ofertas] == [("DROGUERIA ALFA S.A.", "4")]
+    assert "3 ofertas con proveedor fuera de la lista" in caplog.text
+
+
+def test_a_written_provider_goes_through_the_union_like_any_other_name(gemini):
+    respuestas = {
+        "1": {"renglones": [{"renglon": "1", "ofertas": [
+            _oferta(1, "1.00"), _sin_p("Delta S.A.", "2.00", p=None), _sin_p("beta s.r.l.", "3.00", p=None),
+        ]}]},
+        "2": {"renglones": [{"renglon": "1", "ofertas": [
+            _sin_p("DELTA", "4.00", p=None), _sin_p("Epsilon", "5.00"), _sin_p("BETA SRL", "6.00"),
+        ]}]},
+    }
+    gemini.side_effect = lambda cliente, prompt, **kw: _respuesta(respuestas[_renglones_del_prompt(prompt)[0]])
+
+    resultado = ex.extraer_bloques([_bloque(0, 1), _bloque(1, 2)], _perfil())
+
+    # Listed names are canonical; the first block wins for the same renglon and provider.
+    assert [(o.renglon, o.proveedor, o.precio) for o in resultado.ofertas] == [
+        ("1", "Beta SRL", "1.00"), ("1", "Delta S.A.", "2.00"), ("1", "Beta SRL", "3.00"),
+        ("1", "Epsilon", "5.00")]

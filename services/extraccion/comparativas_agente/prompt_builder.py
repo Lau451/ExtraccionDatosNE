@@ -21,6 +21,12 @@ proveedores_en_filas and a list of vendor codes only (proveedor_abierto), the li
 every vendor: layer 2 says MODO_PROVEEDOR_ABIERTO,
 shows the known names without numbers and the model writes "proveedor" as in the row
 (EJEMPLO_SALIDA_ABIERTO, the extractor's open response_schema) instead of "p".
+
+Provider out of the list in the index mode (task 1.25): the list comes from the analyzer's
+sample and may miss providers (Faltas Ocasa: each table has its own providers in its header).
+Right after the numbered list, layer 2 says PROVEEDOR_FUERA_DE_LISTA: only for a provider not in
+the list the model leaves "p" null and writes "proveedor" (an optional key of the index
+response_schema; EJEMPLO_SALIDA keeps "p" only).
 """
 
 from __future__ import annotations
@@ -40,8 +46,9 @@ PROMPT_BASE_VERSION = "PROMPT_BASE_V1"
 # per-response "proveedores", and the model reports nota/alt/desestimada/adjudicada without
 # deciding on them (the post-process applies CO-1 to CO-11, design 3.7). Changing it means a new
 # version once a trace with it is stored (task 2.5); adjudicada and the "*" of a price were added
-# in task 1.11, and the open provider mode ("proveedor" instead of "p") in task 1.17, before any
-# extraction stored a trace with V1.
+# in task 1.11, the open provider mode ("proveedor" instead of "p") in task 1.17 and a null "p"
+# with "proveedor" for a provider not in the list in task 1.25, before any extraction stored a
+# trace with V1.
 PROMPT_BASE_V1 = """Extract the offers from one block of a price comparison document (comparativa de precios).
 
 The document lists items (renglones) with their number, description and quantity, and the
@@ -68,7 +75,7 @@ Return ONLY valid JSON:
 
 RULES:
 - "renglon": the item number exactly as written in the document ("12", "3.1", "R12"). Never put the product description here. If the document has no item numbers, use an empty string ""
-- "p": the number of the provider in the PROVIDERS list of DOCUMENT STRUCTURE (0-based). A provider listed as "(no name, position N)" keeps its number. Never use a provider that is not in the list
+- "p": the number of the provider in the PROVIDERS list of DOCUMENT STRUCTURE (0-based). A provider listed as "(no name, position N)" keeps its number. Only when the offer's provider is not in the list, leave "p" null and write "proveedor": that provider exactly as written in the document (name or vendor code)
 - When DOCUMENT STRUCTURE says PROVIDER MODE: open, write "proveedor" instead of "p": the provider of that offer exactly as written in the document (name or vendor code), "" if it shows none
 - "ofertas": only providers that quote this renglon, in reading order. Leave out those that don't quote; use an empty list if nobody quotes. If one provider has two prices in the renglon, return both as separate offers, in reading order
 - "precio": unit price as a number string, not the line total. Keep a "*" written next to the price ("57*")
@@ -121,12 +128,19 @@ MODO_PROVEEDOR_ABIERTO = (
     "The document may have providers that are not in this list. Example offer:"
 )
 
+# Index mode (task 1.25): after the numbered list, never cut with it.
+PROVEEDOR_FUERA_DE_LISTA = (
+    "The document may have providers that are not in this list (e.g. a table with its own providers "
+    'in its header). Only for those, leave "p" null and write the provider in "proveedor", exactly as '
+    "written (name or vendor code)."
+)
+
 # Tokens are estimated as characters / 4 (rounded up), the usual ratio for Gemini on Latin text;
 # no tokenizer call per block. Every cap is repeated in each block's call (design 9: 1 call per
 # block plus reprocessing), next to contexto (<= ~1k tokens, bloques.MAX_CARACTERES_CONTEXTO)
 # and a block text of up to a few thousand tokens, so the layers together stay under 4.5k tokens.
 TOPE_TOKENS = {
-    1: 1_000,   # never truncated: test_layer_1_fits_its_cap keeps PROMPT_BASE_V1 (~620) within it
+    1: 1_000,   # never truncated: test_layer_1_fits_its_cap keeps PROMPT_BASE_V1 (~800) within it
     2: 2_000,   # profile fields ~300 tokens plus the provider list (~10 tokens each, 150+ fit);
                 # the list is never cut (see _capa_estructura), so a longer one exceeds the cap
     3: 1_000,   # client instructions are a few lines today; a long one must not crowd the block
@@ -214,7 +228,8 @@ def _si_no(valor: bool) -> str:
 def _capa_estructura(perfil: PerfilEstructura) -> tuple[str, str]:
     """Layer 2 as (title and provider list, other fields). Over the cap only the other fields are
     cut: "p" indexes the list, and a cut list would silently give offers to the wrong provider.
-    In the open mode the list is only a reference, without numbers."""
+    In the index mode PROVEEDOR_FUERA_DE_LISTA follows the list (task 1.25). In the open mode the
+    list is only a reference, without numbers."""
     if proveedor_abierto(perfil):
         ejemplo = json.dumps(EJEMPLO_SALIDA_ABIERTO["renglones"][0]["ofertas"][0], ensure_ascii=False)
         conocidos = [f"- {nombre.strip()}" for nombre in perfil.proveedores if nombre.strip()]
@@ -227,7 +242,9 @@ def _capa_estructura(perfil: PerfilEstructura) -> tuple[str, str]:
             f"{i}: {nombre.strip()}" if nombre.strip() else f"{i}: (no name, position {i + 1})"
             for i, nombre in enumerate(perfil.proveedores)
         ]
-        cabeza = "\n".join([TITULO_CAPA_2, 'PROVIDERS (use the number as "p"):', *proveedores])
+        cabeza = "\n".join([
+            TITULO_CAPA_2, 'PROVIDERS (use the number as "p"):', *proveedores, PROVEEDOR_FUERA_DE_LISTA,
+        ])
     columnas = [f"- {rol}: {como}" for rol, como in perfil.columnas.items()] or ["(not identified)"]
     no_cotiza = ", ".join(json.dumps(t, ensure_ascii=False) for t in perfil.no_cotiza) or "(none listed)"
     return cabeza, "\n".join([

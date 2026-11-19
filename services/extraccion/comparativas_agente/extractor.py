@@ -14,6 +14,13 @@ no name nor code -> "Sin proveedor N", numbered within each renglon in document 
 renumbers them across blocks and never takes two of them for the same provider). With any name in
 the list, whatever the layout, "p" indexes it as in task 0.6.
 
+Provider out of the list in the index mode (task 1.25): RESPONSE_SCHEMA lets "p" be null or
+absent and has an optional "proveedor". A valid "p" (an int in range) gives the listed name and
+"proveedor" is ignored; otherwise a written "proveedor" keeps the offer with
+_nombre_de_proveedor (codes and vendor-code prefixes as in tasks 1.17 and 1.23) and the union
+matches it to the profile's names like any other; with neither, the offer is dropped as out of
+the list (a blank or "Sin proveedor" counts as none). The open mode does not change.
+
 - Truncation (MAX_TOKENS or invalid JSON): the block is split in halves (bloques.dividir_bloque,
   both keep contexto) recursively down to one renglon. A part that still truncates, or fails
   after its retries, is a bloque_sin_extraer problem; its siblings are kept.
@@ -110,7 +117,18 @@ def _schema_de(ejemplo: Any) -> types.Schema:
     return types.Schema(type=types.Type.STRING)
 
 
-RESPONSE_SCHEMA = _schema_de(EJEMPLO_SALIDA)
+def _schema_indice() -> types.Schema:
+    """Index mode: the schema of EJEMPLO_SALIDA with "p" nullable and an optional "proveedor"
+    (task 1.25); every other key stays required."""
+    schema = _schema_de(EJEMPLO_SALIDA)
+    oferta = schema.properties["renglones"].items.properties["ofertas"].items
+    oferta.properties["p"].nullable = True
+    oferta.properties["proveedor"] = types.Schema(type=types.Type.STRING)
+    oferta.required = [clave for clave in oferta.required if clave != "p"]
+    return schema
+
+
+RESPONSE_SCHEMA = _schema_indice()
 RESPONSE_SCHEMA_ABIERTO = _schema_de(EJEMPLO_SALIDA_ABIERTO)   # open provider mode (task 1.17)
 
 # As robot_comparativas and the analyzer (PA-4): thinking off and temperature 0 for the 2.5
@@ -190,7 +208,8 @@ def _sin_proveedor(numero: int) -> str:
 
 
 def _proveedor_escrito(crudo: Any) -> str:
-    """Open mode: the provider as the model wrote it, "" when there is neither name nor code."""
+    """Open mode, or index mode without a valid "p" (task 1.25): the provider as the model wrote
+    it, "" when there is neither name nor code."""
     nombre = _texto(crudo)
     if not nombre or nombre.lower() == _SIN_PROVEEDOR:
         return ""
@@ -262,10 +281,13 @@ def _renglones_de(texto: str, perfil: PerfilEstructura, indice: int) -> list[_Re
                 proveedor = _proveedor_escrito(oferta.get("proveedor"))
             else:
                 p = oferta.get("p")
-                if isinstance(p, bool) or not isinstance(p, int) or not 0 <= p < len(proveedores):
-                    fuera_de_lista += 1
-                    continue
-                proveedor = proveedores[p]
+                if not isinstance(p, bool) and isinstance(p, int) and 0 <= p < len(proveedores):
+                    proveedor = proveedores[p]
+                else:   # not in the list: the provider as written, if any (task 1.25)
+                    proveedor = _proveedor_escrito(oferta.get("proveedor"))
+                    if not proveedor:
+                        fuera_de_lista += 1
+                        continue
             precio = _texto(oferta.get("precio"))
             if not es_oferta(precio, perfil):
                 sin_precio += 1

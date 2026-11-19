@@ -396,3 +396,37 @@ def test_open_example_replaces_p_with_proveedor():
 def test_layer_1_tells_the_model_when_to_write_proveedor():
     assert '"proveedor"' in pb.PROMPT_BASE_V1
     assert "PROVIDER MODE: open" in pb.PROMPT_BASE_V1
+
+
+# ---------------------------------------------------------------------------
+# Provider out of the list in the index mode (task 1.25)
+# ---------------------------------------------------------------------------
+
+
+def test_layer_1_lets_p_be_null_for_a_provider_not_in_the_list():
+    base = pb.PROMPT_BASE_V1
+    assert ('Only when the offer\'s provider is not in the list, leave "p" null and write "proveedor": '
+            "that provider exactly as written in the document (name or vendor code)") in base
+    assert "Never use a provider that is not in the list" not in base
+
+
+@pytest.mark.parametrize("layout", ["proveedores_en_columnas", "proveedores_en_filas", "bloque_por_proveedor", "mixto"])
+def test_index_layer_2_says_to_write_proveedor_only_for_unlisted_providers(layout):
+    capa = _seccion(pb.construir_prompt(_perfil(layout=layout), _bloque()).texto, pb.TITULO_CAPA_2)
+
+    assert 'leave "p" null and write' in pb.PROVEEDOR_FUERA_DE_LISTA
+    assert f"2: DROGUERIA GAMMA\n{pb.PROVEEDOR_FUERA_DE_LISTA}\n" in capa
+
+
+def test_unlisted_provider_text_is_kept_when_layer_2_is_cut():
+    armado = pb.construir_prompt(_perfil(columnas={"marca": "segunda linea " * 2_000}), _bloque())
+
+    assert armado.truncadas == (2,)
+    assert pb.PROVEEDOR_FUERA_DE_LISTA in _seccion(armado.texto, pb.TITULO_CAPA_2)
+
+
+def test_open_mode_has_no_unlisted_provider_text():
+    capa = _seccion(pb.construir_prompt(_perfil(proveedores=[]), _bloque()).texto, pb.TITULO_CAPA_2)
+
+    assert "PROVEEDOR_FUERA_DE_LISTA" in dir(pb)
+    assert pb.PROVEEDOR_FUERA_DE_LISTA not in capa
