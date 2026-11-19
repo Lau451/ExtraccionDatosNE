@@ -370,6 +370,12 @@
        Diagnosticar por qué el corte no abre los renglones y corregirlo; además ningún bloque debe pasar un
        tope de caracteres (cortar entre renglones, nunca dentro de uno). Evidencia sin Gemini en
        `%TEMP%/diag/<doc>/` (fragmentos.md, perfil.json, bloques.txt).
+- [ ] 1.25 Test + `extractor.py`/`prompt_builder.py`: proveedor fuera de la lista en modo índice. Faltas Ocasa
+       (60 páginas, proveedores en columnas) tiene 18 proveedores en el esperado y el perfil lista 5 (los de la
+       muestra): cada tabla trae su grupo de proveedores en el encabezado y el extractor descarta todo lo que no
+       está en la lista (39 a 123 de 313 correctas, solo salen los 3 listados). En modo índice el modelo puede
+       dejar `p` vacío y escribir `proveedor` cuando el proveedor de la oferta no está en la lista; ese nombre
+       pasa por `_nombre_de_proveedor` y por la unión como los demás. Con un `p` válido, `proveedor` se ignora.
 - [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
 - [ ] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0). PlanillaPreAdj
