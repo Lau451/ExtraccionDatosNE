@@ -339,8 +339,13 @@
        se leen con `header=None`; la celda empieza con marca/laboratorio/observacion, hasta 4 palabras y sin
        ":valor") -> `aplicar_postproceso(..., columna_de_marca=)` desde el orquestador. La señal no se guarda
        en el JSON: re-aplicar el post-proceso sobre un resultado guardado vuelve a decidir solo por el rol.
-- [ ] 1.22 Secciones falsas por una tabla inicial que no es de ofertas (Descartables, Medicamentos JUNIO):
-       diagnosticar qué tabla es y cortarla antes de extraer, o no abrir sección con ella.
+- [x] 1.22 Test + `prompt_builder.py`/`analizador.py`: secciones falsas por una tabla inicial que no es de
+       ofertas (Descartables, Medicamentos JUNIO). Es el reporte de Bionexo: la página 1 numera los
+       proveedores 1..26 con su "Facturación Mínima" ("$ 800.000,0000"), validez, condiciones de pago, flete
+       e IVA; el modelo la lee como renglones y abre una segunda sección. Capa 1 (sin subir la versión, ninguna
+       traza guardada todavía): "A table that only lists the providers and their terms (...) is not an offer
+       table: return no renglones for it"; el prompt del analizador dice que esa tabla no es una sección ni
+       reinicia la numeración. Pendiente de medir.
 - [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
 - [ ] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0).

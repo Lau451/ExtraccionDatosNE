@@ -341,7 +341,9 @@ Use the provider's own name: when a header has a generic label ("OFERENTE Nº 3"
 at all, give "" for it, keeping its position. When the provider is only a code or number (a vendor \
 id column), list those codes. A brand, a laboratory or a note is never a provider.
 - no_cotiza: texts meaning "does not quote".
-- encabezados_repetidos, tablas_partidas_entre_paginas, numeracion_reinicia_por_seccion.
+- encabezados_repetidos, tablas_partidas_entre_paginas, numeracion_reinicia_por_seccion. \
+A table that only lists the providers and their terms (minimum billing, payment terms, \
+validity) is not a section and does not restart the numbering.
 - ambiguedades: anything unclear about the structure. confianza: 0 to 1."""
 
 

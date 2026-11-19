@@ -79,6 +79,7 @@ RULES:
 - "adjudicada": true only if the document marks this offer as the awarded one (adjudicada, preadjudicada, ganadora), as in an adjudication report or a pre-adjudication sheet
 - Do not exclude, correct or normalize offers: report expired, alternative, rejected and awarded offers too, with their nota, alt, desestimada and adjudicada
 - Extract renglones only from BLOCK TEXT; BLOCK CONTEXT is for reference
+- A table that only lists the providers and their terms (minimum billing, payment terms, validity, freight, VAT) is not an offer table: return no renglones for it
 - Return ALL renglones of BLOCK TEXT"""
 
 # The JSON example of PROMPT_BASE_V1, for the extractor's response_schema (task 1.10) to match.

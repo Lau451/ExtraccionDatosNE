@@ -122,6 +122,13 @@ def test_layer_1_is_byte_identical_whatever_the_other_layers_say():
     assert 1 not in cargado.truncadas
 
 
+def test_layer_1_says_a_provider_terms_table_has_no_offers():
+    # Descartables / Medicamentos JUNIO (Bionexo): a first table numbers the providers with their
+    # minimum billing ("$ 800.000"), read as renglones 1..26 and opening a false section.
+    assert ("A table that only lists the providers and their terms (minimum billing, payment terms, "
+            "validity, freight, VAT) is not an offer table: return no renglones for it") in pb.PROMPT_BASE_V1
+
+
 def test_layer_1_fits_its_cap():
     assert pb.estimar_tokens(pb.PROMPT_BASE_V1) <= pb.TOPE_TOKENS[1]
 
