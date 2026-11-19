@@ -14,6 +14,12 @@ Layers in fixed order, each within its token cap:
 Later layers add, never replace: layer 1 always opens the prompt byte for byte. Then come the
 block's contexto and texto, delimited. Layer 2 carries the document's provider list, which
 lives only in this document's prompt (design 4): the builder neither caches nor logs it.
+
+Provider mode (task 1.17): with providers in columns or blocks and a non-empty list, "p" indexes
+the numbered list of layer 2 (task 0.6). With layout proveedores_en_filas or an empty list
+(proveedor_abierto), the list cannot cover every vendor: layer 2 says MODO_PROVEEDOR_ABIERTO,
+shows the known names without numbers and the model writes "proveedor" as in the row
+(EJEMPLO_SALIDA_ABIERTO, the extractor's open response_schema) instead of "p".
 """
 
 from __future__ import annotations
@@ -33,7 +39,8 @@ PROMPT_BASE_VERSION = "PROMPT_BASE_V1"
 # per-response "proveedores", and the model reports nota/alt/desestimada/adjudicada without
 # deciding on them (the post-process applies CO-1 to CO-11, design 3.7). Changing it means a new
 # version once a trace with it is stored (task 2.5); adjudicada and the "*" of a price were added
-# in task 1.11, before any extraction ran with V1.
+# in task 1.11, and the open provider mode ("proveedor" instead of "p") in task 1.17, before any
+# extraction stored a trace with V1.
 PROMPT_BASE_V1 = """Extract the offers from one block of a price comparison document (comparativa de precios).
 
 The document lists items (renglones) with their number, description and quantity, and the
@@ -61,6 +68,7 @@ Return ONLY valid JSON:
 RULES:
 - "renglon": the item number exactly as written in the document ("12", "3.1", "R12"). Never put the product description here. If the document has no item numbers, use an empty string ""
 - "p": the number of the provider in the PROVIDERS list of DOCUMENT STRUCTURE (0-based). A provider listed as "(no name, position N)" keeps its number. Never use a provider that is not in the list
+- When DOCUMENT STRUCTURE says PROVIDER MODE: open, write "proveedor" instead of "p": the provider of that offer exactly as written in the document (name or vendor code), "" if it shows none
 - "ofertas": only providers that quote this renglon, in reading order. Leave out those that don't quote; use an empty list if nobody quotes. If one provider has two prices in the renglon, return both as separate offers, in reading order
 - "precio": unit price as a number string, not the line total. Keep a "*" written next to the price ("57*")
 - "marca": the brand text of that provider's offer as written, no catalog codes (PM/C. numbers). Use "sin marca" if no brand is found
@@ -90,6 +98,26 @@ EJEMPLO_SALIDA = {
         }
     ]
 }
+
+# The same example in the open provider mode (task 1.17): "proveedor" as written instead of "p".
+EJEMPLO_SALIDA_ABIERTO = {
+    "renglones": [
+        {
+            "renglon": renglon["renglon"],
+            "ofertas": [
+                {"proveedor": proveedor, **{k: v for k, v in oferta.items() if k != "p"}}
+                for proveedor, oferta in zip(("9", ""), renglon["ofertas"])
+            ],
+        }
+        for renglon in EJEMPLO_SALIDA["renglones"]
+    ]
+}
+
+MODO_PROVEEDOR_ABIERTO = (
+    'PROVIDER MODE: open. Do not use "p": write each offer\'s provider in "proveedor", exactly as '
+    "written in its row or section (name or vendor code), and \"\" if the document shows none. "
+    "The document may have providers that are not in this list. Example offer:"
+)
 
 # Tokens are estimated as characters / 4 (rounded up), the usual ratio for Gemini on Latin text;
 # no tokenizer call per block. Every cap is repeated in each block's call (design 9: 1 call per
@@ -129,6 +157,11 @@ class PromptArmado:
 
 def estimar_tokens(texto: str) -> int:
     return math.ceil(len(texto) / 4)
+
+
+def proveedor_abierto(perfil: PerfilEstructura) -> bool:
+    """Open provider mode (module doc): providers in rows, or no provider list to index."""
+    return perfil.layout == "proveedores_en_filas" or not perfil.proveedores
 
 
 def construir_prompt(
@@ -172,14 +205,23 @@ def _si_no(valor: bool) -> str:
 
 def _capa_estructura(perfil: PerfilEstructura) -> tuple[str, str]:
     """Layer 2 as (title and provider list, other fields). Over the cap only the other fields are
-    cut: "p" indexes the list, and a cut list would silently give offers to the wrong provider."""
-    proveedores = [
-        f"{i}: {nombre.strip()}" if nombre.strip() else f"{i}: (no name, position {i + 1})"
-        for i, nombre in enumerate(perfil.proveedores)
-    ] or ["(no providers detected)"]
+    cut: "p" indexes the list, and a cut list would silently give offers to the wrong provider.
+    In the open mode the list is only a reference, without numbers."""
+    if proveedor_abierto(perfil):
+        ejemplo = json.dumps(EJEMPLO_SALIDA_ABIERTO["renglones"][0]["ofertas"][0], ensure_ascii=False)
+        conocidos = [f"- {nombre.strip()}" for nombre in perfil.proveedores if nombre.strip()]
+        cabeza = "\n".join([
+            TITULO_CAPA_2, MODO_PROVEEDOR_ABIERTO, ejemplo, "PROVIDERS (known names, for reference):",
+            *(conocidos or ["(no providers detected)"]),
+        ])
+    else:
+        proveedores = [
+            f"{i}: {nombre.strip()}" if nombre.strip() else f"{i}: (no name, position {i + 1})"
+            for i, nombre in enumerate(perfil.proveedores)
+        ]
+        cabeza = "\n".join([TITULO_CAPA_2, 'PROVIDERS (use the number as "p"):', *proveedores])
     columnas = [f"- {rol}: {como}" for rol, como in perfil.columnas.items()] or ["(not identified)"]
     no_cotiza = ", ".join(json.dumps(t, ensure_ascii=False) for t in perfil.no_cotiza) or "(none listed)"
-    cabeza = "\n".join([TITULO_CAPA_2, 'PROVIDERS (use the number as "p"):', *proveedores])
     return cabeza, "\n".join([
         f"Layout: {_LAYOUTS[perfil.layout]}",
         f"Renglon pattern: {perfil.patron_renglon}",

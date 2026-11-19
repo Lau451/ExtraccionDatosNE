@@ -317,3 +317,52 @@ def test_block_contexto_and_texto_follow_the_layers_delimited():
     assert contexto.strip() == bloque.contexto
     assert cuerpo.strip() == bloque.texto
     assert texto.rstrip().endswith(pb.FIN_BLOQUE)
+
+
+# ---------------------------------------------------------------------------
+# Open provider (task 1.17)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("cambios, abierto", [
+    (dict(layout="proveedores_en_filas"), True),
+    (dict(layout="proveedores_en_filas", proveedores=[]), True),
+    (dict(layout="proveedores_en_columnas", proveedores=[]), True),
+    (dict(layout="mixto", proveedores=[]), True),
+    (dict(layout="proveedores_en_columnas"), False),
+    (dict(layout="bloque_por_proveedor"), False),
+    (dict(layout="mixto"), False),
+])
+def test_open_provider_mode_applies_with_rows_or_an_empty_list(cambios, abierto):
+    perfil = _perfil(**cambios)
+    capa = _seccion(pb.construir_prompt(perfil, _bloque()).texto, pb.TITULO_CAPA_2)
+
+    assert pb.proveedor_abierto(perfil) is abierto
+    assert (pb.MODO_PROVEEDOR_ABIERTO in capa) is abierto
+    assert ('PROVIDERS (use the number as "p"):' in capa) is not abierto
+
+
+def test_open_mode_lists_known_providers_without_indices():
+    capa = _seccion(pb.construir_prompt(_perfil(layout="proveedores_en_filas"), _bloque()).texto, pb.TITULO_CAPA_2)
+
+    assert "- DROGUERIA ALFA" in capa and "- DROGUERIA GAMMA" in capa
+    assert "0: DROGUERIA ALFA" not in capa
+    assert json.dumps(pb.EJEMPLO_SALIDA_ABIERTO["renglones"][0]["ofertas"][0], ensure_ascii=False) in capa
+
+
+def test_open_mode_with_no_providers_says_so():
+    capa = _seccion(pb.construir_prompt(_perfil(proveedores=[]), _bloque()).texto, pb.TITULO_CAPA_2)
+
+    assert pb.MODO_PROVEEDOR_ABIERTO in capa
+    assert "(no providers detected)" in capa
+
+
+def test_open_example_replaces_p_with_proveedor():
+    for abierta, cerrada in zip(pb.EJEMPLO_SALIDA_ABIERTO["renglones"][0]["ofertas"], pb.EJEMPLO_SALIDA["renglones"][0]["ofertas"]):
+        assert isinstance(abierta["proveedor"], str)
+        assert {k: v for k, v in abierta.items() if k != "proveedor"} == {k: v for k, v in cerrada.items() if k != "p"}
+
+
+def test_layer_1_tells_the_model_when_to_write_proveedor():
+    assert '"proveedor"' in pb.PROMPT_BASE_V1
+    assert "PROVIDER MODE: open" in pb.PROMPT_BASE_V1

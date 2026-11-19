@@ -295,9 +295,24 @@
        `sin marca`. **Decisión del usuario (2026-11-19): queda estricto**, la marca sale solo de una columna
        Marca/Laboratorio/Observaciones; no se cambia nada. Sigue abierto que falta el 80% de sus
        ofertas (causa sin ver), se mira en la corrida completa.
-- [ ] 1.17 nov_26 con proveedores por código: la lista cerrada sale de una muestra y el extractor descarta
-       los índices fuera de la lista; con muchos vendedores falta una lista abierta (cambia la salida
-       compacta por índice de 0.6). Medir después de 1.15.
+- [x] 1.17 Test + `extractor.py`/`prompt_builder.py`: proveedor abierto cuando la lista no alcanza.
+       Con layout `proveedores_en_filas` o con la lista de proveedores del perfil vacía, el modelo escribe
+       el proveedor de cada oferta tal como está en la fila (nombre o código) en vez de un índice, y el
+       extractor no la descarta por "fuera de lista". Con proveedores en columnas sigue el índice de 0.6.
+       Nombres (decisión del usuario, 2026-11-19): con código de vendedor sale "Proveedor <código>"
+       (`_nombre_de_proveedor`, identifica al mismo vendedor en todos los renglones); sin nombre ni código,
+       "Sin proveedor 1", "Sin proveedor 2"... numerados dentro de cada renglón en el orden del documento
+       (la entidad a veces oculta quién cotizó). Una columna sin nombre en el layout por columnas sigue
+       siendo "Proveedor N" por posición. nov_26: 1085 ofertas descartadas por fuera de lista con 0 proveedores
+       en el perfil (`linea_base/20261119-094506`).
+       Hecho: `prompt_builder.proveedor_abierto(perfil)` decide el modo. En modo abierto la capa 2 dice
+       `MODO_PROVEEDOR_ABIERTO` con un ejemplo y la lista conocida sin números, y la llamada usa
+       `RESPONSE_SCHEMA_ABIERTO` (de `EJEMPLO_SALIDA_ABIERTO`: `proveedor` texto obligatorio en lugar de `p`; un
+       schema por modo y no un campo opcional, así el modelo no inventa un `p`). El modo índice no cambia
+       (mismo schema, mismo texto de capa 2). `PROMPT_BASE_V1` suma una regla ("PROVIDER MODE: open" ->
+       `proveedor`) sin subir la versión: ninguna extracción guardó traza con ella. `unir_resultados`
+       renumera los "Sin proveedor N" por renglón entre bloques y nunca los toma por el mismo proveedor;
+       los demás siguen con nombre canónico y primer bloque gana. Sin medir contra el set de referencia.
 - [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
 - [ ] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0).

@@ -7,6 +7,13 @@ and renglon keeps only the item number. precio stays as written ("57*" keeps the
 of CO-6): the post-process normalizes it. A cell that is no offer (CO-1: no price, price 0 or a
 "no cotiza" text, read as the post-process reads it) is dropped and counted in the log.
 
+Open provider mode (prompt_builder.proveedor_abierto: layout proveedores_en_filas or an empty
+perfil.proveedores, task 1.17): the call uses RESPONSE_SCHEMA_ABIERTO, with "proveedor" as written
+instead of "p", and no offer is dropped as out of the list. A vendor code -> "Proveedor <code>";
+no name nor code -> "Sin proveedor N", numbered within each renglon in document order (the union
+renumbers them across blocks and never takes two of them for the same provider). With providers in
+columns and a list, "p" indexes it as in task 0.6.
+
 - Truncation (MAX_TOKENS or invalid JSON): the block is split in halves (bloques.dividir_bloque,
   both keep contexto) recursively down to one renglon. A part that still truncates, or fails
   after its retries, is a bloque_sin_extraer problem; its siblings are kept.
@@ -52,7 +59,13 @@ from services.extraccion.gemini_errors import GeminiTruncationError, handle_gemi
 from .bloques import dividir_bloque
 from .modelos import Bloque, OfertaExtraida, PerfilEstructura, Problema, ResultadoBloque
 from .postproceso import es_oferta
-from .prompt_builder import EJEMPLO_SALIDA, PROMPT_BASE_VERSION, construir_prompt
+from .prompt_builder import (
+    EJEMPLO_SALIDA,
+    EJEMPLO_SALIDA_ABIERTO,
+    PROMPT_BASE_VERSION,
+    construir_prompt,
+    proveedor_abierto,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -98,24 +111,34 @@ def _schema_de(ejemplo: Any) -> types.Schema:
 
 
 RESPONSE_SCHEMA = _schema_de(EJEMPLO_SALIDA)
+RESPONSE_SCHEMA_ABIERTO = _schema_de(EJEMPLO_SALIDA_ABIERTO)   # open provider mode (task 1.17)
 
 # As robot_comparativas and the analyzer (PA-4): thinking off and temperature 0 for the 2.5
 # primary, default temperature and MINIMAL thinking for the Gemini 3 fallback; the whole
 # output budget (gemini-2.5-flash max) goes to the JSON.
-_JSON_CONFIG = types.GenerateContentConfig(
-    response_mime_type="application/json",
-    response_schema=RESPONSE_SCHEMA,
-    temperature=0,
-    thinking_config=types.ThinkingConfig(thinking_budget=0),
-    max_output_tokens=65_536,
-)
+def _config(schema: types.Schema) -> types.GenerateContentConfig:
+    return types.GenerateContentConfig(
+        response_mime_type="application/json",
+        response_schema=schema,
+        temperature=0,
+        thinking_config=types.ThinkingConfig(thinking_budget=0),
+        max_output_tokens=65_536,
+    )
 
-_JSON_CONFIG_FALLBACK = types.GenerateContentConfig(
-    response_mime_type="application/json",
-    response_schema=RESPONSE_SCHEMA,
-    thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL),
-    max_output_tokens=65_536,
-)
+
+def _config_fallback(schema: types.Schema) -> types.GenerateContentConfig:
+    return types.GenerateContentConfig(
+        response_mime_type="application/json",
+        response_schema=schema,
+        thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL),
+        max_output_tokens=65_536,
+    )
+
+
+_JSON_CONFIG = _config(RESPONSE_SCHEMA)
+_JSON_CONFIG_FALLBACK = _config_fallback(RESPONSE_SCHEMA)
+_JSON_CONFIG_ABIERTO = _config(RESPONSE_SCHEMA_ABIERTO)
+_JSON_CONFIG_FALLBACK_ABIERTO = _config_fallback(RESPONSE_SCHEMA_ABIERTO)
 
 
 # ---------------------------------------------------------------------------
@@ -128,6 +151,8 @@ _RE_NUMERO_RENGLON = re.compile(
     re.IGNORECASE,
 )
 _SIN_PROVEEDOR = "sin proveedor"
+# An offer of the open mode with neither name nor code (task 1.17), numbered within its renglon.
+_RE_SIN_PROVEEDOR_N = re.compile(r"^Sin proveedor \d+$")
 
 
 def _numero_de_renglon(crudo: Any) -> str:
@@ -155,17 +180,31 @@ def _texto(crudo: Any) -> str:
     return str(crudo).strip() if crudo is not None else ""
 
 
+def _sin_proveedor(numero: int) -> str:
+    return f"Sin proveedor {numero}"
+
+
+def _proveedor_escrito(crudo: Any) -> str:
+    """Open mode: the provider as the model wrote it, "" when there is neither name nor code."""
+    nombre = _texto(crudo)
+    if not nombre or nombre.lower() == _SIN_PROVEEDOR:
+        return ""
+    return _nombre_de_proveedor(nombre, 0)   # a code -> "Proveedor <code>"; a name as written
+
+
 # ---------------------------------------------------------------------------
 # One call
 # ---------------------------------------------------------------------------
 
 
 @handle_gemini_errors(max_retries=4, backoff_factor=40.0)
-def _llamar_gemini(prompt: str) -> str:
-    """Raw JSON text. Parsing and shape checks run outside, so they are not retried."""
-    response = generate_with_fallback(
-        get_next_client(), prompt, config=_JSON_CONFIG, fallback_config=_JSON_CONFIG_FALLBACK,
+def _llamar_gemini(prompt: str, abierto: bool = False) -> str:
+    """Raw JSON text. Parsing and shape checks run outside, so they are not retried. abierto picks
+    the open provider schema."""
+    config, fallback = (
+        (_JSON_CONFIG_ABIERTO, _JSON_CONFIG_FALLBACK_ABIERTO) if abierto else (_JSON_CONFIG, _JSON_CONFIG_FALLBACK)
     )
+    response = generate_with_fallback(get_next_client(), prompt, config=config, fallback_config=fallback)
     finish_reason = str(response.candidates[0].finish_reason) if response.candidates else None
     logger.info("Extracción de bloque: %d chars, finish_reason=%s", len(response.text), finish_reason)
     if finish_reason and "MAX_TOKENS" in finish_reason:
@@ -198,6 +237,7 @@ def _renglones_de(texto: str, perfil: PerfilEstructura, indice: int) -> list[_Re
     if not isinstance(renglones, list):
         raise RespuestaInvalidaError("la respuesta no es un objeto con la lista 'renglones'")
 
+    abierto = proveedor_abierto(perfil)
     proveedores = [_nombre_de_proveedor(crudo, i) for i, crudo in enumerate(perfil.proveedores)]
     leidos, fuera_de_lista, sin_precio = [], 0, 0
     for renglon in renglones:
@@ -205,19 +245,32 @@ def _renglones_de(texto: str, perfil: PerfilEstructura, indice: int) -> list[_Re
         if not isinstance(ofertas, list):
             raise RespuestaInvalidaError(f"renglón sin lista 'ofertas': {str(renglon)[:80]}")
         numero = _numero_de_renglon(renglon.get("renglon"))
-        expandidas = []
+        expandidas, sin_nombre = [], 0
         for oferta in ofertas:
-            p = oferta.get("p") if isinstance(oferta, dict) else None
-            if isinstance(p, bool) or not isinstance(p, int) or not 0 <= p < len(proveedores):
-                fuera_de_lista += 1
+            if not isinstance(oferta, dict):   # no provider and no price to read
+                if abierto:
+                    sin_precio += 1
+                else:
+                    fuera_de_lista += 1
                 continue
+            if abierto:
+                proveedor = _proveedor_escrito(oferta.get("proveedor"))
+            else:
+                p = oferta.get("p")
+                if isinstance(p, bool) or not isinstance(p, int) or not 0 <= p < len(proveedores):
+                    fuera_de_lista += 1
+                    continue
+                proveedor = proveedores[p]
             precio = _texto(oferta.get("precio"))
             if not es_oferta(precio, perfil):
                 sin_precio += 1
                 continue
+            if not proveedor:
+                sin_nombre += 1
+                proveedor = _sin_proveedor(sin_nombre)
             expandidas.append(OfertaExtraida(
                 renglon=numero,
-                proveedor=proveedores[p],
+                proveedor=proveedor,
                 precio=precio,
                 marca=_texto(oferta.get("marca")),
                 nota=_texto(oferta.get("nota")),
@@ -280,7 +333,8 @@ def _extraer_partes(bloque: Bloque, perfil: PerfilEstructura, instrucciones: Opt
     still truncates or fails is a problem; its siblings are kept."""
     prompt = construir_prompt(perfil, bloque, instrucciones)
     try:
-        renglones = _renglones_de(_llamar_gemini(prompt.texto), perfil, bloque.indice)
+        texto = _llamar_gemini(prompt.texto, abierto=proveedor_abierto(perfil))
+        renglones = _renglones_de(texto, perfil, bloque.indice)
         return _Lectura(renglones, [], prompt.capas, 1)
     except GeminiTruncationError as exc:
         mitades = dividir_bloque(bloque, perfil)
@@ -389,13 +443,16 @@ def unir_resultados(
 ) -> list[OfertaExtraida]:
     """Offers of every block, by block then reading order, with the profile's provider names,
     normalized renglones (labeled with their section when numbering restarts) and the first
-    block's offer for a renglon and provider (module doc)."""
+    block's offer for a renglon and provider (module doc). In the open provider mode the
+    "Sin proveedor N" offers are renumbered within each renglon across blocks and always kept."""
     canonicos: dict[str, str] = {}
     for posicion, crudo in enumerate(perfil.proveedores):
         nombre = _nombre_de_proveedor(crudo, posicion)
         canonicos.setdefault(_clave_proveedor(nombre) or nombre, nombre)
     hojas = {b.indice: b.hoja for b in bloques}
     reinicia = perfil.numeracion_reinicia_por_seccion
+    modo_abierto = proveedor_abierto(perfil)
+    sin_nombre: dict[tuple[int, str], int] = {}
 
     unidas: list[OfertaExtraida] = []
     secciones: list[int] = []
@@ -414,6 +471,15 @@ def unir_resultados(
                     seccion, vistos = seccion + 1, set()
                 vistos.add(renglon)
                 abierto = renglon
+            if modo_abierto and _RE_SIN_PROVEEDOR_N.match(oferta.proveedor):
+                # Unnamed offers are never the same provider: numbered on, never dropped.
+                lugar = (seccion if reinicia else 0, renglon)
+                sin_nombre[lugar] = sin_nombre.get(lugar, 0) + 1
+                unidas.append(oferta.model_copy(update={
+                    "renglon": renglon, "proveedor": _sin_proveedor(sin_nombre[lugar]),
+                }))
+                secciones.append(seccion)
+                continue
             clave_proveedor = _clave_proveedor(oferta.proveedor)
             proveedor = canonicos.get(clave_proveedor, oferta.proveedor) if clave_proveedor else oferta.proveedor
             clave = (seccion if reinicia else 0, renglon, clave_proveedor or proveedor)
