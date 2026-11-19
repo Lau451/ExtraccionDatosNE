@@ -313,6 +313,27 @@
        `proveedor`) sin subir la versión: ninguna extracción guardó traza con ella. `unir_resultados`
        renumera los "Sin proveedor N" por renglón entre bloques y nunca los toma por el mismo proveedor;
        los demás siguen con nombre canónico y primer bloque gana. Sin medir contra el set de referencia.
+- [ ] 1.17b Medición completa después de 1.13 a 1.17 (corrida `linea_base/20261119-100631`, 50 min). Sobre
+       los 19 documentos con salida en la etapa 0 y en esta: ofertas 8316 -> 7645 de 13598 (61.2% -> 56.2%),
+       marcas 79.6% -> 55.9%, inventadas 1413 -> 4916. Mejoran respecto de la etapa 0: nov_26 638 -> 992/992,
+       066 142 -> 141, PEDIDO 725 80 -> 132, Pliego 461 78 -> 79, FARMACIA 144 -> 670, c10150 311/311.
+       Empeoran por cosas nuevas:
+       - CP 30-26 963 -> 0/1066: el modo abierto de 1.17 (layout en filas) escribe el proveedor con el
+         código delante ("2982 PROVIMED LA PLATA SRL") y el esperado lo tiene sin código (1.20).
+       - ANAULA (marcas 47% -> 0%) y PRECIOS LIC 05 (99% -> 0%): todas las ofertas en `sin marca`; el perfil
+         de esta corrida no trajo un rol de marca y `_hay_columna_de_marca` decide por el rol (1.21).
+       - Descartables 1586 -> 0/1666 y Medicamentos JUNIO 1636 -> 0/1645: vuelven los renglones "1-1";
+         una primera tabla que no es de ofertas ("1;Alquimia S.R.L.;sin marca;800000.00") abre una segunda
+         sección. El analizador da `numeracion_reinicia_por_seccion` distinto en cada corrida (1.22).
+       - Faltas Ocasa 123 -> 39, PlanillaPreAdj 429 -> 58, LIC PRIV 12-26 64 -> 5 (1.18).
+- [ ] 1.20 Test + `extractor.py`/`prompt_builder.py`: el modo abierto de 1.17 solo con la lista de proveedores
+       del perfil vacía o hecha solo de códigos (todos números); con nombres en la lista, aunque el layout
+       sea en filas, vuelve el índice de 0.6. Las reglas de nombres de 1.17 no cambian.
+- [ ] 1.21 Test + `analizador.py`/`postproceso.py`/`orquestador.py`: si hay columna de marca se decide también
+       por los encabezados de las tablas del documento (una celda de encabezado con Marca, Laboratorio u
+       Observaciones), no solo por el rol que devuelve el modelo. Misma regla de 1.16 (solo columnas).
+- [ ] 1.22 Secciones falsas por una tabla inicial que no es de ofertas (Descartables, Medicamentos JUNIO):
+       diagnosticar qué tabla es y cortarla antes de extraer, o no abrir sección con ella.
 - [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
 - [ ] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0).
