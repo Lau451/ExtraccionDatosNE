@@ -381,6 +381,18 @@
          proveedor): el bloque cierra antes de pasarlo; un renglón más grande va solo. PlanillaPreAdj puede
          seguir mal por el aplanado de celdas de 1.19. Los archivos de `%TEMP%/diag/` ya no estaban:
          pendiente de medir con la corrida.
+       Medición de 1.24 y 1.25 (`linea_base/20261119-151938`, 21 archivos, 27 min; etapa 0 -> corrida previa
+       de cada documento -> ahora, ofertas correctas/inventadas): CP 30-26 963/91 -> 832/25 -> 1064/0 de 1066,
+       Faltas Ocasa 123/112 -> 39/47 -> 93/1 de 313, PlanillaPreAdj 429/99 -> 17/18 -> 61/32 de 660,
+       LIC PRIV 12-26 64 -> 5 -> 40 de 114. Sobre los 18 documentos comunes con la etapa 0: 8299 -> 9589 de
+       11953, inventadas 1299 -> 1166, marcas 6605 -> 8111.
+       Empeoran respecto de la corrida previa, sin causa todavía: PRECIOS LIC 05 1474/1 -> 653/544 (precios
+       correctos con el proveedor cambiado: 279.00 DUNCAN sale como MEDPHAMA y se esperaba LUMA), PEDIDO 725
+       132/2 -> 65/34 (precios cruzados entre "Proveedor 2/3/5"), 066 MED 141 -> 111, FARMACIA 670 -> 593.
+       Medicamentos JUNIO quedó sin salida: GeminiTruncationError en el analizador (perfil truncado en
+       14.424 caracteres, MAX_TOKENS); en `112254` dio 1473/1645. Siguen por debajo de la etapa 0: Faltas
+       Ocasa, PlanillaPreAdj, LIC PRIV 12-26, PEDIDO 725, 066 MED, PRECIOS LIC 05; de 1 a 7 ofertas en COMP
+       93-458-011, Comparativa (3), 05-26 y Muni Rivadavia.
 - [x] 1.25 Test + `extractor.py`/`prompt_builder.py`: proveedor fuera de la lista en modo índice. Faltas Ocasa
        (60 páginas, proveedores en columnas) tiene 18 proveedores en el esperado y el perfil lista 5 (los de la
        muestra): cada tabla trae su grupo de proveedores en el encabezado y el extractor descarta todo lo que no
