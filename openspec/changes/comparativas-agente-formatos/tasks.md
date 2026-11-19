@@ -357,6 +357,12 @@
          señal de 1.21 pedía que la celda empezara con la palabra. Ahora alcanza con la palabra en cualquier
          lugar de una celda de hasta 12 palabras, sin ":valor" y no después de "sin". Señal real:
          ANAULA, PRECIOS LIC 05 y Descartables True; PlanillaPreAdj False (decisión 1.16).
+       Medición de 1.22 y 1.23 (`linea_base/20261119-112254`, etapa 0 -> ahora): CP 30-26 963 -> 832/1066
+       (marcas 95.2%; faltan 196, 10 renglones sin leer), PRECIOS LIC 05 1470 -> 1474/1475 (marcas 91.5%),
+       Descartables 18 -> 1630/1666 (marcas 88.5%), Medicamentos JUNIO 17 -> 1473/1645 (marcas 73.3%).
+       Siguen por debajo de la etapa 0: CP 30-26, PlanillaPreAdj, LIC PRIV 12-26 y Faltas Ocasa; diferencias
+       de 1 a 7 ofertas en COMP 93-458-011, Comparativa (3), 05-26 y Muni Rivadavia (a confirmar en la
+       corrida completa).
 - [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
 - [ ] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0).
