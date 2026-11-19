@@ -178,7 +178,9 @@ def test_senales_sin_encabezado_repetido():
 # Task 1.21: whether a brand column exists is also read from the document's table headers.
 
 @pytest.mark.parametrize("nombre", ["MARCA", "Laboratorio", "OBSERVACIONES", "Marca ofrecida", "Marca/Laboratorio",
-                                    "Observación"])
+                                    "Observación",
+                                    # PRECIOS LIC 05 2026 (task 1.23): the brand word is not the first one.
+                                    "IDENTIFICACIÓN DE MARCA Y/O MODELO, O ESPECIFICACIÓN TÉCNICA"])
 def test_senales_columna_de_marca_por_una_celda_de_encabezado(nombre):
     fragmentos = _paginas(_tabla(["Renglón", "Descripción", nombre, "P.Unit"], ["1", "PARACETAMOL", "ELEA", "10,00"]))
     assert an.calcular_senales(fragmentos).columna_de_marca is True
@@ -374,3 +376,9 @@ def test_huella_cambia_con_un_encabezado_o_con_el_layout():
     base = an.huella_estructural(_perfil(), doc)
     assert base != an.huella_estructural(_perfil(), otro)
     assert base != an.huella_estructural(_perfil(layout="mixto"), doc)
+
+
+@pytest.mark.parametrize("celda", ["Sin marca", "MARCA: KLONAL - CERTIFICADO: 58743",
+                                   "Descripción del producto con la marca que prefiera el oferente y otros datos"])
+def test_celda_que_no_nombra_una_columna_de_marca(celda):
+    assert an._nombra_columna_de_marca(celda) is False

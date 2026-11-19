@@ -182,12 +182,15 @@ _ROTULO_CON_VALOR = re.compile(r":\s*\S")
 
 
 def _nombra_columna_de_marca(celda: str) -> bool:
-    """'MARCA', 'Laboratorio', 'Marca ofrecida', 'Marca/Laboratorio': a short cell opened by a
-    brand column name. 'Observaciones : X' is a label with its value, not a header (decision 1.16)."""
+    """'MARCA', 'Laboratorio', 'Marca ofrecida', 'IDENTIFICACION DE MARCA Y/O MODELO': a short cell
+    (up to 12 words) with a brand column name, not after "sin". 'Observaciones : X' is a label with
+    its value, not a header (decision 1.16)."""
     palabras = _normalizar(celda).split()
-    return (
-        bool(palabras) and palabras[0] in _NOMBRES_DE_MARCA and len(palabras) <= 4
-        and not _ROTULO_CON_VALOR.search(celda)
+    if not palabras or len(palabras) > 12 or _ROTULO_CON_VALOR.search(celda):
+        return False
+    return any(
+        palabra in _NOMBRES_DE_MARCA and (i == 0 or palabras[i - 1] != "sin")
+        for i, palabra in enumerate(palabras)
     )
 
 

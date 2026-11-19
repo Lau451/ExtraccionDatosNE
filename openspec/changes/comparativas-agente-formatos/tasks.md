@@ -346,6 +346,17 @@
        traza guardada todavía): "A table that only lists the providers and their terms (...) is not an offer
        table: return no renglones for it"; el prompt del analizador dice que esa tabla no es una sección ni
        reinicia la numeración. Pendiente de medir.
+- [x] 1.23 Test + `extractor.py`/`analizador.py`, por la remedición de 1.20 y 1.21 (`linea_base/20261119-110318`):
+       nov_26 992/992 (marcas 91.9%), ANAULA 1578/1587 (marcas 46.8%), PRECIOS LIC 05 1439/1475 pero marcas
+       0.4%, CP 30-26 sigue en 0/1066, PlanillaPreAdj 17/660.
+       - CP 30-26: el documento escribe el proveedor con el código de vendedor delante ("2982 PROVIMED LA PLATA
+         SRL") y el esperado sin él. `_nombre_de_proveedor` saca un código de 3 o más dígitos seguido de
+         espacio y letra ("3M ARGENTINA" y "9 DE JULIO SRL" quedan igual). Ningún esperado tiene un proveedor
+         con código delante.
+       - PRECIOS LIC 05: el encabezado es "IDENTIFICACIÓN DE MARCA Y/O MODELO, O ESPECIFICACIÓN TÉCNICA"; la
+         señal de 1.21 pedía que la celda empezara con la palabra. Ahora alcanza con la palabra en cualquier
+         lugar de una celda de hasta 12 palabras, sin ":valor" y no después de "sin". Señal real:
+         ANAULA, PRECIOS LIC 05 y Descartables True; PlanillaPreAdj False (decisión 1.16).
 - [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
 - [ ] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0).

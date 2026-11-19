@@ -165,10 +165,15 @@ def _numero_de_renglon(crudo: Any) -> str:
     return coincidencia.group(1) if coincidencia else ""
 
 
+_CODIGO_DELANTE = re.compile(r"^\d{3,}\s+(?=[^\W\d_])")
+
+
 def _nombre_de_proveedor(crudo: Any, posicion: int) -> str:
     """Unnamed provider -> "Proveedor N" by its 0-based position; a name that is only a number
-    (a vendor id) -> "Proveedor <id>"."""
+    (a vendor id) -> "Proveedor <id>"; a vendor code of 3+ digits before the name is dropped
+    ("2982 PROVIMED LA PLATA SRL" -> "PROVIMED LA PLATA SRL", task 1.23)."""
     nombre = str(crudo).strip() if crudo is not None else ""
+    nombre = _CODIGO_DELANTE.sub("", nombre)
     if not nombre or nombre.lower() == _SIN_PROVEEDOR:
         return f"Proveedor {posicion + 1}"
     if nombre.isdigit():

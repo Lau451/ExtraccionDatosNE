@@ -572,3 +572,14 @@ def test_union_in_open_mode_numbers_unnamed_offers_across_blocks_without_collaps
     assert [(o.renglon, o.proveedor, o.precio) for o in ofertas] == [
         ("1", "Sin proveedor 1", "1.00"), ("1", "Sin proveedor 2", "2.00"), ("1", "Proveedor 9", "1.00"),
         ("1", "Sin proveedor 3", "3.00"), ("2", "Sin proveedor 1", "5.00")]
+
+
+@pytest.mark.parametrize("crudo, nombre", [
+    ("2982 PROVIMED LA PLATA SRL", "PROVIMED LA PLATA SRL"),   # CP 30-26: vendor code before the name
+    ("50096 BIASUCCI SRL", "BIASUCCI SRL"),
+    ("3M ARGENTINA", "3M ARGENTINA"),
+    ("9 DE JULIO SRL", "9 DE JULIO SRL"),
+    ("5455", "Proveedor 5455"),
+])
+def test_provider_name_drops_a_leading_vendor_code(crudo, nombre):
+    assert ex._nombre_de_proveedor(crudo, 0) == nombre
