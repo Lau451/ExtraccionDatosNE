@@ -94,6 +94,53 @@ def test_muestra_de_muchos_fragmentos_toma_primeros_medio_y_ultimo_dentro_del_to
     assert muestra[-1].etiqueta == "page 20"
 
 
+def _tabla_rellena(ancho: int, *filas: list[str]) -> str:
+    """Pipe table padded like pandas.to_markdown on a wide sheet: every cell to `ancho`."""
+    def linea(celdas: list[str]) -> str:
+        return "|" + "|".join(f" {c.ljust(ancho)} " for c in celdas) + "|"
+    separador = "|" + "|".join(":" + "-" * (ancho + 1) for _ in filas[0]) + "|"
+    return "\n".join([linea(filas[0]), separador] + [linea(f) for f in filas[1:]])
+
+
+def test_muestra_colapsa_el_relleno_de_las_celdas_sin_tocar_su_contenido():
+    tabla = _tabla_rellena(
+        30,
+        ["", "OFERENTE Nº 1", "OFERENTE Nº 2"],
+        ["RENGLON", "SIST FARM SA", "ERCO  S.A."],
+        ["3", "1", ""],
+    )
+    texto = "Comparativa  066-2026   MED\n" + tabla + "\nNota:   fin"
+    muestra = an.seleccionar_muestra([Fragmento(paginas=None, hoja="Hoja1", texto=texto)])
+    assert muestra[0].texto == (
+        "Comparativa  066-2026   MED\n"
+        "| | OFERENTE Nº 1 | OFERENTE Nº 2 |\n"
+        "|:---|:---|:---|\n"
+        "| RENGLON | SIST FARM SA | ERCO  S.A. |\n"
+        "| 3 | 1 | |\n"
+        "Nota:   fin"
+    )
+
+
+def test_muestra_entera_cuando_el_relleno_excede_el_tope_pero_la_tabla_compacta_entra():
+    filas = [["RENGLON", "DESCRIPCION", "STARICCO"]] + [[str(i), f"ITEM {i}", "1,00"] for i in range(1, 101)]
+    texto = _tabla_rellena(200, *filas)
+    assert len(texto) > an.MAX_CARACTERES_MUESTRA
+    muestra = an.seleccionar_muestra([Fragmento(paginas=None, hoja="Hoja1", texto=texto)])
+    assert len(muestra[0].texto) <= an.MAX_CARACTERES_MUESTRA
+    assert an._OMITIDO not in muestra[0].texto
+    for fila in filas:
+        assert "| " + " | ".join(fila) + " |" in muestra[0].texto
+
+
+def test_muestra_de_varios_fragmentos_rellenos_mide_el_tope_sobre_el_texto_compacto():
+    filas = [["RENGLON", "ESPERONE"]] + [[str(i), "2,00"] for i in range(1, 21)]
+    fragmentos = _paginas(*[_tabla_rellena(300, *filas) for _ in range(3)])
+    assert len(fragmentos[0].texto) > an._CARACTERES_INICIO
+    muestra = an.seleccionar_muestra(fragmentos)
+    assert [m.indice for m in muestra] == [0, 1, 2]
+    assert all(an._OMITIDO not in m.texto and "| 20 | 2,00 |" in m.texto for m in muestra)
+
+
 def test_muestra_sin_fragmentos_es_error():
     with pytest.raises(an.AnalisisEstructuraError):
         an.seleccionar_muestra([])
@@ -262,6 +309,14 @@ def test_huella_ignora_proveedores_y_filas_de_continuacion():
     perfil_a = _perfil(layout="proveedores_en_columnas", proveedores=["Drogueria Alfa", "Droguería Beta"])
     perfil_b = _perfil(layout="proveedores_en_columnas", proveedores=["FARMEX", "KELLERHOFF"])
     assert an.huella_estructural(perfil_a, doc_a) == an.huella_estructural(perfil_b, doc_b)
+
+
+def test_huella_igual_para_el_fragmento_relleno_y_el_compacto():
+    filas = [["Renglón", "Descripción", "DROGUERIA ALFA"], ["1", "PARACETAMOL", "1,00"]]
+    relleno = _paginas(_tabla_rellena(40, *filas))
+    compacto = _paginas(_tabla(*filas))
+    perfil = _perfil(layout="proveedores_en_columnas", proveedores=["DROGUERIA ALFA"])
+    assert an.huella_estructural(perfil, relleno) == an.huella_estructural(perfil, compacto)
 
 
 def test_huella_cambia_con_un_encabezado_o_con_el_layout():

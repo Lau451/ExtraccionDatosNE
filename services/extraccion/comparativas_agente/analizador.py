@@ -84,6 +84,32 @@ def _etiqueta(fragmento: Fragmento) -> str:
     return "whole document"
 
 
+_CELDA_SEPARADOR = re.compile(r"^(:?)-+(:?)$")
+
+
+def _compactar_linea(linea: str) -> str:
+    """'|  a     |   b |' -> '| a | b |' and '|:----|-----:|' -> '|:---|---:|'.
+
+    Only the padding around each cell goes; the cell text itself is kept as written."""
+    celdas = [celda.strip() for celda in linea.strip()[1:-1].split("|")]
+    separadores = [_CELDA_SEPARADOR.match(c) for c in celdas]
+    if all(separadores):
+        return "|" + "|".join(f"{m.group(1)}---{m.group(2)}" for m in separadores) + "|"
+    return "|" + "|".join(f" {c} " if c else " " for c in celdas) + "|"
+
+
+def _compactar_tablas(texto: str) -> str:
+    """Drop the space padding of markdown table cells (pandas pads every cell to the widest
+    one of its column, so a wide sheet is mostly spaces). Other lines are left as they are."""
+    lineas = []
+    for linea in texto.splitlines(keepends=True):
+        contenido = linea.rstrip("\r\n")
+        limpia = contenido.strip()
+        es_fila = len(limpia) > 1 and limpia.startswith("|") and limpia.endswith("|")
+        lineas.append(_compactar_linea(contenido) + linea[len(contenido):] if es_fila else linea)
+    return "".join(lineas)
+
+
 def _recortar(texto: str, limite: int) -> str:
     """Cut texto to limite chars keeping its start and its end."""
     if len(texto) <= limite:
@@ -94,24 +120,26 @@ def _recortar(texto: str, limite: int) -> str:
 
 
 def seleccionar_muestra(fragmentos: list[Fragmento]) -> list[Muestra]:
-    """First fragments up to half the budget, then the middle and the last one, in order."""
+    """First fragments up to half the budget, then the middle and the last one, in order.
+
+    Table padding is dropped before measuring and cutting (_compactar_tablas)."""
     if not fragmentos:
         raise AnalisisEstructuraError("documento sin fragmentos: no hay nada que analizar")
+    textos = [_compactar_tablas(f.texto) for f in fragmentos]
     if len(fragmentos) == 1:
-        unico = fragmentos[0]
-        return [Muestra(0, _etiqueta(unico), _recortar(unico.texto, MAX_CARACTERES_MUESTRA))]
+        return [Muestra(0, _etiqueta(fragmentos[0]), _recortar(textos[0], MAX_CARACTERES_MUESTRA))]
 
-    elegidos: dict[int, str] = {0: _recortar(fragmentos[0].texto, _CARACTERES_INICIO)}
+    elegidos: dict[int, str] = {0: _recortar(textos[0], _CARACTERES_INICIO)}
     usados = len(elegidos[0])
     for indice in range(1, len(fragmentos)):
-        texto = fragmentos[indice].texto
+        texto = textos[indice]
         if usados + len(texto) > _CARACTERES_INICIO:
             break
         elegidos[indice] = texto
         usados += len(texto)
     for indice, limite in ((len(fragmentos) // 2, _CARACTERES_MEDIO), (len(fragmentos) - 1, _CARACTERES_FINAL)):
         if indice not in elegidos:
-            elegidos[indice] = _recortar(fragmentos[indice].texto, limite)
+            elegidos[indice] = _recortar(textos[indice], limite)
     return [Muestra(i, _etiqueta(fragmentos[i]), elegidos[i]) for i in sorted(elegidos)]
 
 

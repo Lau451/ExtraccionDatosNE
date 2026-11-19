@@ -285,8 +285,11 @@
        hoja tiene 1.156.751 caracteres por el relleno de las celdas Markdown, y la fila con los nombres
        no entra en la muestra (1.15b). nov_26 sale sin ofertas: el perfil trae 0 proveedores y el
        extractor descarta las 1085 por fuera de lista (antes 0/992 correctas también; 1.17).
-- [ ] 1.15b Test + `analizador.py`: la muestra colapsa los espacios de relleno de las celdas Markdown
+- [x] 1.15b Test + `analizador.py`: la muestra colapsa los espacios de relleno de las celdas Markdown
        antes de recortar, para que una hoja ancha muestre sus filas de encabezado completas.
+       La huella y las señales siguen leyendo el texto original. En 066 el primer fragmento pasa de
+       1.156.751 a 111.292 caracteres en la muestra. Medición (`linea_base/20261119-095312`): 066-2026 MED
+       0 -> 141/142, marcas 68.1% (algunas marcas salen con la descripción entera).
 - [~] 1.16 Marca de PlanillaPreAdj: viene como "Observaciones : X" dentro de la descripción, sin columna
        propia; el post-proceso decide por el nombre del rol (`_hay_columna_de_marca`) y deja todo en
        `sin marca`. **Decisión del usuario (2026-11-19): queda estricto**, la marca sale solo de una columna
