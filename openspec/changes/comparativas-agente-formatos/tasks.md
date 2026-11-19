@@ -403,6 +403,28 @@
        PROVEEDOR_FUERA_DE_LISTA después de la lista numerada (sin subir la versión, ninguna traza guardada).
        Sin `p` válido ni `proveedor` (o "Sin proveedor"), la oferta sigue contando como fuera de lista.
        Pendiente de medir.
+- [x] 1.26 Diagnóstico de los retrocesos de `20261119-151938` (PRECIOS LIC 05 1474 -> 653 con proveedores
+       cambiados, PEDIDO 725 132 -> 65 con precios cruzados, 066 MED, FARMACIA, Medicamentos JUNIO sin
+       perfil por MAX_TOKENS): ¿se repiten al volver a correr?, ¿cambian el perfil o los bloques (1.24) o el
+       prompt (1.25)? Pedido del usuario: "VAMOS CON EL 1,26, TAMBIEN PODES VE SI CAMBIANDO EL MODELO A
+       COMPARATIVAS PUEDE LLEGAR A FUNCIONAR": comparar con `gemini-3-flash-preview` como modelo principal
+       sobre los mismos documentos (hoy `gemini-2.5-flash`, sin thinking y temperatura 0, PA-4).
+       Corridas de los 5 documentos (ofertas correctas/inventadas; script de diagnóstico fuera del repo):
+       | documento | etapa 0 | 2.5 flash `155552` | 3-flash-preview `160236` | 3.8 flash LOW `161550` |
+       | PRECIOS LIC 05 | 1470/169 | 744/385 | 1475/0 | 1475/0 |
+       | PEDIDO 725 | 80/27 | 65/34 | 159/0 | 159/0 |
+       | 066 MED | 142/4 | 111/43 | 130/54 | 142/2 |
+       | FARMACIA | 144/234 | 583/345 | 881/173 (marcas 1.8%) | 982/114 (marcas 69.1%) |
+       | Medicamentos JUNIO | 17/114 | sin salida (perfil MAX_TOKENS) | 1595/5 | 1638/33 |
+       - Con 2.5 flash los retrocesos se repiten (PEDIDO 725 y 066 MED dan lo mismo que en `151938`).
+       - Bloques con el mismo perfil, antes y después de 1.24: PRECIOS LIC 05 pasa de 5 bloques de ~61k
+         caracteres a 8 de ~40k (el tope de 1.24); PEDIDO 725 y FARMACIA quedan iguales (su retroceso no viene
+         del corte). 066 MED: el analizador devuelve `patron_renglon` "^\[0-9]+\s*$" (corchete escapado) y
+         queda un bloque de 1,1M caracteres con y sin 1.24.
+       - `gemini-3.8-flash` rechaza `thinking_level` MINIMAL (400 INVALID_ARGUMENT); con LOW anda. La primera
+         prueba (`160916`) cayó al respaldo `gemini-3-flash-preview` en las 36 llamadas: no cuenta.
+       - Con 3.8 flash (LOW) ningún documento queda por debajo de la etapa 0; tarda ~11 min contra ~6,5 de
+         3-flash-preview en estos 5 documentos.
 - [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
 - [ ] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0). PlanillaPreAdj
