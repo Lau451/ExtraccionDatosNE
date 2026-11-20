@@ -513,3 +513,217 @@ class TestDeteccionDeEscaneoRepartida:
             Fragmento(paginas=(1, 1), hoja=None, texto=TEXTO_LARGO),
         ]
         assert llamadas == [pdf]
+
+
+# --- 1.19: filas de tabla que pdfplumber junta en una sola -------------------------------------
+#
+# Datos inventados. La tabla solo tiene líneas verticales y los bordes de arriba, abajo y bajo el
+# encabezado (sin líneas entre filas), así que pdfplumber arma una sola fila con varias líneas de
+# texto en cada celda. La descripción de cada oferta sigue en dos líneas más ("Observaciones :" y
+# la marca), sin nada en las otras columnas.
+
+COLUMNAS_SIN_LINEAS_ENTRE_FILAS = [40, 80, 120, 260, 440, 520]
+OFERTAS_SIN_LINEAS_ENTRE_FILAS = [
+    ("1", "1", "DROGUERIA ALFA", "PARACETAMOL 500MG", "100,00", "MARCA UNO"),
+    ("1", "2", "DROGUERIA BETA", "PARACETAMOL 500MG", "110,00", "MARCA DOS"),
+    ("2", "1", "DROGUERIA GAMMA", "IBUPROFENO 400MG", "200,00", "MARCA TRES"),
+]
+
+
+def _generar_pdf_sin_lineas_entre_filas(destino: Path) -> None:
+    from reportlab.pdfgen import canvas
+
+    xs = COLUMNAS_SIN_LINEAS_ENTRE_FILAS
+    lienzo = canvas.Canvas(str(destino))
+    lienzo.setFont("Helvetica", 9)
+    lienzo.drawString(40, 800, "Planilla de prueba - Concurso de precios 99/26")
+    for x in xs:
+        lienzo.line(x, 780, x, 600)
+    for y in (780, 762, 600):
+        lienzo.line(xs[0], y, xs[-1], y)
+    for x, titulo in zip(xs, ["Item", "Orden", "Proveedor", "Descripcion", "Precio"]):
+        lienzo.drawString(x + 3, 767, titulo)
+    y = 748
+    for item, orden, proveedor, descripcion, precio, marca in OFERTAS_SIN_LINEAS_ENTRE_FILAS:
+        for x, texto in zip(xs, [item, orden, proveedor, descripcion, precio]):
+            lienzo.drawString(x + 3, y, texto)
+        lienzo.drawString(xs[3] + 3, y - 12, "Observaciones :")
+        lienzo.drawString(xs[3] + 3, y - 24, marca)
+        y -= 36
+    lienzo.showPage()
+    lienzo.save()
+
+
+LINEAS_CON_CANTIDAD_EN_RECUADRO = [
+    ("1", "PARACETAMOL 500MG", "120", "$ 10.50"),
+    ("2", "IBUPROFENO 400MG", "80", "$ 22.00"),
+]
+
+
+def _generar_pdf_con_recuadros_dentro_de_las_lineas(destino: Path) -> None:
+    """Texto en líneas con la cantidad dentro de un recuadro: los recuadros no son una tabla."""
+    from reportlab.pdfgen import canvas
+
+    lienzo = canvas.Canvas(str(destino))
+    lienzo.setFont("Helvetica", 9)
+    lienzo.drawString(40, 800, "Adjudicacion de prueba - Procedimiento 99/26")
+    lienzo.drawString(40, 780, "DROGUERIA ALFA")
+    y = 760
+    for renglon, descripcion, cantidad, precio in LINEAS_CON_CANTIDAD_EN_RECUADRO:
+        lienzo.drawString(40, y, renglon)
+        lienzo.drawString(60, y, descripcion)
+        lienzo.rect(245, y - 3, 30, 12)
+        lienzo.drawString(250, y, cantidad)
+        lienzo.drawString(300, y, precio)
+        y -= 12
+    lienzo.drawString(40, y - 8, "Total proveedor $ 3,020.00")
+    lienzo.showPage()
+    lienzo.save()
+
+
+class TestFilasJuntadasPorPdfplumber:
+    def test_cada_fila_de_la_tabla_sale_en_su_propia_fila(self, tmp_path, pdf_nativo_sin_servicios):
+        pdf = tmp_path / "sin_lineas_entre_filas.pdf"
+        _generar_pdf_sin_lineas_entre_filas(pdf)
+
+        assert parse_document_fragmentos(pdf) == [Fragmento(paginas=(1, 1), hoja=None, texto=(
+            "Planilla de prueba - Concurso de precios 99/26\n\n"
+            "| Item | Orden | Proveedor | Descripcion | Precio |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| 1 | 1 | DROGUERIA ALFA | PARACETAMOL 500MG Observaciones : MARCA UNO | 100,00 |\n"
+            "| 1 | 2 | DROGUERIA BETA | PARACETAMOL 500MG Observaciones : MARCA DOS | 110,00 |\n"
+            "| 2 | 1 | DROGUERIA GAMMA | IBUPROFENO 400MG Observaciones : MARCA TRES | 200,00 |"
+        ))]
+
+    def test_parse_document_sigue_igual_con_las_filas_juntadas(self, tmp_path):
+        pdf = tmp_path / "sin_lineas_entre_filas.pdf"
+        _generar_pdf_sin_lineas_entre_filas(pdf)
+
+        filas = [linea for linea in parsers._extract_native_pdf(pdf).split("\n") if linea.startswith("| 1 1 2 ")]
+        assert len(filas) == 1
+
+    def test_una_celda_partida_en_dos_lineas_sigue_en_su_fila(self, tmp_path, pdf_nativo_sin_servicios):
+        pdf = tmp_path / "celda_partida.pdf"
+        from reportlab.lib import colors
+        from reportlab.platypus import SimpleDocTemplate, Table, TableStyle
+
+        tabla = Table([
+            ["Renglon", "Descripcion", "Precio"],
+            ["1", "PARACETAMOL 500MG\nCOMPRIMIDOS X 20", "100,00"],
+            ["2", "IBUPROFENO 400MG", "200,00"],
+        ])
+        tabla.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 1, colors.black)]))
+        SimpleDocTemplate(str(pdf)).build([tabla])
+
+        assert parse_document_fragmentos(pdf)[0].texto == (
+            "| Renglon | Descripcion | Precio |\n"
+            "| --- | --- | --- |\n"
+            "| 1 | PARACETAMOL 500MG COMPRIMIDOS X 20 | 100,00 |\n"
+            "| 2 | IBUPROFENO 400MG | 200,00 |"
+        )
+
+    def test_recuadros_dentro_de_las_lineas_de_texto_no_son_tabla(self, tmp_path, pdf_nativo_sin_servicios):
+        pdf = tmp_path / "recuadros.pdf"
+        _generar_pdf_con_recuadros_dentro_de_las_lineas(pdf)
+
+        assert parse_document_fragmentos(pdf) == [Fragmento(paginas=(1, 1), hoja=None, texto=(
+            "Adjudicacion de prueba - Procedimiento 99/26\n"
+            "DROGUERIA ALFA\n"
+            "1 PARACETAMOL 500MG 120 $ 10.50\n"
+            "2 IBUPROFENO 400MG 80 $ 22.00\n"
+            "Total proveedor $ 3,020.00"
+        ))]
+
+    def test_celdas_partidas_en_varias_lineas_de_una_fila_con_bordes_no_se_parten(
+        self, tmp_path, pdf_nativo_sin_servicios
+    ):
+        """Varias celdas de la misma fila en dos o tres líneas, centradas en vertical: es una sola fila."""
+        pdf = tmp_path / "celdas_centradas.pdf"
+        from reportlab.lib import colors
+        from reportlab.platypus import SimpleDocTemplate, Table, TableStyle
+
+        tabla = Table([
+            ["N", "Proveedor", "Minimo", "Entrega", "Pago"],
+            ["30", "DROGUERIA ALFA SA\nCIUDAD UNO\nventas@alfa.test", "$ 0,00", "4 dias despues\nde la confirmacion",
+             "Cuenta corriente\na 60 dias"],
+            ["31", "DROGUERIA BETA SRL\nCIUDAD DOS", "$ 150.000,00", "2 dias despues\nde la confirmacion",
+             "Cuenta corriente"],
+        ])
+        tabla.setStyle(TableStyle([
+            ("GRID", (0, 0), (-1, -1), 1, colors.black),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ]))
+        SimpleDocTemplate(str(pdf)).build([tabla])
+
+        assert parse_document_fragmentos(pdf)[0].texto == (
+            "| N | Proveedor | Minimo | Entrega | Pago |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| 30 | DROGUERIA ALFA SA CIUDAD UNO ventas@alfa.test | $ 0,00 | 4 dias despues de la confirmacion"
+            " | Cuenta corriente a 60 dias |\n"
+            "| 31 | DROGUERIA BETA SRL CIUDAD DOS | $ 150.000,00 | 2 dias despues de la confirmacion"
+            " | Cuenta corriente |"
+        )
+
+    def test_columna_con_un_solo_valor_y_continuacion_en_dos_columnas(self, tmp_path, pdf_nativo_sin_servicios):
+        """Una alternativa solo en la primera oferta y una observación que se corre a la columna del precio."""
+        from reportlab.pdfgen import canvas
+
+        pdf = tmp_path / "columna_rala.pdf"
+        xs = [40, 70, 100, 130, 260, 440, 520]
+        lienzo = canvas.Canvas(str(pdf))
+        lienzo.setFont("Helvetica", 9)
+        for x in xs:
+            lienzo.line(x, 780, x, 600)
+        for y in (780, 762, 600):
+            lienzo.line(xs[0], y, xs[-1], y)
+        for x, titulo in zip(xs, ["Item", "Alt", "Orden", "Proveedor", "Descripcion", "Precio"]):
+            lienzo.drawString(x + 3, 767, titulo)
+        filas = [
+            ["3", "1", "1", "DROGUERIA ALFA", "IBUPROFENO 400MG", "200,00"],
+            [None, None, None, None, "Observaciones : MARCA UNO", None],
+            ["3", "", "2", "DROGUERIA BETA", "IBUPROFENO 400MG", "210,00"],
+            [None, None, None, None, "Observaciones : MARCA DOS/TRES", "/"],
+            ["3", "", "3", "DROGUERIA GAMMA", "IBUPROFENO 400MG", "220,00"],
+        ]
+        y = 748
+        for fila in filas:
+            for x, texto in zip(xs, fila):
+                if texto:
+                    lienzo.drawString(x + 3, y, texto)
+            y -= 12
+        lienzo.showPage()
+        lienzo.save()
+
+        assert parse_document_fragmentos(pdf)[0].texto == (
+            "| Item | Alt | Orden | Proveedor | Descripcion | Precio |\n"
+            "| --- | --- | --- | --- | --- | --- |\n"
+            "| 3 | 1 | 1 | DROGUERIA ALFA | IBUPROFENO 400MG Observaciones : MARCA UNO | 200,00 |\n"
+            "| 3 |  | 2 | DROGUERIA BETA | IBUPROFENO 400MG Observaciones : MARCA DOS/TRES | 210,00 / |\n"
+            "| 3 |  | 3 | DROGUERIA GAMMA | IBUPROFENO 400MG | 220,00 |"
+        )
+
+    def test_recuadro_al_lado_de_un_bloque_de_texto_sigue_siendo_tabla(self, tmp_path, pdf_nativo_sin_servicios):
+        """Un recuadro a la izquierda y texto a la derecha en otras alturas: es una tabla, no texto en línea."""
+        from reportlab.pdfgen import canvas
+
+        pdf = tmp_path / "recuadro_al_costado.pdf"
+        lienzo = canvas.Canvas(str(pdf))
+        lienzo.setFont("Helvetica", 9)
+        lienzo.rect(40, 700, 120, 60)
+        lienzo.line(40, 730, 160, 730)
+        lienzo.drawString(44, 745, "Cantidad: 300 Unidades")
+        lienzo.drawString(44, 715, "Marca: MARCA UNO")
+        for y, texto in [
+            (754, "DROGUERIA ALFA SA $ 205,80 $ 61.742,97 MARCA DOS unidades"),
+            (739, "DROGUERIA BETA SRL $ 222,95 $ 66.885,00 MARCA TRES unidad"),
+            (724, "DROGUERIA GAMMA SA $ 298,01 $ 89.403,00 MARCA CUATRO caja"),
+            (709, "DROGUERIA DELTA SRL $ 309,69 $ 92.907,00 MARCA CINCO caja"),
+        ]:
+            lienzo.drawString(170, y, texto)
+        lienzo.showPage()
+        lienzo.save()
+
+        texto = parse_document_fragmentos(pdf)[0].texto
+        assert "| Cantidad: 300 Unidades Marca: MARCA UNO |\n| --- |" in texto
+        assert "DROGUERIA ALFA SA $ 205,80 $ 61.742,97 MARCA DOS unidades" in texto
+        assert "DROGUERIA DELTA SRL $ 309,69 $ 92.907,00 MARCA CINCO caja" in texto

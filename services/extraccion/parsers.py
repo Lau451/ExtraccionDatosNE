@@ -1068,10 +1068,142 @@ def is_scanned_pdf_spread(path: Path, sample_pages: int = 5) -> bool:
         doc.close()
 
 
+def _char_center(obj) -> tuple[float, float]:
+    return (obj["x0"] + obj["x1"]) / 2, (obj["top"] + obj["bottom"]) / 2
+
+
+def _table_inside_text_lines(page, table) -> bool:
+    """True when the table is the smaller part of the text lines it crosses.
+
+    Boxes drawn around a few cells of a text line (a quantity, a price) make
+    `find_tables()` return a "table" that is only those cells; taking it out
+    of its lines separates each value from its row. Such a table has more
+    text beside it, at the same height, than inside it, and every text line
+    inside it continues outside it on the same baseline. A real table may
+    have a few characters beside it (a margin stamp, text running past its
+    border) but holds most of the text of its lines; a box next to a block of
+    text (a two-column layout) has its own lines, not those of the block.
+    """
+    x0, top, x1, bottom = table.bbox
+    inside = 0
+    beside: list[dict] = []
+    for char in page.chars:
+        if not char["text"].strip():
+            continue
+        cx, cy = _char_center(char)
+        if top <= cy <= bottom:
+            if x0 <= cx <= x1:
+                inside += 1
+            else:
+                beside.append(char)
+    if len(beside) <= inside:
+        return False
+    return all(
+        any(abs(char["bottom"] - line_bottom) <= 1 for char in beside)
+        for _, line_bottom, _ in _cell_lines(page, table.bbox)
+    )
+
+
+def _cell_lines(page, bbox) -> list[tuple[float, float, str]]:
+    """(top, bottom, text) of each text line whose characters fall inside `bbox`."""
+    x0, top, x1, bottom = bbox
+
+    def inside(obj) -> bool:
+        if obj.get("object_type") != "char":
+            return False
+        cx, cy = _char_center(obj)
+        return x0 <= cx <= x1 and top <= cy <= bottom
+
+    return [
+        (line["top"], line["bottom"], line["text"].strip())
+        for line in page.filter(inside).extract_text_lines()
+        if line["text"].strip()
+    ]
+
+
+def _rows_from_text_lines(page, cells: list) -> list[list] | None:
+    """Rebuild the rows of one table row that holds several visual rows.
+
+    The text lines of every cell are grouped by height into visual lines. Each
+    line of the anchor column (the leftmost column with text, usually the item
+    number) starts a row; a visual line without it continues the previous row
+    (a wrapped name, an observation under the description).
+
+    Returns None when the cells are not several rows: the anchor has fewer
+    than two lines, or the other columns don't hold one value per row. With
+    two rows every column with text needs a value on both starting lines;
+    with three or more, at least three columns need a value on every starting
+    line (a column with a value in only some rows is accepted). Cells that
+    only wrap their text don't line up that way: a cell of one line (a
+    number, a price) has a value on a single starting line.
+    """
+    lines = sorted(
+        (top, bottom, col, text)
+        for col, bbox in enumerate(cells)
+        if bbox is not None
+        for top, bottom, text in _cell_lines(page, bbox)
+    )
+    bands: list[list] = []   # [top, bottom, {col: text}]
+    for top, bottom, col, text in lines:
+        center = (top + bottom) / 2
+        if bands and bands[-1][0] <= center <= bands[-1][1] and col not in bands[-1][2]:
+            bands[-1][1] = max(bands[-1][1], bottom)
+            bands[-1][2][col] = text
+        else:
+            bands.append([top, bottom, {col: text}])
+
+    columns_with_text = {col for _, _, col, _ in lines}
+    if not columns_with_text:
+        return None
+    anchor = min(columns_with_text)
+    starts = [texts for _, _, texts in bands if anchor in texts]
+    if len(starts) < 2:
+        return None
+    full = [col for col in sorted(columns_with_text) if all(col in texts for texts in starts)]
+    if len(full) < len(columns_with_text) and (len(starts) < 3 or len(full) < 3):
+        return None
+
+    rows: list[list] = []
+    for _, _, texts in bands:
+        if anchor not in texts and rows:
+            for col, text in texts.items():
+                rows[-1][col] = f"{rows[-1][col]} {text}" if rows[-1][col] else text
+        else:
+            row = ["" if bbox is not None else None for bbox in cells]
+            for col, text in texts.items():
+                row[col] = text
+            rows.append(row)
+    return rows
+
+
+def _split_merged_rows(page, table) -> list[list]:
+    """`table.extract()` with each row that holds several visual rows split.
+
+    A table without lines between its rows comes out of pdfplumber as one row
+    whose cells hold the values of every row, one per text line. A row is
+    split (by the position of its text lines, see `_rows_from_text_lines`)
+    when two or more of its cells have several lines holding one value per
+    row; cells that only wrap their text are left as they are.
+    """
+    result: list[list] = []
+    for row, table_row in zip(table.extract(), table.rows):
+        multiline = sum(
+            1 for cell in row
+            if cell and sum(1 for line in str(cell).split("\n") if line.strip()) > 1
+        )
+        split = _rows_from_text_lines(page, table_row.cells) if multiline >= 2 else None
+        if split:
+            result.extend(split)
+        else:
+            result.append(row)
+    return result
+
+
 def _page_text_and_tables(page, found_tables: list) -> str:
     """Text of a pdfplumber page and its `page.find_tables()`, in reading order.
 
-    Each table becomes Markdown (each one keeps its own header row). The text
+    Each table becomes Markdown (each one keeps its own header row), with the
+    rows pdfplumber merged split again (`_split_merged_rows`). The text
     outside every table (titles, provider names, notes) is kept as lines placed
     by their vertical position: a line goes before the first table that starts
     below it. Characters inside a table's bounding box are dropped from the free
@@ -1095,7 +1227,7 @@ def _page_text_and_tables(page, found_tables: list) -> str:
         if text:
             items.append((line["top"], 0, text))
     for table in tables:
-        merged = _merge_fragmented_rows(table.extract())
+        merged = _merge_fragmented_rows(_split_merged_rows(page, table))
         if not merged:
             continue
         md = _rows_to_markdown(_distribute_brands(merged))
@@ -1121,7 +1253,9 @@ def _extract_native_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
     A page with tables gives its tables as Markdown plus the text outside them,
     in reading order (see `_page_text_and_tables`); `_extract_native_pdf` drops
     that text. A page without tables gives its text. Unlike
-    `_extract_native_pdf`, rows are not accumulated across pages into one table.
+    `_extract_native_pdf`, rows are not accumulated across pages into one table,
+    and tables with text beside them (boxes inside text lines, see
+    `_table_inside_text_lines`) are read as text.
 
     Raises RuntimeError if pdfplumber is not installed.
     """
@@ -1133,7 +1267,10 @@ def _extract_native_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
     with pdfplumber.open(str(filepath)) as pdf:
         page_count = len(pdf.pages)
         for page_num, page in enumerate(pdf.pages, start=1):
-            found_tables = page.find_tables()
+            found_tables = [
+                table for table in page.find_tables()
+                if not _table_inside_text_lines(page, table)
+            ]
             if found_tables:
                 texto = _page_text_and_tables(page, found_tables)
             else:

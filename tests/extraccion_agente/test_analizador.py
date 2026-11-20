@@ -210,6 +210,27 @@ def test_senales_observaciones_dentro_de_una_descripcion_no_es_columna():
     assert an.calcular_senales(fragmentos).columna_de_marca is False
 
 
+def test_senales_fila_de_continuacion_con_una_sola_celda_no_es_encabezado_de_marca():
+    """Task 1.19 (PlanillaPreAdj): with rows rebuilt per offer, a page can open with the rest of the
+    previous page's description in one cell. That row has no digits, but a lone sentence that says
+    'marca' is no column header."""
+    fragmentos = _paginas(_tabla(
+        ["", "", "", "", "-SE PREADJUDICA MARCA ALFA O BETA", "", "", ""],
+        ["7", "", "1", "DROGUERIA GAMMA", "GASA ESTERIL", "10,00", "100,00", "2"],
+    ))
+    assert an.calcular_senales(fragmentos).columna_de_marca is False
+
+
+def test_senales_fila_de_una_celda_que_empieza_por_laboratorio_sigue_contando():
+    """ANAULA keeps its signal: a lone 'LABORATORIOS X' row over its products starts with the brand
+    word (behavior before task 1.19)."""
+    fragmentos = _paginas(_tabla(
+        ["LABORATORIOS ALFA", "", "", ""],
+        ["1", "GASA ESTERIL", "DROGUERIA GAMMA", "10,00"],
+    ))
+    assert an.calcular_senales(fragmentos).columna_de_marca is True
+
+
 def test_senales_sin_celda_de_marca_no_hay_columna_de_marca():
     fragmentos = _paginas(_tabla(["Renglón", "Descripción", "Sin marca", "P.Unit"], ["1", "X", "", "10,00"]))
     assert an.calcular_senales(fragmentos).columna_de_marca is False

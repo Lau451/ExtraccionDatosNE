@@ -199,11 +199,19 @@ def _nombra_columna_de_marca(celda: str) -> bool:
 def _hay_encabezado_de_marca(texto: str) -> bool:
     """A header row of a markdown table (any row that looks like one, _es_encabezado: a spreadsheet
     is parsed with header=None, so its table opens with the column numbers) has a cell naming a
-    brand column."""
+    brand column. In a row with a single filled cell the cell has to start with the brand word
+    ('LABORATORIOS RICHET' over its products, ANAULA): a sentence that only mentions it is the rest
+    of a description continued from the previous page ('-SE PREADJUDICA MARCA X', PlanillaPreAdj
+    once task 1.19 rebuilt its rows)."""
     for linea in texto.splitlines():
         limpia = linea.strip()
         if len(limpia) > 1 and limpia.startswith("|") and limpia.endswith("|"):
             celdas = _celdas(limpia)
+            llenas = [c for c in celdas if c]
+            if len(llenas) == 1:
+                palabras = _normalizar(llenas[0]).split()
+                if not palabras or palabras[0] not in _NOMBRES_DE_MARCA:
+                    continue
             if _es_encabezado(celdas) and any(_nombra_columna_de_marca(c) for c in celdas):
                 return True
     return False

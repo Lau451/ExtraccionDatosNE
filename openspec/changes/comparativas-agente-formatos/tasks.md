@@ -550,6 +550,36 @@
        cumplen, no se une y se informa, en vez de pegar al último renglón abierto.
 - [ ] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0). PlanillaPreAdj
        tiene lo mismo: pdfplumber junta varias filas en una ("| 4 4 4 4 4 4 4 | | 2 3 4 5 6 7 8 | PILOÑA S.A. |").
+       Hecho (sin medir; solo `parse_document_fragmentos`, PDF nativo). Eran dos causas distintas:
+       - PlanillaPreAdj: la tabla tiene solo líneas verticales, así que `find_tables()` da una fila por renglón
+         con todas las ofertas apiladas en cada celda ("1\n1\n1…", un proveedor por línea). Además
+         `_distribute_brands` tomaba la columna 3 (razón social) como lista de marcas y dejaba un solo
+         proveedor: de ahí "| 4 4 4 … | PILOÑA S.A. |". Ahora `_split_merged_rows` rearma esas filas por la
+         posición de las líneas de texto: cada línea de la columna ancla (la primera con texto) abre una
+         fila y las demás líneas ("Observaciones :", la marca) siguen la fila anterior. Solo parte si las
+         columnas tienen un valor por fila (con 2 filas, todas; con 3 o más, al menos 3, para aceptar una
+         columna rala como "Alter."); las celdas que solo cortan su texto en varias líneas no se tocan.
+         Resultado: 309 -> 1328 filas de tabla, una oferta por fila, sin caracteres perdidos ni repetidos.
+       - F-LPR-034-26: no son filas juntadas sino recuadros alrededor de la cantidad (y de algún precio)
+         dentro de líneas de texto; `find_tables()` los daba como tablas de una columna y sacaba esos valores
+         de su línea ("| 1,200 50 |" arriba y la línea sin cantidad abajo). Ahora una tabla con más texto al
+         costado que adentro, y cuyas líneas siguen afuera en la misma base, se lee como texto
+         (`_table_inside_text_lines`); un recuadro al lado de un bloque de texto (Bionexo) sigue como tabla.
+       En el set de referencia cambian solo 4 PDF: estos dos, Comparativa medicamentos OCTUBRE (el mismo
+       problema de recuadros: precios resaltados que salían de su renglón) y COMPARA CP 30-26 (solo el bloque
+       de encabezado de cada página, "Cotización / Nº 3265" pasa a dos filas; ninguna fila de ofertas). Los
+       otros 9 dan los mismos fragmentos. `parse_document` y `parse_document_orden_compra` no cambian.
+       Medición con Gemini (`20261120-134030` y `20261120-135055`): PlanillaPreAdj 83 -> 659 y después 660/660
+       con marcas 660/660; OCTUBRE 475/475 (antes 355 y 0); CP 30-26 sin cambios (1065/1066).
+       Ajuste en `analizador._hay_encabezado_de_marca`: con las filas separadas, la página 6 de PlanillaPreAdj
+       abre con la continuación de una descripción en una sola celda ("-SE PREADJUDICA MARCA DRAWER O
+       LARJAN") y prendía la señal de marca (5/659 marcas). En una fila con una sola celda llena, la celda
+       tiene que empezar con la palabra de marca: ANAULA sigue con su señal ("LABORATORIOS RICHET" sobre sus
+       productos). Comparado con la regla anterior sobre los 26 documentos (sin Gemini), solo cambia
+       PlanillaPreAdj.
+       Abierto: F-LPR-034-26 da 0/64 en las dos corridas. Los precios salen bien pero numerados por posición:
+       el renglón está pegado al código del producto en el texto ("56FM0584") y el modelo ya no lo separa
+       (antes dio 62/64 en una corrida y 0 en otra). La casilla queda sin marcar hasta resolverlo.
 
 ## Etapa 2 — Validación y reproceso
 
