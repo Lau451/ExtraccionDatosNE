@@ -520,6 +520,14 @@
          post-proceso o advertencia "misma marca en todos los proveedores del renglón" en 2.2.
        - Decisión del usuario sobre las columnas "<PROVEEDOR> 5%" (precio del proveedor anterior + 5%, compre
          santafesino; FARMACIA, 34-26): "No son ofertas"; el esperado no cambia y el agente las tiene que ignorar.
+- [ ] 1.32 PEDIDO 2099 da 0/467 sin ser un problema del parser. La Hoja2 (la comparativa, 92 filas, decisión
+       1.28: solo Hoja2) no tiene nombres de proveedor (encabezados en blanco), por eso el esperado usa
+       "Proveedor N". La Hoja1 es otra planilla (17 ítems; 0 de 86 celdas coinciden con la Hoja2 por número de
+       ítem y columna) que sí tiene nombres, y el agente se los pone a las columnas de la Hoja2 por posición
+       (renglón 1: 3655 queda como MILENIUM, que en el esperado es Proveedor 3). Los precios del renglón 1
+       son correctos; el error es el nombre. Pendiente de decidir: nombres de proveedor solo de la misma hoja o
+       tabla que el bloque (señal del parser o validador "proveedor fuera de lista" por hoja), y si la Hoja1
+       se extrae o se ignora.
 - [ ] 1.31 Marca de un bloque de adjudicación (diagnóstico de FARMACIA en 1.30). **Decisión del usuario:
        "Marca solo para la oferta ganadora"**: el original no se edita (el usuario propuso borrar la columna
        MONUMENTO, pero es un proveedor con 7 ofertas en el esperado, y en producción el archivo llega tal
