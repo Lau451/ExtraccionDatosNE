@@ -448,6 +448,11 @@
        documento original (no contra el borrador) y se mide. Regla: el set de control se mide al cerrar cada
        etapa y nunca se arregla mirando sus fallas; solo se corrigen fallas que respondan a una forma de
        documento esperable en otras comparativas.
+       Carpeta `Escritorio\nuevas compas` (10 archivos). Corrida inicial con 3.8 flash y la regla de 1.29
+       (`nuevas compas\linea_base\20261119-211339`, 13 min, 10 ok): borradores en `nuevas compas\esperado\`,
+       pendientes de que el usuario los corrija contra el original. De formatos ya vistos en el set de
+       referencia: Pliego LIC PRIV 1058, PEDIDO 2099, Lic. Acelerada 34-26 y medicamentos OCTUBRE; el resto
+       son formatos nuevos. Se informan por separado.
 - [x] 1.29 Test + `postproceso.py` (y lo que haga falta para re-aplicarlo): la decisión de si un documento tiene
        marca deja de depender de cómo el modelo nombra los roles de `perfil.columnas`. Diagnóstico (2026-11-19):
        con 3.8 flash el extractor lee bien las marcas del CP 30-26 (CORONET, EUROMIX...), pero el analizador
