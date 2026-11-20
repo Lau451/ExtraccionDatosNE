@@ -510,7 +510,14 @@
          cortos 81.8%. Seis documentos suman 1095 críticos: PlanillaPreAdj 326, 34-26 312, PEDIDO 2099 214 (0/467),
          624.26 153, LIC PRIV 12-26 47, OCTUBRE 43. Contra `20261119-162906` en los mismos documentos:
          F-LPR-034-26 pasa de 0 a 62/64, PlanillaPreAdj sube de 34 a 300 inventadas con las mismas ofertas correctas
-         (variación entre corridas, ver 2.0b) y FARMACIA baja marcas de 844 a 363 (sin revisar).
+         (variación entre corridas, ver 2.0b) y FARMACIA baja marcas de 844 a 363.
+       - Causa de FARMACIA (no es una regresión de lectura): la hoja tiene a la derecha un bloque de adjudicación
+         (`PROVEEDOR`, `MARCA`, `PRECIO UNITARIO`, `PRECIO TOTAL`) con la marca de la oferta ganadora, una por
+         renglón. El encabezado `MARCA` (y `OBSERVACIONES`, que trae "SE DESESTIMA...") prende la señal de 1.29 y
+         3.8 flash copia la marca del ganador en todas las ofertas del renglón (renglón 3: IVAX en los 5
+         proveedores); la corrida anterior las dejaba vacías y coincidían con el esperado `sin marca`. Pendiente
+         de decisión: señal de marca solo por oferta (no una columna única de un bloque resumen), regla en el
+         post-proceso o advertencia "misma marca en todos los proveedores del renglón" en 2.2.
        - Decisión del usuario sobre las columnas "<PROVEEDOR> 5%" (precio del proveedor anterior + 5%, compre
          santafesino; FARMACIA, 34-26): "No son ofertas"; el esperado no cambia y el agente las tiene que ignorar.
 - [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
