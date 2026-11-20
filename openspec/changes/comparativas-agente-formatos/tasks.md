@@ -502,6 +502,11 @@
          combinado (PDF y Excel); unir páginas partidas por columnas (1.18).
        - El set de referencia ya no reproduce la falla principal del set de control (columnas corridas en
          624.26, 34-26, OCTUBRE y PEDIDO 2099, que no se miraron por la regla de 1.28).
+       - Decisión del usuario: "Rotar los sets". Pasan al set de referencia (original y esperado) 624.26,
+         Lic. Acelerada 34-26, PEDIDO 2099, medicamentos OCTUBRE e IPre (26 archivos en referencia); quedan en
+         el control 5.1, C1163, Pliego 1058 y LA 48, y el usuario junta 8-10 comparativas nuevas para el control.
+       - Decisión del usuario sobre las columnas "<PROVEEDOR> 5%" (precio del proveedor anterior + 5%, compre
+         santafesino; FARMACIA, 34-26): "No son ofertas"; el esperado no cambia y el agente las tiene que ignorar.
 - [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
 - [ ] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0). PlanillaPreAdj
