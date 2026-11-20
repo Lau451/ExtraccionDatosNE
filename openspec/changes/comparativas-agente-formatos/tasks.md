@@ -582,6 +582,28 @@
       Ninguna de las referencias revisadas mide esto. Costo: 3 corridas del subconjunto.
 - [ ] 2.0c El set de control de 1.28 se mide al cerrar la etapa 2 con la misma regla (no se arregla
       mirando sus fallas) y se informa junto con el set de referencia.
+- [ ] 2.0d Estrategia multi-modelo (propuesta del usuario: 3.8 flash principal y Gemini 4 como especialista
+      con escalamiento por indicadores objetivos). Experimento sin tocar el agente
+      (`data/exp_multimodelo/correr.py` y `comparar.py`, fuera del repo por `.gitignore`): 11 documentos (los 6
+      críticos más 624.26, PEDIDO 725, Pliego 461, Muni Rivadavia, c10150 y FARMACIA), tokens medidos por llamada.
+      Ofertas correctas sobre 4799 esperadas y críticos:
+      | Corrida | Ofertas | Críticos | USD hoy / 2027 |
+      |---|---|---|---|
+      | 3.8 flash `20261120-085647` | 2866 | 1099 | - |
+      | 3.8 flash `20261120-102144` | 2472 | 1372 | 1.31 / 2.62 |
+      | análisis gemini-4-argon, extracción 3.8 `20261120-102201` | 2990 | 1218 | 1.48 / 2.96 |
+      | todo gemini-4-hydrogen `20261120-102204` | 3004 (624.26 falló) | 691 | 3.80 / 3.80 |
+      - La variación entre dos corridas de 3.8 es del mismo orden que las diferencias entre modelos (OCTUBRE
+        355 -> 0, FARMACIA marcas 523 -> 1002): una sola corrida no decide; hacen falta repeticiones (2.0b).
+      - Diferencias grandes y consistentes: con Argon en el análisis LIC PRIV 12-26 da 114/114 sin críticos (3.8:
+        58 y 67) y c10150 311/311; Hydrogen da 34-26 645/822 (3.8: 484 y 501) y FARMACIA 1037/1037.
+        Corrige lo dicho en 1.30: en LIC PRIV un análisis más fuerte reconstruye la lista de proveedores.
+      - Fallan con todos los modelos: PlanillaPreAdj (66-83/660, parser, 1.19), PEDIDO 2099 (0/467 en 3 de 4) y
+        624.26 (0-79/416).
+      - Costo: análisis con Argon +13% y +110 s en total; Hydrogen 2.9x hoy y 1.45x desde 2027 (3.8 duplica su
+        precio). Caché implícita: 0 tokens en todas las corridas. 3.8 y Argon reportan 0 tokens de thinking y
+        Hydrogen 141k: el costo de 3.8 y Argon puede estar subestimado.
+      - Pendiente: decidir con repeticiones antes de cambiar el agente.
 - [ ] 2.1 Test + `validadores.py`: cobertura, duplicados y esquema (errores).
       - Cada regla es una función pura que devuelve `pass`, `fail` o `skip`, con severidad. Si a la regla
         le faltan datos de entrada (por ejemplo, el bloque no tiene renglones numerados), da `skip`, no
