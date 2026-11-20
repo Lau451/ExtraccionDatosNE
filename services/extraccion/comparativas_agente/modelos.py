@@ -120,6 +120,10 @@ class Traza(BaseModel):
     lecciones: list[str] = Field(default_factory=list)   # ids of the lessons used
     problemas: list[Problema] = Field(default_factory=list)
     rondas: dict[int, int] = Field(default_factory=dict)  # block index -> reprocessing rounds
+    # Brand decision of the post-process: the parser saw a Marca/Laboratorio/Observaciones header
+    # cell (SenalesParser.columna_de_marca, tasks 1.21 and 1.29). Stored so re-applying the
+    # post-process on the result decides the same; None in results stored before task 1.29.
+    columna_de_marca: Optional[bool] = None
 
     @model_validator(mode="after")
     def _capas_validas(self) -> Traza:

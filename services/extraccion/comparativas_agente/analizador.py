@@ -62,7 +62,8 @@ class SenalesParser:
     columnas_por_tabla: dict[int, int]      # column count -> number of tables with it
     encabezado_repetido: bool               # the same header row opens two or more tables
     fragmentos_sin_tabla: list[str]         # provenance labels
-    columna_de_marca: bool = False          # a table header cell names Marca/Laboratorio/Observaciones
+    columna_de_marca: bool = False          # a table header cell names Marca/Laboratorio/Observaciones;
+                                            # the post-process's only brand decision (task 1.29)
 
 
 @dataclass(frozen=True)

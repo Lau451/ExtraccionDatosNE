@@ -190,7 +190,8 @@ def _resultado_agente(advertencias=()):
         ],
         advertencias=list(advertencias),
         proveedores=["Farmex", "Droguería Sur", "Prov;C", "Prov D"],
-        traza=Traza(prompt_base="PROMPT_BASE_V1", criterios="CRITERIOS_OFERTA_V1", capas=[1, 2, 3], problemas=problemas),
+        traza=Traza(prompt_base="PROMPT_BASE_V1", criterios="CRITERIOS_OFERTA_V1", capas=[1, 2, 3], problemas=problemas,
+                    columna_de_marca=True),
         huella="abc123",
         marcas_tipeo="MARCAS_TIPEO_V1",
     )
@@ -242,6 +243,7 @@ _JSON_AGENTE = {
         "problemas": [{"tipo": "bloque_sin_extraer", "severidad": "error", "bloque": 1, "renglon": None,
                        "detalle": "No se pudo extraer (página 2): respuesta truncada"}],
         "rondas": {},
+        "columna_de_marca": True,
     },
 }
 

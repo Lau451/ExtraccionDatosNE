@@ -55,7 +55,9 @@ def ejecutar(ruta_archivo: Path, instrucciones_cliente: Optional[str] = None) ->
     perfil = analisis.perfil
     bloques = cortar_en_bloques(fragmentos, perfil)
     extraccion = extraer_bloques(bloques, perfil, instrucciones_cliente)
-    ofertas = aplicar_postproceso(extraccion.ofertas, perfil, columna_de_marca=analisis.senales.columna_de_marca)
+    # The brand decision comes from the document headers, not from the profile's roles (task 1.29).
+    columna_de_marca = analisis.senales.columna_de_marca
+    ofertas = aplicar_postproceso(extraccion.ofertas, perfil, columna_de_marca=columna_de_marca)
 
     incluidas = sum(oferta.incluida for oferta in ofertas)
     logger.info(
@@ -74,6 +76,7 @@ def ejecutar(ruta_archivo: Path, instrucciones_cliente: Optional[str] = None) ->
             criterios=CRITERIOS_OFERTA_VERSION,
             capas=list(extraccion.capas),
             problemas=list(extraccion.problemas),
+            columna_de_marca=columna_de_marca,
         ),
         huella=analisis.huella,
         marcas_tipeo=MARCAS_TIPEO_VERSION,

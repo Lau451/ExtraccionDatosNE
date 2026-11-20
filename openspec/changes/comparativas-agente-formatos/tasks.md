@@ -448,6 +448,28 @@
        documento original (no contra el borrador) y se mide. Regla: el set de control se mide al cerrar cada
        etapa y nunca se arregla mirando sus fallas; solo se corrigen fallas que respondan a una forma de
        documento esperable en otras comparativas.
+- [x] 1.29 Test + `postproceso.py` (y lo que haga falta para re-aplicarlo): la decisión de si un documento tiene
+       marca deja de depender de cómo el modelo nombra los roles de `perfil.columnas`. Diagnóstico (2026-11-19):
+       con 3.8 flash el extractor lee bien las marcas del CP 30-26 (CORONET, EUROMIX...), pero el analizador
+       ya no inventa un rol "marca" para el final del Detalle (lo pone en `ubicacion_marca`), `_hay_columna_de_marca`
+       da False y el post-proceso deja las 1055 en `sin marca` (con 2.5 el rol inventado las dejaba pasar: 95%).
+       **Decisión del usuario: "Mantener estricto (1.16)"**: marca solo de una columna Marca/Laboratorio/
+       Observaciones del documento; una marca dentro de la descripción no cuenta. La columna se reconoce por los
+       encabezados del documento (señal del parser de 1.21), no por el texto libre del perfil, y la decisión tiene
+       que sobrevivir a re-aplicar el post-proceso sobre un resultado guardado. El esperado del CP 30-26 pasa a
+       `sin marca` (copia del anterior en `revision/`).
+       Esperados corregidos a `sin marca` por la misma regla (decisión del usuario: "Pasarlos a 'sin marca'";
+       copias en `revision/<doc>.antes_estricto.csv`), sin columna de marca en sus encabezados: CP 30-26
+       (1066), PlanillaPreAdj (655 de 660), Pliego 461 (79), Comparativa (2) (4) y 11-26 Medicamentos (1).
+       Hecho: `aplicar_postproceso(..., columna_de_marca=)` es obligatorio y es lo único que decide la marca
+       (`SenalesParser.columna_de_marca` desde el orquestador); `_hay_columna_de_marca` se borró (un perfil con
+       rol "marca" y señal False da `sin marca`). La decisión queda en `Traza.columna_de_marca` (sale en el JSON
+       del robot) y `reaplicar_postproceso` la usa; un resultado guardado antes no la tiene y se toma la que
+       muestran sus marcas guardadas. Ninguna parte del código re-aplica hoy sobre un JSON guardado.
+       Señal sin Gemini sobre los 21 archivos: pierden marcas del esperado con la regla estricta Comparativa (2)
+       4/4, Pliego 461 79/79, Lic. Acelerada 11-26 1/384 y PlanillaPreAdj 655/660 (ninguno tiene una celda
+       Marca/Laboratorio/Observaciones); señal True con esperado todo `sin marca`: Comparativa (3), FARMACIA
+       y PEDIDO 725. Sin medir con Gemini.
 - [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
 - [ ] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0). PlanillaPreAdj

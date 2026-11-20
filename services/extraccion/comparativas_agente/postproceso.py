@@ -8,6 +8,14 @@ cell that is not an offer (CO-1) is left out. Each OfertaProcesada keeps the raw
 normalized price and brand, so the post-process can be re-applied on the result JSON after a
 criterion changes, without extracting again; re-applying it gives the same result.
 
+Brand (decision 1.16, strict; task 1.29): the brand is kept only when the document has a Marca,
+Laboratorio or Observaciones column, read from its table headers by the parser
+(SenalesParser.columna_de_marca, task 1.21). The roles the model names in perfil.columnas never
+decide it: they are free text and change with the model (COMPARA CP 30-26 got an invented
+"marca" role from gemini-2.5-flash and none from gemini-3.8-flash). A brand inside the
+description does not count. The decision is stored in Traza.columna_de_marca, and
+reaplicar_postproceso uses it on a stored result.
+
 The rules mirror the ones the expected files of the reference set were built with (tasks 0.1b and
 0.1c): the expiry keywords and loose dates of the expiry audit, the brand pass (first brand, no
 company suffix, typo map) and its typo map, versioned in marcas_tipeo.json (MARCAS_TIPEO_V<n>).
@@ -18,13 +26,12 @@ from __future__ import annotations
 
 import json
 import re
-import unicodedata
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional, Sequence
 
-from .modelos import MotivoExclusion, OfertaExtraida, OfertaProcesada, PerfilEstructura
+from .modelos import MotivoExclusion, OfertaExtraida, OfertaProcesada, PerfilEstructura, Traza
 
 CRITERIOS_OFERTA_VERSION = "CRITERIOS_OFERTA_V1"
 MARCAS_TIPEO_VERSION = "MARCAS_TIPEO_V1"
@@ -133,13 +140,13 @@ def normalizar_marca(cruda: str) -> str:
     return SIN_MARCA if not marca or marca.upper() in sin_marca else marca
 
 
-def _hay_columna_de_marca(perfil: PerfilEstructura) -> bool:
-    """Brand only from a Marca/Laboratorio column, or Observaciones when there is none."""
-    for rol in perfil.columnas:
-        rol = "".join(c for c in unicodedata.normalize("NFKD", rol.lower()) if not unicodedata.combining(c))
-        if any(nombre in rol for nombre in ("marca", "laboratorio", "observacion")):
-            return True
-    return False
+def columna_de_marca_guardada(traza: Traza, ofertas: Sequence[OfertaProcesada]) -> bool:
+    """Brand decision of a stored result: Traza.columna_de_marca. A result stored before task 1.29
+    has none; its decision is the one its stored brands show (any brand other than sin marca), so
+    re-applying keeps them as they were. The profile's roles are never read."""
+    if traza.columna_de_marca is not None:
+        return traza.columna_de_marca
+    return any(oferta.marca_normalizada != SIN_MARCA for oferta in ofertas)
 
 
 # ---------------------------------------------------------------------------
@@ -215,19 +222,20 @@ def _motivo_propio(oferta: OfertaExtraida, asterisco: bool) -> Optional[MotivoEx
 
 
 def aplicar_postproceso(
-    ofertas: Sequence[OfertaExtraida], perfil: PerfilEstructura, *, columna_de_marca: bool = False,
+    ofertas: Sequence[OfertaExtraida], perfil: PerfilEstructura, *, columna_de_marca: bool,
 ) -> list[OfertaProcesada]:
     """Apply CRITERIOS_OFERTA_V1 and the normalizations to the joined offers (module doc).
 
     columna_de_marca: the parser saw a Marca/Laboratorio/Observaciones header cell in the
-    document (SenalesParser, task 1.21). The brand is kept when it is True or when the profile
-    has a brand column role; the model may omit that role.
+    document (SenalesParser, tasks 1.21 and 1.29). The brand is normalized when it is True and
+    is sin marca otherwise, whatever the roles of perfil.columnas. Required, with no default: the
+    caller passes the parser signal or, on a stored result, its stored decision
+    (reaplicar_postproceso).
 
     CO-10 (renglon with quantity 0 or not bought) and CO-11 (price far from the rest) never
     exclude: those offers are processed as any other, with their price as written.
     """
     no_cotiza = _textos_no_cotiza(perfil)
-    con_marca = columna_de_marca or _hay_columna_de_marca(perfil)
 
     # CO-1: no price, price 0 or "no cotiza" is no offer.
     validas: list[tuple[OfertaExtraida, str, Optional[MotivoExclusion]]] = []
@@ -266,9 +274,17 @@ def aplicar_postproceso(
         OfertaProcesada(
             **oferta.model_dump(include=set(OfertaExtraida.model_fields)),
             precio_normalizado=precio,
-            marca_normalizada=normalizar_marca(oferta.marca) if con_marca else SIN_MARCA,
+            marca_normalizada=normalizar_marca(oferta.marca) if columna_de_marca else SIN_MARCA,
             incluida=motivo is None,
             motivo_exclusion=motivo,
         )
         for (oferta, precio, _), motivo in zip(validas, motivos)
     ]
+
+
+def reaplicar_postproceso(
+    ofertas: Sequence[OfertaProcesada], perfil: PerfilEstructura, traza: Traza,
+) -> list[OfertaProcesada]:
+    """Re-apply the post-process on a stored result (design 3.7) with its stored brand decision
+    (columna_de_marca_guardada), not the parser signal, which needs the document."""
+    return aplicar_postproceso(ofertas, perfil, columna_de_marca=columna_de_marca_guardada(traza, ofertas))

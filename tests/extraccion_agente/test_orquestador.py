@@ -123,6 +123,7 @@ def test_result_carries_every_processed_offer_providers_and_trace(pasos):
     assert resultado.advertencias == []
     assert resultado.traza == Traza(
         prompt_base="PROMPT_BASE_V1", criterios=CRITERIOS_OFERTA_VERSION, capas=[1, 2, 3], problemas=[],
+        columna_de_marca=False,
     )
     assert resultado.marcas_tipeo == MARCAS_TIPEO_VERSION
     assert resultado.huella == "abc123"
@@ -164,6 +165,20 @@ def test_the_parsers_brand_column_signal_reaches_the_post_process(pasos, columna
 
     pasos.postprocesar.assert_called_once_with([_o()], PERFIL_SIN_ROL_DE_MARCA, columna_de_marca=columna_de_marca)
     assert [o.marca_normalizada for o in resultado.ofertas] == [marca]
+    assert resultado.traza.columna_de_marca is columna_de_marca  # task 1.29: stored for re-applying
+
+
+@pytest.mark.parametrize("columna_de_marca, marca", [(True, "ELEA"), (False, "sin marca")])
+def test_a_marca_role_in_the_profile_does_not_decide_the_brand(pasos, columna_de_marca, marca):
+    """Task 1.29: PERFIL has a "marca" role; only the parser's header signal decides."""
+    senales = SenalesParser(columnas_por_tabla={}, encabezado_repetido=False, fragmentos_sin_tabla=[],
+                            columna_de_marca=columna_de_marca)
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=PERFIL, huella="abc123", senales=senales)
+
+    resultado = agente.ejecutar(RUTA)
+
+    assert [o.marca_normalizada for o in resultado.ofertas] == [marca]
+    assert resultado.traza.columna_de_marca is columna_de_marca
 
 
 def test_end_to_end_a_marca_header_cell_keeps_the_brands(pasos):

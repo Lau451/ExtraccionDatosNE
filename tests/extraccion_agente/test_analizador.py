@@ -175,7 +175,8 @@ def test_senales_sin_encabezado_repetido():
     assert senales.fragmentos_sin_tabla == []
 
 
-# Task 1.21: whether a brand column exists is also read from the document's table headers.
+# Tasks 1.21 and 1.29: whether a brand column exists is read from the document's table headers
+# (the post-process decides only by this signal, never by the profile's roles).
 
 @pytest.mark.parametrize("nombre", ["MARCA", "Laboratorio", "OBSERVACIONES", "Marca ofrecida", "Marca/Laboratorio",
                                     "Observación",

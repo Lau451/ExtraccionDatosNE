@@ -178,13 +178,19 @@ Cada problema lleva `bloque`, `renglon`, `tipo` y `detalle`.
 Corre después de unir los bloques y antes de los validadores de escala y desplazamiento. Es código
 puro, sin IA, y aplica los criterios CO-1 a CO-11 y las normalizaciones de la spec.
 
-- Entrada: ofertas crudas del modelo (`marca`, `nota`, `alt`, `desestimada`) y el `PerfilEstructura`
-  (si hay columna Marca u Observaciones, si es un informe de adjudicación).
+- Entrada: ofertas crudas del modelo (`marca`, `nota`, `alt`, `desestimada`), el `PerfilEstructura`
+  (textos de "no cotiza") y la señal del parser `columna_de_marca`: hay una celda de encabezado
+  Marca, Laboratorio u Observaciones en las tablas del documento. Esa señal es la única que decide la
+  marca (decisión 1.16, estricta; tarea 1.29): sin ella todas las ofertas van `sin marca`, y los roles
+  de `perfil.columnas` (texto libre del modelo) no cuentan. Una marca dentro de la descripción no cuenta.
 - Salida: cada oferta con `incluida`, `motivo_exclusion` (`alt`, `desestimada`, `vencimiento`,
   `duplicada`) y la marca normalizada. Las excluidas quedan en el JSON para revisarlas.
 - Los criterios viven en `CRITERIOS_OFERTA_V<n>` y el mapa de errores de tipeo de marca en un
   archivo versionado en el repo. La traza registra ambas versiones.
-- Cambiar un criterio no exige volver a extraer: se re-aplica el post-proceso sobre el JSON.
+- Cambiar un criterio no exige volver a extraer: se re-aplica el post-proceso sobre el JSON
+  (`reaplicar_postproceso`). La decisión de marca se guarda en `traza.columna_de_marca` y se usa al
+  re-aplicar; un resultado guardado antes de la 1.29 no la tiene y se toma la que muestran sus marcas
+  guardadas (alguna distinta de `sin marca`), así re-aplicar no las cambia.
 
 ### 3.8 Orquestador y reproceso
 
