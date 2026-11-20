@@ -1247,6 +1247,9 @@ def _page_text_and_tables(page, found_tables: list) -> str:
     return "\n\n".join(blocks)
 
 
+_X_TOLERANCIA_TEXTO = 2
+
+
 def _extract_native_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
     """One fragment per non-empty page of a native PDF, via pdfplumber.
 
@@ -1274,7 +1277,9 @@ def _extract_native_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
             if found_tables:
                 texto = _page_text_and_tables(page, found_tables)
             else:
-                texto = (page.extract_text() or "").strip()
+                # x_tolerance 2 instead of pdfplumber's 3: adjacent columns 2-3 pt apart (item
+                # number and product code in F-LPR-034-26, task 1.19) otherwise glue into one word.
+                texto = (page.extract_text(x_tolerance=_X_TOLERANCIA_TEXTO) or "").strip()
             if texto:
                 fragmentos.append(Fragmento(paginas=(page_num, page_num), hoja=None, texto=texto))
 

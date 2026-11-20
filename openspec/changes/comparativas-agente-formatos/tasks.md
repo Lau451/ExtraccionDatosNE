@@ -548,7 +548,7 @@
        parecidos (comparación aproximada sobre casi todas las columnas), encabezado repetido descartado y fila
        de descripción partida unida a su renglón. Cada unión queda marcada en la traza; si los criterios no se
        cumplen, no se une y se informa, en vez de pegar al último renglón abierto.
-- [ ] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0). PlanillaPreAdj
+- [x] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0). PlanillaPreAdj
        tiene lo mismo: pdfplumber junta varias filas en una ("| 4 4 4 4 4 4 4 | | 2 3 4 5 6 7 8 | PILOÑA S.A. |").
        Hecho (sin medir; solo `parse_document_fragmentos`, PDF nativo). Eran dos causas distintas:
        - PlanillaPreAdj: la tabla tiene solo líneas verticales, así que `find_tables()` da una fila por renglón
@@ -577,9 +577,13 @@
        tiene que empezar con la palabra de marca: ANAULA sigue con su señal ("LABORATORIOS RICHET" sobre sus
        productos). Comparado con la regla anterior sobre los 26 documentos (sin Gemini), solo cambia
        PlanillaPreAdj.
-       Abierto: F-LPR-034-26 da 0/64 en las dos corridas. Los precios salen bien pero numerados por posición:
-       el renglón está pegado al código del producto en el texto ("56FM0584") y el modelo ya no lo separa
-       (antes dio 62/64 en una corrida y 0 en otra). La casilla queda sin marcar hasta resolverlo.
+       F-LPR-034-26 daba 0/64 en dos corridas: precios bien pero numerados por posición, porque el renglón y
+       el código del producto están en columnas a 2.2 pt y pdfplumber (x_tolerance 3) los une ("56FM0584");
+       ya pasaba antes de 1.19, por eso alternaba 62 y 0. Arreglo: las páginas sin tablas del camino de
+       comparativas usan `extract_text(x_tolerance=2)` (`_X_TOLERANCIA_TEXTO`). En los 13 PDF nativos solo
+       cambia F-LPR (sus 64 líneas de oferta: un espacio entre renglón y código). Dos corridas con Gemini
+       (`20261120-140425`, `-140523`): 59/64 en las dos, marcas 59/59; quedan 5 columnas corridas, las mismas
+       en ambas corridas.
 
 ## Etapa 2 — Validación y reproceso
 

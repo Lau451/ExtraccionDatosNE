@@ -108,6 +108,25 @@ def _docling_falso(fallan: set[str] = frozenset()):
 
 
 class TestPdfNativo:
+    def test_pagina_de_texto_separa_columnas_pegadas(self, tmp_path, pdf_nativo_sin_servicios):
+        """F-LPR-034-26 (task 1.19): the item number and the product code sit in adjacent columns
+        2.2 pt apart; with pdfplumber's default x_tolerance (3) they came out glued ('1FM0168')."""
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+        from reportlab.pdfgen import canvas
+
+        pdf = tmp_path / "adjudicacion.pdf"
+        lienzo = canvas.Canvas(str(pdf))
+        lienzo.setFont("Helvetica", 8)
+        lienzo.drawString(72, 750, "12")
+        lienzo.drawString(72 + stringWidth("12", "Helvetica", 8) + 2.2, 750, "FM0168 PARACETAMOL 500 MG $ 18.2300")
+        lienzo.drawString(72, 730, "Total Proveedor $ 200.000")
+        lienzo.showPage()
+        lienzo.save()
+
+        texto = parse_document_fragmentos(pdf)[0].texto
+
+        assert texto.splitlines() == ["12 FM0168 PARACETAMOL 500 MG $ 18.2300", "Total Proveedor $ 200.000"]
+
     def test_un_fragmento_por_pagina_con_su_numero(self, tmp_path, pdf_nativo_sin_servicios):
         pdf = tmp_path / "comparativa.pdf"
         generar_pdf_nativo(pdf)
