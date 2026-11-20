@@ -453,6 +453,18 @@
        pendientes de que el usuario los corrija contra el original. De formatos ya vistos en el set de
        referencia: Pliego LIC PRIV 1058, PEDIDO 2099, Lic. Acelerada 34-26 y medicamentos OCTUBRE; el resto
        son formatos nuevos. Se informan por separado.
+       Esperados armados sin el agente (lectores determinísticos por documento en `data/control_128/`, LA 48
+       transcripto desde imágenes; borradores en `nuevas compas\revision\*.borrador.csv`). Decisiones del
+       usuario: 624.26 toma la marca de "Precio, marca y comentario"; VTO en texto sin "*" se excluye; IPre
+       queda con la oferta preadjudicada; LA 48 se transcribe; C1163 numera por "Ítem PDF"; PEDIDO 2099 solo
+       Hoja2; Precios_minimos sale del set (no es comparativa). 9 documentos, 2606 ofertas esperadas.
+       Medición del set de control (`20261119-211339`): ofertas 1214/2606 (46.6%), inventadas 673, marcas
+       90.1%; formatos ya vistos 858/1809 (47.4%), nuevos 356/797 (44.7%). Contra 93.3% en el set de
+       referencia: hay sobreajuste o un problema general que el set de referencia no muestra. Clases de falla:
+       columnas de precio corridas en tablas anchas con muchas celdas vacías (624.26, 34-26, OCTUBRE,
+       PEDIDO 2099; misma clase que PEDIDO 725/PRECIOS LIC 05/LIC PRIV 12-26 en referencia), renglones finales
+       que no salen (624.26 50-61, PEDIDO 2099 2-39), y documentos que no son cuadro comparativo (IPre
+       preadjudicación con proveedores y precios que no están en el documento, LA 48 cotizaciones sueltas).
 - [x] 1.29 Test + `postproceso.py` (y lo que haga falta para re-aplicarlo): la decisión de si un documento tiene
        marca deja de depender de cómo el modelo nombra los roles de `perfil.columnas`. Diagnóstico (2026-11-19):
        con 3.8 flash el extractor lee bien las marcas del CP 30-26 (CORONET, EUROMIX...), pero el analizador
