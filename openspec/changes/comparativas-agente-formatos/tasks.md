@@ -505,6 +505,12 @@
        - Decisión del usuario: "Rotar los sets". Pasan al set de referencia (original y esperado) 624.26,
          Lic. Acelerada 34-26, PEDIDO 2099, medicamentos OCTUBRE e IPre (26 archivos en referencia); quedan en
          el control 5.1, C1163, Pliego 1058 y LA 48, y el usuario junta 8-10 comparativas nuevas para el control.
+       - Línea de base para el arreglo (`linea_base/20261120-085647`, 26 documentos, 53 min, medición v2): 26 ok,
+         ofertas 13959/16225 (86.0%), inventadas 1206, críticos 1116 (corridas 1106); largos 99.2%, medios 61.3%,
+         cortos 81.8%. Seis documentos suman 1095 críticos: PlanillaPreAdj 326, 34-26 312, PEDIDO 2099 214 (0/467),
+         624.26 153, LIC PRIV 12-26 47, OCTUBRE 43. Contra `20261119-162906` en los mismos documentos:
+         F-LPR-034-26 pasa de 0 a 62/64, PlanillaPreAdj sube de 34 a 300 inventadas con las mismas ofertas correctas
+         (variación entre corridas, ver 2.0b) y FARMACIA baja marcas de 844 a 363 (sin revisar).
        - Decisión del usuario sobre las columnas "<PROVEEDOR> 5%" (precio del proveedor anterior + 5%, compre
          santafesino; FARMACIA, 34-26): "No son ofertas"; el esperado no cambia y el agente las tiene que ignorar.
 - [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
