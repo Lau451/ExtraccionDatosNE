@@ -21,13 +21,22 @@ It does not run the pipeline or call Gemini. Per document and in total it report
     faltan      expected offers with no output offer left for their renglon + proveedor
     invent      output offers with no expected offer left for their renglon + proveedor
     precio      renglon + proveedor match but the price differs
+    corrida     shifted column: a wrong output offer (precio or invent) whose price is
+                the price of another proveedor's unmatched expected offer in the same
+                renglon; each expected offer explains at most one shifted offer
+    critic      critical errors: precio + the invented offers that are shifted
+                columns (a price shown under the wrong proveedor), each offer once
 
 Offers with the same renglon + proveedor are paired one to one, so expected =
-correct + precio + faltan, and output = correct + precio + invent. A document
-without output (the pipeline failed on it) is listed and counts in TOTAL as fully
-missing; an output without expected result is listed and left out of TOTAL.
-The JSON report (default SALIDA_DIR/medicion.json) carries the metrics and the
-offending offers of each document. Exit code is 0 whatever the metrics are.
+correct + precio + faltan, and output = correct + precio + invent; corrida and
+critic only classify offers already counted. A document without output (the
+pipeline failed on it) or whose output cannot be read is listed and counts in TOTAL
+as fully missing; an output without expected result, or whose expected result
+cannot be read, is listed and left out of TOTAL. After TOTAL come the totals by
+document size (expected offers: corto <= 200, medio <= 1000, largo above).
+The JSON report (default SALIDA_DIR/medicion.json) carries version_medicion, the
+metrics and the offending offers of each document; measurements of different
+versions are not comparable. Exit code is 0 whatever the metrics are.
 """
 
 from __future__ import annotations
@@ -48,10 +57,14 @@ from typing import Optional
 ENV_VAR = "COMPARATIVAS_REFERENCIA_DIR"
 VARIANTES = ("completo", "top3")
 REPORTE = "medicion.json"
+# Bump when a rule of the measurement changes; reports of different versions are not comparable.
+VERSION_MEDICION = 2
+TAMANOS = (("corto", "<=200", 200), ("medio", "<=1000", 1000), ("largo", ">1000", None))
 FORMAS_SOCIETARIAS = {"sa", "srl", "sas", "saic", "saci", "sacif", "sh", "ltda"}
 METRICAS = [
     "renglones_esperados", "renglones_recuperados", "ofertas_esperadas", "ofertas_correctas",
     "marcas_correctas", "ofertas_faltantes", "ofertas_inventadas", "ofertas_precio_distinto",
+    "ofertas_columna_corrida", "errores_criticos",
 ]
 
 
@@ -170,14 +183,11 @@ def comparar(esperadas: list[dict], salidas: list[dict]) -> dict:
                         exp.remove(e)
                         sal.remove(s)
                         break
-        for e, s in zip(exp, sal):
-            precio_distinto.append({
-                "renglon": e["renglon"], "proveedor": e["proveedor"],
-                "precio_esperado": e["precio"], "precio_salida": s["precio"],
-                "marca_esperada": e["marca"], "marca_salida": s["marca"],
-            })
-        faltantes += [_publica(e) for e in exp[len(sal):]]
-        inventadas += [_publica(s) for s in sal[len(exp):]]
+        precio_distinto += zip(exp, sal)
+        faltantes += exp[len(sal):]
+        inventadas += sal[len(exp):]
+
+    columna_corrida = _columnas_corridas(precio_distinto, faltantes, inventadas)
 
     for e, s in correctas:
         if e["_marca"] != s["_marca"]:
@@ -196,12 +206,46 @@ def comparar(esperadas: list[dict], salidas: list[dict]) -> dict:
         "ofertas_faltantes": len(faltantes),
         "ofertas_inventadas": len(inventadas),
         "ofertas_precio_distinto": len(precio_distinto),
+        "ofertas_columna_corrida": len(columna_corrida),
+        "errores_criticos": len(precio_distinto) + sum(
+            1 for c in columna_corrida if c["origen"] == "inventada"),
     }
     return {
         **metricas, **_porcentajes(metricas),
-        "faltantes": faltantes, "inventadas": inventadas,
-        "precio_distinto": precio_distinto, "marca_distinta": marca_distinta,
+        "faltantes": [_publica(e) for e in faltantes],
+        "inventadas": [_publica(s) for s in inventadas],
+        "precio_distinto": [{
+            "renglon": e["renglon"], "proveedor": e["proveedor"],
+            "precio_esperado": e["precio"], "precio_salida": s["precio"],
+            "marca_esperada": e["marca"], "marca_salida": s["marca"],
+        } for e, s in precio_distinto],
+        "marca_distinta": marca_distinta,
+        "columna_corrida": columna_corrida,
     }
+
+
+def _columnas_corridas(precio_distinto: list[tuple[dict, dict]], faltantes: list[dict],
+                       inventadas: list[dict]) -> list[dict]:
+    """Wrong output offers carrying the price of another proveedor in the same renglon.
+
+    Candidates are the expected offers left without a correct match (missing or paired
+    with another price); each one explains at most one output offer, in output order.
+    """
+    libres = [e for e, _ in precio_distinto] + list(faltantes)
+    erroneas = [(s, "precio_distinto") for _, s in precio_distinto]
+    erroneas += [(s, "inventada") for s in inventadas]
+    corridas = []
+    for s, origen in erroneas:
+        for e in libres:
+            if (e["_clave"][0] == s["_clave"][0] and e["_clave"][1] != s["_clave"][1]
+                    and e["_centavos"] == s["_centavos"]):
+                libres.remove(e)
+                corridas.append({
+                    "renglon": s["renglon"], "proveedor": s["proveedor"], "precio": s["precio"],
+                    "proveedor_esperado": e["proveedor"], "origen": origen,
+                })
+                break
+    return corridas
 
 
 def _pct(parte: int, total: int) -> Optional[float]:
@@ -256,33 +300,56 @@ def emparejar(salida_dir: Path, esperado_dir: Path,
 # Report
 # ---------------------------------------------------------------------------
 
+def _tamano(ofertas_esperadas: int) -> str:
+    for nombre, _, limite in TAMANOS:
+        if limite is None or ofertas_esperadas <= limite:
+            return nombre
+    raise AssertionError("TAMANOS must end with an open bucket")
+
+
 def medir(salida_dir: Path, ref_dir: Path, variante: str = "completo") -> dict:
     pares, sin_salida, sin_esperado = emparejar(salida_dir, ref_dir / "esperado", variante)
     documentos = []
     total = dict.fromkeys(METRICAS, 0)
+    por_tamano = {nombre: {"documentos": 0, **dict.fromkeys(METRICAS, 0)} for nombre, _, _ in TAMANOS}
+
+    def sumar(resultado: dict) -> None:
+        grupo = por_tamano[_tamano(resultado["ofertas_esperadas"])]
+        grupo["documentos"] += 1
+        for m in METRICAS:
+            total[m] += resultado[m]
+            grupo[m] += resultado[m]
+
     for stem, salida, esperado in sorted(pares):
         doc = {"documento": stem, "archivo_salida": salida.name, "archivo_esperado": esperado.name}
         try:
             esperadas, _ = leer_ofertas(esperado)
-            salidas, ignoradas = leer_ofertas(salida)
         except (ValueError, UnicodeDecodeError) as exc:
             documentos.append({**doc, "estado": "error", "error": str(exc)})
             continue
+        try:
+            salidas, ignoradas = leer_ofertas(salida)
+        except (ValueError, UnicodeDecodeError) as exc:
+            # An unreadable output is a failed document: every expected offer is missing.
+            faltante = comparar(esperadas, [])
+            documentos.append({**doc, "estado": "error", "error": str(exc),
+                               "ofertas_esperadas": faltante["ofertas_esperadas"]})
+            sumar(faltante)
+            continue
         resultado = comparar(esperadas, salidas)
         documentos.append({**doc, "estado": "ok", "filas_ignoradas": ignoradas, **resultado})
-        for m in METRICAS:
-            total[m] += resultado[m]
+        sumar(resultado)
     for stem in sin_salida:
         try:
             esperadas, _ = leer_ofertas(ref_dir / "esperado" / f"{stem}.csv")
         except (ValueError, UnicodeDecodeError):
             continue
-        faltante = comparar(esperadas, [])
-        for m in METRICAS:
-            total[m] += faltante[m]
+        sumar(comparar(esperadas, []))
     return {
+        "version_medicion": VERSION_MEDICION,
         "salida_dir": str(salida_dir), "referencia_dir": str(ref_dir), "variante": variante,
         "total": {**total, **_porcentajes(total)},
+        "por_tamano": {nombre: {**grupo, **_porcentajes(grupo)} for nombre, grupo in por_tamano.items()},
         "documentos": documentos, "sin_salida": sin_salida, "sin_esperado": sin_esperado,
     }
 
@@ -297,14 +364,15 @@ def _linea(nombre: str, m: dict) -> str:
         f"{m['renglones_recuperados']:>4}/{m['renglones_esperados']:<4} "
         f"{m['ofertas_correctas']:>5}/{m['ofertas_esperadas']:<5} {_fmt_pct(m['pct_ofertas']):>6} "
         f"{m['marcas_correctas']:>5}/{m['ofertas_correctas']:<5} {_fmt_pct(m['pct_marcas']):>6} "
-        f"{m['ofertas_faltantes']:>6} {m['ofertas_inventadas']:>6} {m['ofertas_precio_distinto']:>6}"
+        f"{m['ofertas_faltantes']:>6} {m['ofertas_inventadas']:>6} {m['ofertas_precio_distinto']:>6} "
+        f"{m['ofertas_columna_corrida']:>7} {m['errores_criticos']:>6}"
     )
 
 
 def tabla(reporte: dict) -> str:
     lineas = [
         f"{'documento':<44} {'renglones':^9} {'ofertas':^18} {'marcas':^18} "
-        f"{'faltan':>6} {'invent':>6} {'precio':>6}"
+        f"{'faltan':>6} {'invent':>6} {'precio':>6} {'corrida':>7} {'critic':>6}"
     ]
     for doc in reporte["documentos"]:
         if doc["estado"] == "ok":
@@ -312,6 +380,10 @@ def tabla(reporte: dict) -> str:
         else:
             lineas.append(f"{doc['documento'][:44]:<44} error: {doc['error']}")
     lineas.append(_linea("TOTAL", reporte["total"]))
+    for nombre, etiqueta, _ in TAMANOS:
+        grupo = reporte["por_tamano"][nombre]
+        if grupo["documentos"]:
+            lineas.append(_linea(f"{nombre} ({etiqueta}) {grupo['documentos']} doc", grupo))
     for stem in reporte["sin_salida"]:
         lineas.append(f"sin salida: {stem}")
     for nombre in reporte["sin_esperado"]:
@@ -345,6 +417,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     destino.parent.mkdir(parents=True, exist_ok=True)
     destino.write_text(json.dumps(reporte, ensure_ascii=False, indent=2), encoding="utf-8")
     print(tabla(reporte))
+    print(f"version de medicion: {VERSION_MEDICION}")
     print(f"Reporte guardado en {destino}")
     return 0
 

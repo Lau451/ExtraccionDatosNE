@@ -523,7 +523,7 @@
 > externas (DocExtract, damnlens-ai-agent, ParseBench, ExtractBench, DocuBench; 2026-11-20). Se toman
 > patrones, no dependencias ni código.
 
-- [ ] 2.0a Test + `scripts/medir_comparativas.py`: separar los errores graves de los faltantes.
+- [x] 2.0a Test + `scripts/medir_comparativas.py`: separar los errores graves de los faltantes.
       - `columna_corrida`: oferta inventada cuyo precio coincide con una faltante del mismo renglón bajo
         otro proveedor. Hoy esa falla cuenta como una faltante más una inventada y se diagnosticó a mano en
         1.30 (`data/diag_columnas/`).
@@ -534,6 +534,20 @@
       - Totales por tamaño de documento (ofertas esperadas; umbrales fijos en el script) y
         `VERSION_MEDICION` en el reporte: cambiar una regla del medidor cambia la versión y las mediciones de
         versiones distintas no se comparan entre sí.
+      Hecho (`VERSION_MEDICION = 2`). La definición quedó más amplia que la de arriba: en un renglón donde
+      cotizan todos, la columna corrida aparece como precio distinto y no como inventada, así que cuenta como
+      `columna_corrida` toda oferta de salida errónea (precio distinto o inventada) cuyo precio es el de una
+      oferta esperada de otro proveedor del mismo renglón que quedó sin acertar; cada esperada explica una
+      sola. `errores_criticos` = precio distinto + inventadas que son columna corrida, cada oferta una vez.
+      Columnas nuevas `corrida` y `critic` en la tabla, líneas `corto (<=200)`, `medio (<=1000)` y
+      `largo (>1000)` después de TOTAL, y `por_tamano` en el JSON. Una salida ilegible cuenta como
+      faltante total; un esperado ilegible sigue fuera del total.
+      Medición sobre `20261119-162906` (sin Gemini): las métricas de antes no cambian en ningún
+      documento. Críticos 135 (corridas 122): PlanillaPreAdj 67, LIC PRIV 12-26 47, F-LPR-034-26 6,
+      Comparativa (3) 4, c10150 4, ANAULA 2, Faltas Ocasa 2, JUNIO 2, CP 30-26 1. Por tamaño, los largos
+      quedan en 99.4% y los medios en 43.8%. Los 5 documentos rotados en 1.30 no tienen salida en esa corrida
+      y cuentan como faltantes. LIC PRIV 12-26 da 47 corridas contra las 29 del diagnóstico de 1.30, que
+      clasificó de otra forma (`data/diag_columnas/`); queda para revisar a mano.
 - [ ] 2.0b Variación entre corridas. Correr 3 veces el agente sobre un subconjunto fijo del set de
       referencia (5 documentos, mezcla de tamaños y formatos) y reportar por documento mínimo, mediana y
       máximo de ofertas correctas, marcas e inventadas. Con eso se fija una banda de ruido por documento: la

@@ -93,7 +93,7 @@ def test_coincidencia_exacta_da_cien_por_ciento(ref, salida, capsys):
 
     out, total = _medir(capsys, salida)
 
-    assert total == ["TOTAL", "2/2", "3/3", "100.0%", "3/3", "100.0%", "0", "0", "0"]
+    assert total == ["TOTAL", "2/2", "3/3", "100.0%", "3/3", "100.0%", "0", "0", "0", "0", "0"]
     assert "doc" in out
 
 
@@ -103,7 +103,7 @@ def test_oferta_faltante(ref, salida, capsys):
 
     _, total = _medir(capsys, salida)
 
-    assert total == ["TOTAL", "2/2", "2/3", "66.7%", "2/2", "100.0%", "1", "0", "0"]
+    assert total == ["TOTAL", "2/2", "2/3", "66.7%", "2/2", "100.0%", "1", "0", "0", "0", "0"]
     doc = _reporte(salida)["documentos"][0]
     assert doc["faltantes"] == [{"renglon": "1", "proveedor": "Beta", "marca": "Y", "precio": "12.00"}]
 
@@ -114,7 +114,7 @@ def test_oferta_inventada(ref, salida, capsys):
 
     _, total = _medir(capsys, salida)
 
-    assert total == ["TOTAL", "1/1", "1/1", "100.0%", "1/1", "100.0%", "0", "2", "0"]
+    assert total == ["TOTAL", "1/1", "1/1", "100.0%", "1/1", "100.0%", "0", "2", "0", "0", "0"]
     doc = _reporte(salida)["documentos"][0]
     assert doc["inventadas"] == [
         {"renglon": "1", "proveedor": "Gamma", "marca": "Z", "precio": "9.00"},
@@ -128,7 +128,7 @@ def test_precio_distinto(ref, salida, capsys):
 
     _, total = _medir(capsys, salida)
 
-    assert total == ["TOTAL", "2/2", "1/2", "50.0%", "1/1", "100.0%", "0", "0", "1"]
+    assert total == ["TOTAL", "2/2", "1/2", "50.0%", "1/1", "100.0%", "0", "0", "1", "0", "1"]
     doc = _reporte(salida)["documentos"][0]
     assert doc["precio_distinto"] == [{
         "renglon": "1", "proveedor": "Alfa", "precio_esperado": "10.00", "precio_salida": "10.01",
@@ -142,7 +142,7 @@ def test_marca_distinta_cuenta_oferta_correcta_y_marca_incorrecta(ref, salida, c
 
     _, total = _medir(capsys, salida)
 
-    assert total == ["TOTAL", "3/3", "3/3", "100.0%", "2/3", "66.7%", "0", "0", "0"]
+    assert total == ["TOTAL", "3/3", "3/3", "100.0%", "2/3", "66.7%", "0", "0", "0", "0", "0"]
     doc = _reporte(salida)["documentos"][0]
     assert doc["marca_distinta"] == [{
         "renglon": "1", "proveedor": "Alfa", "precio": "10.00",
@@ -156,7 +156,70 @@ def test_renglon_recuperado_con_cualquier_oferta(ref, salida, capsys):
 
     _, total = _medir(capsys, salida)
 
-    assert total == ["TOTAL", "1/2", "0/2", "0.0%", "0/0", "-", "2", "1", "0"]
+    assert total == ["TOTAL", "1/2", "0/2", "0.0%", "0/0", "-", "2", "1", "0", "0", "0"]
+
+
+# ---------------------------------------------------------------------------
+# Critical errors: shifted columns and wrong prices (task 2.0a)
+# ---------------------------------------------------------------------------
+
+def test_columna_corrida_en_renglon_completo_es_precio_distinto_y_critico(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;Alfa;X;10.00", "1;Beta;Y;12.00", "2;Alfa;X;5.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Alfa;X;12.00", "1;Beta;Y;10.00", "2;Alfa;X;5.00"])
+
+    out, total = _medir(capsys, salida)
+
+    # the two swapped prices stay price mismatches; both are also shifted columns, counted once
+    assert total == ["TOTAL", "2/2", "1/3", "33.3%", "1/1", "100.0%", "0", "0", "2", "2", "2"]
+    assert "corrida" in out and "critic" in out
+    doc = _reporte(salida)["documentos"][0]
+    assert doc["ofertas_columna_corrida"] == 2
+    assert doc["errores_criticos"] == 2
+    assert doc["columna_corrida"] == [
+        {"renglon": "1", "proveedor": "Alfa", "precio": "12.00", "proveedor_esperado": "Beta",
+         "origen": "precio_distinto"},
+        {"renglon": "1", "proveedor": "Beta", "precio": "10.00", "proveedor_esperado": "Alfa",
+         "origen": "precio_distinto"},
+    ]
+
+
+def test_columna_corrida_inventada_cuenta_como_critica(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;Alfa;X;10.00", "1;Beta;Y;12.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Beta;Y;12.00", "1;Gamma;Z;10.00"])
+
+    _, total = _medir(capsys, salida)
+
+    # Alfa's price under Gamma: still one missing and one invented offer, plus a critical shift
+    assert total == ["TOTAL", "1/1", "1/2", "50.0%", "1/1", "100.0%", "1", "1", "0", "1", "1"]
+    doc = _reporte(salida)["documentos"][0]
+    assert doc["columna_corrida"] == [
+        {"renglon": "1", "proveedor": "Gamma", "precio": "10.00", "proveedor_esperado": "Alfa",
+         "origen": "inventada"},
+    ]
+
+
+def test_precio_de_otro_renglon_o_de_oferta_acertada_no_es_columna_corrida(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;Alfa;X;10.00", "2;Alfa;X;5.00", "2;Beta;X;7.00"])
+    _escribir(salida / "doc.csv", [
+        CABECERA, "1;Alfa;X;10.00", "1;Beta;X;10.00", "2;Alfa;X;5.00", "2;Gamma;X;10.00",
+    ])
+
+    _, total = _medir(capsys, salida)
+
+    # 1;Beta copies a price already found under Alfa; 2;Gamma copies a price of renglon 1
+    assert total == ["TOTAL", "2/2", "2/3", "66.7%", "2/2", "100.0%", "1", "2", "0", "0", "0"]
+    assert _reporte(salida)["documentos"][0]["columna_corrida"] == []
+
+
+def test_un_precio_esperado_explica_una_sola_columna_corrida(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;Alfa;X;10.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Beta;X;10.00", "1;Gamma;X;10.00"])
+
+    _, total = _medir(capsys, salida)
+
+    assert total[-5:] == ["1", "2", "0", "1", "1"]
+    corridas = _reporte(salida)["documentos"][0]["columna_corrida"]
+    assert [c["proveedor"] for c in corridas] == ["Beta"]
 
 
 # ---------------------------------------------------------------------------
@@ -210,7 +273,7 @@ def test_archivo_cp1252(ref, salida, capsys):
 
     _, total = _medir(capsys, salida)
 
-    assert total == ["TOTAL", "1/1", "1/1", "100.0%", "1/1", "100.0%", "0", "0", "0"]
+    assert total == ["TOTAL", "1/1", "1/1", "100.0%", "1/1", "100.0%", "0", "0", "0", "0", "0"]
 
 
 def test_claves_duplicadas_se_emparejan_uno_a_uno(ref, salida, capsys):
@@ -220,7 +283,7 @@ def test_claves_duplicadas_se_emparejan_uno_a_uno(ref, salida, capsys):
     _, total = _medir(capsys, salida)
 
     # one correct; the second output row pairs with the 12.00 offer; the third is extra
-    assert total == ["TOTAL", "1/1", "1/2", "50.0%", "1/1", "100.0%", "0", "1", "1"]
+    assert total == ["TOTAL", "1/1", "1/2", "50.0%", "1/1", "100.0%", "0", "1", "1", "0", "1"]
 
 
 # ---------------------------------------------------------------------------
@@ -237,7 +300,7 @@ def test_archivos_sin_pareja_se_informan(ref, salida, capsys):
 
     # a document without output counts as fully missing; an output without expected does not count
     assert total[1:4] == ["1/3", "1/3", "33.3%"]
-    assert total[-3:] == ["2", "0", "0"]
+    assert total[-5:] == ["2", "0", "0", "0", "0"]
     assert "sin salida: fallo" in out
     assert "sin esperado: extra.csv" in out
     reporte = _reporte(salida)
@@ -286,7 +349,8 @@ def test_reporte_json_por_documento_y_ruta_elegida(ref, salida, tmp_path, capsys
     for campo, valor in {
         "renglones_esperados": 1, "renglones_recuperados": 1, "ofertas_esperadas": 2,
         "ofertas_correctas": 1, "marcas_correctas": 1, "ofertas_faltantes": 1,
-        "ofertas_inventadas": 1, "ofertas_precio_distinto": 0,
+        "ofertas_inventadas": 1, "ofertas_precio_distinto": 0, "ofertas_columna_corrida": 0,
+        "errores_criticos": 0,
     }.items():
         assert doc[campo] == valor, campo
     assert doc["pct_ofertas"] == 50.0
@@ -294,3 +358,68 @@ def test_reporte_json_por_documento_y_ruta_elegida(ref, salida, tmp_path, capsys
     assert [f["proveedor"] for f in doc["faltantes"]] == ["Beta"]
     assert [f["proveedor"] for f in doc["inventadas"]] == ["Gamma"]
     assert reporte["total"]["ofertas_correctas"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Unreadable output, size slices and version (task 2.0a)
+# ---------------------------------------------------------------------------
+
+def test_salida_ilegible_cuenta_todas_sus_ofertas_como_faltantes(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;Alfa;X;10.00"])
+    _esperado(ref, "roto", ["1;Alfa;X;10.00", "2;Beta;Y;5.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Alfa;X;10.00"])
+    _escribir(salida / "roto.csv", ["renglon;precio", "1;10.00"])
+
+    out, total = _medir(capsys, salida)
+
+    assert total[1:4] == ["1/3", "1/3", "33.3%"]
+    assert total[-5:] == ["2", "0", "0", "0", "0"]
+    assert "roto" in out and "error: faltan columnas proveedor" in out
+    roto = [d for d in _reporte(salida)["documentos"] if d["documento"] == "roto"][0]
+    assert roto["estado"] == "error"
+    assert roto["ofertas_esperadas"] == 2
+
+
+def test_esperado_ilegible_queda_fuera_del_total(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;Alfa;X;10.00"])
+    _escribir(ref / "esperado" / "malo.csv", ["renglon;precio", "1;10.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Alfa;X;10.00"])
+    _escribir(salida / "malo.csv", [CABECERA, "1;Alfa;X;10.00"])
+
+    out, total = _medir(capsys, salida)
+
+    assert total[2] == "1/1"
+    assert "error: faltan columnas proveedor" in out
+
+
+def test_totales_por_tamano_de_documento(ref, salida, capsys):
+    _esperado(ref, "chico", ["1;Alfa;X;10.00"])
+    _esperado(ref, "mediano", [f"{i};Alfa;X;1.00" for i in range(1, 202)])
+    _esperado(ref, "sin salida", [f"{i};Alfa;X;1.00" for i in range(1, 1002)])
+    _escribir(salida / "chico.csv", [CABECERA, "1;Alfa;X;10.00"])
+    _escribir(salida / "mediano.csv", [CABECERA, "1;Alfa;X;1.00"])
+
+    out, _ = _medir(capsys, salida)
+
+    por_tamano = _reporte(salida)["por_tamano"]
+    assert por_tamano["corto"]["documentos"] == 1
+    assert por_tamano["corto"]["ofertas_correctas"] == 1
+    assert por_tamano["medio"]["documentos"] == 1
+    assert por_tamano["medio"]["ofertas_esperadas"] == 201
+    assert por_tamano["medio"]["pct_ofertas"] == 0.5
+    assert por_tamano["largo"]["documentos"] == 1
+    assert por_tamano["largo"]["ofertas_faltantes"] == 1001
+    lineas = out.splitlines()
+    assert any(l.startswith("corto (<=200)") for l in lineas)
+    assert any(l.startswith("medio (<=1000)") for l in lineas)
+    assert any(l.startswith("largo (>1000)") for l in lineas)
+
+
+def test_reporte_lleva_version_de_medicion(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;Alfa;X;10.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Alfa;X;10.00"])
+
+    out, _ = _medir(capsys, salida)
+
+    assert _reporte(salida)["version_medicion"] == mc.VERSION_MEDICION == 2
+    assert "version de medicion: 2" in out
