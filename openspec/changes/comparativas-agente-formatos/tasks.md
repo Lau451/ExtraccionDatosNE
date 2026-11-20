@@ -520,6 +520,19 @@
          post-proceso o advertencia "misma marca en todos los proveedores del renglón" en 2.2.
        - Decisión del usuario sobre las columnas "<PROVEEDOR> 5%" (precio del proveedor anterior + 5%, compre
          santafesino; FARMACIA, 34-26): "No son ofertas"; el esperado no cambia y el agente las tiene que ignorar.
+- [ ] 1.31 Marca de un bloque de adjudicación (diagnóstico de FARMACIA en 1.30). **Decisión del usuario:
+       "Marca solo para la oferta ganadora"**: el original no se edita (el usuario propuso borrar la columna
+       MONUMENTO, pero es un proveedor con 7 ofertas en el esperado, y en producción el archivo llega tal
+       cual). Requisito nuevo en la spec (marca de un bloque de adjudicación).
+       - Hecho: esperado de FARMACIA corregido (copia en `revision/<doc>.antes_adjudicacion.csv`): 162 ofertas
+         adjudicadas con la marca del bloque, normalizada con `normalizar_marca`; el resto sigue `sin marca`;
+         solo cambia la columna marca. Adjudicado encontrado por nombre exacto (136), nombre parecido (23:
+         KELLERHOFF/KELLERHOF, COMPAÑIA FARMAC/COMPAÑIA FARMACEUTICA, RIGONI/RIGONI (LABELEC)) o precio (3:
+         FEDERAL PHARMA = REGIONAL MED, confirmado por el usuario).
+       - Pendiente: test + cambio en el agente para que la marca del bloque vaya solo a la oferta del
+         adjudicado (señal del parser, prompt o post-proceso; decidir con evidencia). Con el esperado nuevo,
+         `20261120-085647` da marcas 523/981 en FARMACIA (antes 363): acierta la del adjudicado y sigue
+         copiándola en los demás proveedores.
 - [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
        Criterios sugeridos para unir un fragmento con la tabla de la página anterior (referencia externa,

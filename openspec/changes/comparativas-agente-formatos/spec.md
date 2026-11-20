@@ -75,6 +75,10 @@ Normalizaciones del post-proceso (no excluyen, corrigen):
 - Proveedor con el nombre completo del encabezado.
 - Marca solo desde la columna Marca/Laboratorio, o desde Observaciones si no hay columna Marca.
   Si tampoco hay Observaciones, `sin marca`: la marca no se infiere de la descripción del producto.
+- Una columna Marca de un bloque de adjudicación (una fila por renglón con el proveedor adjudicado, su
+  marca y su precio, al costado de la comparativa) da la marca solo a la oferta del adjudicado en ese
+  renglón; las demás ofertas del renglón quedan `sin marca`. El adjudicado se reconoce aunque su nombre
+  esté escrito distinto que en el encabezado de su columna.
 - Marca corta: sin sufijos de empresa ni texto de presentación (QUIMICA LUAR → LUAR). Con varias
   marcas en la celda, la primera. Si la celda trae la descripción de un producto, el laboratorio.
   Una lista de 10 o más laboratorios → `sin marca`.
