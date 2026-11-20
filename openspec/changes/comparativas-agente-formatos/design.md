@@ -173,6 +173,13 @@ Capas en orden fijo, cada una con tope de tokens:
 
 Cada problema lleva `bloque`, `renglon`, `tipo` y `detalle`.
 
+- Cada regla es una función pura que devuelve `pass`, `fail` o `skip`. Sin los datos que necesita, da
+  `skip`, no `fail`, para no llenar de falsos positivos los formatos que no traen ese dato.
+- Cobertura también al revés: un renglón del resultado que no está en el bloque parseado es error.
+- Los precios se normalizan con formato argentino (`1.234,56`) antes de anclar.
+- Validador aritmético (`cantidad × unitario ≈ total`): pendiente de evidencia (tarea 2.2b). Si se adopta,
+  la tolerancia crece con la cantidad de términos, no con el monto.
+
 ### 3.7 Post-proceso determinístico
 
 Corre después de unir los bloques y antes de los validadores de escala y desplazamiento. Es código
@@ -196,6 +203,10 @@ puro, sin IA, y aplica los criterios CO-1 a CO-11 y las normalizaciones de la sp
 
 - Reprocesa solo los bloques con problemas, agregando el problema a la capa 6.
 - Máximo 2 rondas por bloque.
+- Una reextracción reemplaza a la anterior solo si baja la cantidad de errores sin agregar problemas
+  nuevos; si no, queda la anterior. La traza guarda las dos y la decisión.
+- El aviso pide releer el bloque; nunca pide que los números "cierren". `PerfilEstructura.confianza` no
+  decide reprocesos.
 - Si quedan errores, la extracción termina en `partial` (estado que ya existe en
   `extraction_results` y es validable) con las advertencias adjuntas.
 - Si no quedó ningún renglón, falla como hoy (`failed`).
@@ -348,6 +359,12 @@ flowchart LR
   se informa con su `motivo_exclusion`.
 - No corre en CI (usa la API real). Los tests unitarios siguen con Gemini simulado.
 - Cada etapa se acepta solo si mejora la línea de base sin empeorar ningún documento.
+- Desde la etapa 2 (tareas 2.0a-2.0c): los errores críticos (precio distinto y columna corrida) se
+  informan aparte; un documento sin salida o con salida ilegible cuenta todas sus ofertas como faltantes;
+  hay totales por tamaño y `VERSION_MEDICION`; "empeorar" significa caer fuera de la banda de ruido medida
+  con 3 corridas, y el set de control se mide al cerrar cada etapa.
+- Los validadores se pueden correr sobre una corrida guardada sin llamar a Gemini (tarea 2.2c), y los
+  scripts de medición pueden reusar la respuesta de un bloque sin cambios (tarea 2.9; nunca en producción).
 
 Los archivos reales contienen datos comerciales, por eso no se versionan (PA-3 resuelto).
 `scripts/medir_comparativas.py` falla con un mensaje claro si `COMPARATIVAS_REFERENCIA_DIR` no está

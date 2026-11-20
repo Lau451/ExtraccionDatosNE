@@ -509,22 +509,82 @@
          santafesino; FARMACIA, 34-26): "No son ofertas"; el esperado no cambia y el agente las tiene que ignorar.
 - [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
+       Criterios sugeridos para unir un fragmento con la tabla de la página anterior (referencia externa,
+       damnlens-ai-agent; solo la idea, el código es AGPL): misma cantidad de columnas, encabezados
+       parecidos (comparación aproximada sobre casi todas las columnas), encabezado repetido descartado y fila
+       de descripción partida unida a su renglón. Cada unión queda marcada en la traza; si los criterios no se
+       cumplen, no se une y se informa, en vez de pegar al último renglón abierto.
 - [ ] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0). PlanillaPreAdj
        tiene lo mismo: pdfplumber junta varias filas en una ("| 4 4 4 4 4 4 4 | | 2 3 4 5 6 7 8 | PILOÑA S.A. |").
 
 ## Etapa 2 — Validación y reproceso
 
+> Las tareas 2.0a-2.0c, 2.2b, 2.2c, 2.9 y los agregados a 2.1-2.3 salen de la revisión de referencias
+> externas (DocExtract, damnlens-ai-agent, ParseBench, ExtractBench, DocuBench; 2026-11-20). Se toman
+> patrones, no dependencias ni código.
+
+- [ ] 2.0a Test + `scripts/medir_comparativas.py`: separar los errores graves de los faltantes.
+      - `columna_corrida`: oferta inventada cuyo precio coincide con una faltante del mismo renglón bajo
+        otro proveedor. Hoy esa falla cuenta como una faltante más una inventada y se diagnosticó a mano en
+        1.30 (`data/diag_columnas/`).
+      - `errores_criticos` = precio distinto + columna corrida, informado aparte de faltantes e inventadas:
+        un precio cambiado no puede quedar escondido detrás de un porcentaje alto de ofertas correctas.
+      - Un CSV de salida que no se puede leer hoy queda fuera del total (`estado: error`); tiene que contar
+        todas sus ofertas esperadas como faltantes, igual que un documento sin salida.
+      - Totales por tamaño de documento (ofertas esperadas; umbrales fijos en el script) y
+        `VERSION_MEDICION` en el reporte: cambiar una regla del medidor cambia la versión y las mediciones de
+        versiones distintas no se comparan entre sí.
+- [ ] 2.0b Variación entre corridas. Correr 3 veces el agente sobre un subconjunto fijo del set de
+      referencia (5 documentos, mezcla de tamaños y formatos) y reportar por documento mínimo, mediana y
+      máximo de ofertas correctas, marcas e inventadas. Con eso se fija una banda de ruido por documento: la
+      regla "sin empeorar ningún documento" aplica a caídas fuera de la banda. Motivo: las marcas ya variaron
+      entre corridas (67-70/78 en Pliego 461 con temperatura 0) y 3.8 flash corre sin temperatura 0.
+      Ninguna de las referencias revisadas mide esto. Costo: 3 corridas del subconjunto.
+- [ ] 2.0c El set de control de 1.28 se mide al cerrar la etapa 2 con la misma regla (no se arregla
+      mirando sus fallas) y se informa junto con el set de referencia.
 - [ ] 2.1 Test + `validadores.py`: cobertura, duplicados y esquema (errores).
+      - Cada regla es una función pura que devuelve `pass`, `fail` o `skip`, con severidad. Si a la regla
+        le faltan datos de entrada (por ejemplo, el bloque no tiene renglones numerados), da `skip`, no
+        `fail`.
+      - Cobertura también en sentido inverso: un renglón del resultado que no está en el bloque parseado es
+        error (guarda contra renglones repetidos o inventados al dividir un bloque).
 - [ ] 2.2 Test + `validadores.py`: anclaje, proveedor fuera de lista, escala de precio y
       desplazamiento (advertencias).
+      - Anclaje: los precios se comparan normalizados con formato argentino (`1.234,56`, `1234.56`,
+        `$ 1.234`), sin confundir separador de miles con decimal. Marca y proveedor anclan si aparecen en el
+        texto del bloque normalizado (sin acentos, minúsculas, espacios colapsados) o si comparten al menos
+        el 85% de sus palabras con un tramo del texto.
+- [ ] 2.2b Evaluar un validador aritmético: `cantidad × precio unitario ≈ total` para detectar un total
+      tomado como precio unitario. Primero contar cuántos documentos del set de referencia y de control
+      tienen columnas de cantidad y total; el modelo hoy no devuelve la cantidad, así que habría que sumarla
+      una vez por renglón. Si son pocos documentos, se descarta y queda la advertencia de escala. Si se
+      adopta: la tolerancia crece con la cantidad de términos y no con el monto, y se suma al requisito de
+      validación de la spec.
+- [ ] 2.2c Test + script que corre los validadores sobre los JSON de una corrida guardada en
+      `linea_base/`, sin llamar a Gemini (los bloques se regeneran desde el original con el parser, que no usa
+      IA). Cruza cada problema con las diferencias de `medir_comparativas.py`: un problema sobre una oferta
+      correcta es un falso positivo. Es la herramienta de 2.8.
 - [ ] 2.3 Test + orquestador: reproceso solo de bloques con problemas, máximo 2 rondas, problema
       incluido en la capa 6.
+      - La segunda extracción reemplaza a la primera solo si baja la cantidad de errores sin agregar
+        problemas nuevos; si no, queda la primera. La traza guarda las dos y la decisión.
+      - El aviso de la capa 6 pide releer el bloque señalando el problema; nunca pide que los números
+        "cierren" (en DocExtract ese pedido produjo resultados coherentes pero equivocados).
+      - `PerfilEstructura.confianza` no decide reprocesos: la confianza que declara el modelo no está
+        calibrada; deciden los validadores.
 - [ ] 2.4 Migración: `processing_sessions.formato_documento_id` y `processing_sessions.traza`.
 - [ ] 2.5 Test + cambio: persistir la traza por sesión.
 - [ ] 2.6 Test + cambio en `presupuestacion/extraccion`: `GET /extracciones/{id}/filas` devuelve
       advertencias por renglón.
 - [ ] 2.7 Frontend: advertencias visibles por renglón en `validar-extraccion`.
-- [ ] 2.8 Medición. Revisar falsos positivos del anclaje sobre el set de referencia y ajustar.
+- [ ] 2.8 Medición. Revisar falsos positivos del anclaje sobre el set de referencia y ajustar (con 2.2c,
+      sin llamar a Gemini). La etapa se acepta con 2.0a-2.0c: errores críticos que no suben y ningún
+      documento que caiga fuera de su banda de ruido.
+- [ ] 2.9 Caché por bloque solo para los scripts de medición (nunca en producción): clave = texto y
+      contexto del bloque, versión del prompt base, modelo y config. Si se cambia un criterio o un
+      validador, se vuelven a pedir solo los bloques cuya clave cambió (hoy una corrida completa tarda de 40
+      min a 2 h). Opción `--sin-cache` para las corridas de 2.0b, porque el caché congela una sola muestra
+      del modelo.
 
 ## Etapa 3 — Memoria de formatos
 
@@ -536,6 +596,8 @@
 - [ ] 3.5 Test de aislamiento: una droguería no recupera formatos ni lecciones de otra.
 - [ ] 3.6 Verificar PA-2 y PA-5. Migración: `CREATE EXTENSION vector`, columna `embedding` e índice.
 - [ ] 3.7 Test + `memoria.py`: recuperación por similitud con umbral; vacío por debajo del umbral.
+      Si la medición 3.8 muestra que la huella y la similitud no alcanzan, evaluar búsqueda híbrida
+      (embedding + texto completo con configuración `spanish`, combinadas por posición); no antes.
 - [ ] 3.8 Medición: procesar dos veces el set y comparar la segunda pasada.
 
 ## Etapa 4 — Aprendizaje
