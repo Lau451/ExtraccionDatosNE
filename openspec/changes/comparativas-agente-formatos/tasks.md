@@ -520,7 +520,7 @@
          post-proceso o advertencia "misma marca en todos los proveedores del renglón" en 2.2.
        - Decisión del usuario sobre las columnas "<PROVEEDOR> 5%" (precio del proveedor anterior + 5%, compre
          santafesino; FARMACIA, 34-26): "No son ofertas"; el esperado no cambia y el agente las tiene que ignorar.
-- [ ] 1.32 PEDIDO 2099 da 0/467 sin ser un problema del parser. La Hoja2 (la comparativa, 92 filas, decisión
+- [x] 1.32 PEDIDO 2099 da 0/467 sin ser un problema del parser. La Hoja2 (la comparativa, 92 filas, decisión
        1.28: solo Hoja2) no tiene nombres de proveedor (encabezados en blanco), por eso el esperado usa
        "Proveedor N". La Hoja1 es otra planilla (17 ítems; 0 de 86 celdas coinciden con la Hoja2 por número de
        ítem y columna) que sí tiene nombres, y el agente se los pone a las columnas de la Hoja2 por posición
@@ -528,6 +528,32 @@
        son correctos; el error es el nombre. Pendiente de decidir: nombres de proveedor solo de la misma hoja o
        tabla que el bloque (señal del parser o validador "proveedor fuera de lista" por hoja), y si la Hoja1
        se extrae o se ignora.
+       Hecho (sin medir): nombres de proveedor solo de la misma hoja. En un libro con varias hojas,
+       `bloques._proveedores_por_hoja` deja en blanco, para los bloques de una hoja, el nombre del perfil que no
+       está en el texto de esa hoja y sí en el de otra (misma posición; comparación de `_clave_proveedor`, sin
+       mayúsculas ni acentos). Viaja en `Bloque.proveedores` (también la línea "Proveedores:" del contexto) y el
+       extractor arma la capa 2 y lee "p" con esa lista, así la columna queda "Proveedor N" (1.17). Un nombre que
+       no aparece en ninguna hoja se conserva; un libro de una sola hoja y los PDF no cambian. Sin campo en la
+       Traza (queda en el log). PEDIDO 2099, con la lista de la Hoja1 (12 nombres) como perfil: los bloques de la
+       Hoja2 reciben 12 blancos y los de la Hoja1 sus nombres. Riesgo: la Hoja2 tiene 14 columnas de proveedor;
+       si el perfil trae 12, las columnas 13 y 14 quedan fuera de lista.
+       Hecho (sin medir): Hoja1 fuera del set (decisión del usuario: "Sacarla del set"; el original no se
+       edita). Cada oferta lleva su hoja (`OfertaExtraida.hoja`, de `Bloque.hoja`, también en las mitades de un
+       bloque truncado; None en PDF/HTML) y el JSON de resultado completo la guarda como campo nuevo `hoja` (sin
+       subir la versión; un JSON anterior sin `hoja` se sigue leyendo y `reaplicar_postproceso` no cambia).
+       `linea_base_comparativas.py` lee `<ref>/hojas_ignoradas.json` (`{"<archivo>": ["<hoja>"]}`): deja fuera de
+       `.completo.csv` y `.top3.csv` las ofertas de esas hojas (el CSV del pipeline no tiene hoja: se sacan las
+       filas iguales a las ofertas dejadas fuera) y `resumen.json` anota `hojas_ignoradas` y `ofertas_ignoradas`.
+       Sin el archivo, igual que antes; mal formado, código 2 antes de procesar. Falta crear el archivo en el
+       set con `{"COMPARATIVA PEDIDO Nº 2099 (N).xlsx": ["Hoja1"]}` y medir.
+       Medición con Gemini (`20261120-144607`, `hojas_ignoradas.json` con la Hoja1 creado en el set de
+       referencia): 0 -> 345/467, marcas 345/345, 43 ofertas de la Hoja1 fuera. Quedan 81 críticos (80
+       columnas corridas) y 93 faltantes, sigue en 1.32b.
+- [ ] 1.32b PEDIDO 2099: la Hoja2 tiene 14 columnas de proveedor y el perfil trae 12 (los nombres de la Hoja1,
+       que 1.32 deja en blanco para la Hoja2). El modelo acomoda 14 columnas en 12 posiciones: columnas
+       corridas hacia la derecha en los últimos proveedores (Proveedor 9 -> 10, 11 -> 13, 12 -> 14) y 33
+       ofertas descartadas "con proveedor fuera de la lista (12 proveedores)". Propuesta: cuando a una hoja
+       no le queda ningún nombre, la cantidad de columnas de proveedor sale de la propia hoja, no del perfil.
 - [ ] 1.31 Marca de un bloque de adjudicación (diagnóstico de FARMACIA en 1.30). **Decisión del usuario:
        "Marca solo para la oferta ganadora"**: el original no se edita (el usuario propuso borrar la columna
        MONUMENTO, pero es un proveedor con 7 ofertas en el esperado, y en producción el archivo llega tal

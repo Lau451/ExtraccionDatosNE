@@ -711,3 +711,99 @@ def test_a_written_provider_goes_through_the_union_like_any_other_name(gemini):
     assert [(o.renglon, o.proveedor, o.precio) for o in resultado.ofertas] == [
         ("1", "Beta SRL", "1.00"), ("1", "Delta S.A.", "2.00"), ("1", "Beta SRL", "3.00"),
         ("1", "Epsilon", "5.00")]
+
+
+# --- Provider names of a sheet come from that sheet (task 1.32) --------------------------------
+
+# PEDIDO 2099: the comparison sheet has blank provider headers; another sheet names them.
+NOMBRES_OTRA_HOJA = ["BOSCH", "MILENIUM", "Mécánica Sur"]
+
+
+def _hoja(nombre: str, encabezado: list[str], *filas: list[str]) -> Fragmento:
+    lineas = [_fila(*encabezado), _fila(*["---"] * len(encabezado)), *(_fila(*f) for f in filas)]
+    return Fragmento(paginas=None, hoja=nombre, texto="\n".join(lineas))
+
+
+def _sin_nombres_y_con_nombres() -> list[Fragmento]:
+    return [
+        _hoja("Hoja2", ["Renglon", "Descripcion", "", "", ""], ["1", "Tornillo", "10,00", "20,00", "3655,00"]),
+        _hoja("Hoja1", ["Item", "Producto", "Bosch", "MILENIUM", "MECANICA SUR"], ["1", "Taladro", "5,00", "6,00", "7,00"]),
+    ]
+
+
+def _segun_hoja(cliente, prompt, **kw) -> MagicMock:
+    p, precio = (2, "3655,00") if "Tornillo" in prompt else (1, "6,00")
+    return _respuesta({"renglones": [{"renglon": "1", "ofertas": [_oferta(p, precio)]}]})
+
+
+def test_a_sheet_without_provider_names_takes_none_from_another_sheet(gemini):
+    gemini.side_effect = _segun_hoja
+    perfil = _perfil(proveedores=NOMBRES_OTRA_HOJA)
+    bloques = cortar_en_bloques(_sin_nombres_y_con_nombres(), perfil)
+
+    resultado = ex.extraer_bloques(bloques, perfil)
+
+    (prompt_hoja2,) = [p for p in _prompts(gemini) if "Tornillo" in p]
+    assert not any(nombre in prompt_hoja2 for nombre in NOMBRES_OTRA_HOJA)
+    assert "2: (no name, position 3)" in prompt_hoja2
+    # The unnamed column stays "Proveedor N" by position (task 1.17), never the other sheet's name.
+    assert [(o.renglon, o.proveedor, o.precio) for o in resultado.resultados[0].ofertas] == [
+        ("1", "Proveedor 3", "3655,00")]
+
+
+def test_a_sheet_with_its_provider_names_keeps_them(gemini):
+    gemini.side_effect = _segun_hoja
+    perfil = _perfil(proveedores=NOMBRES_OTRA_HOJA)
+    bloques = cortar_en_bloques(_sin_nombres_y_con_nombres(), perfil)
+
+    resultado = ex.extraer_bloques(bloques, perfil)
+
+    # Case and accents do not matter ("Mécánica Sur" is the sheet's "MECANICA SUR").
+    (prompt_hoja1,) = [p for p in _prompts(gemini) if "Taladro" in p]
+    assert "0: BOSCH\n1: MILENIUM\n2: Mécánica Sur" in prompt_hoja1
+    assert "Proveedores: BOSCH; MILENIUM; Mécánica Sur" in bloques[1].contexto
+    assert [(o.proveedor, o.precio) for o in resultado.resultados[1].ofertas] == [("MILENIUM", "6,00")]
+
+
+def test_pdf_pages_keep_the_names_of_the_first_page(gemini):
+    gemini.return_value = _respuesta({"renglones": [{"renglon": "1", "ofertas": [_oferta(1, "6,00")]}]})
+    perfil = _perfil(proveedores=NOMBRES_OTRA_HOJA)
+    pagina1 = Fragmento(paginas=(1, 1), hoja=None, texto="\n".join([
+        _fila("Renglon", "Descripcion", "BOSCH", "MILENIUM", "MECANICA SUR"), _fila(*["---"] * 5),
+        _fila("1", "Taladro", "5,00", "6,00", "7,00")]))
+    pagina2 = Fragmento(paginas=(2, 2), hoja=None, texto="\n".join([
+        _fila("Renglon", "Descripcion", "", "", ""), _fila(*["---"] * 5),
+        _fila("2", "Tornillo", "10,00", "20,00", "30,00")]))
+    bloques = cortar_en_bloques([pagina1, pagina2], perfil, max_ofertas_por_bloque=3)
+
+    resultado = ex.extraer_bloques(bloques, perfil)
+
+    assert len(bloques) == 2
+    assert all("0: BOSCH\n1: MILENIUM\n2: Mécánica Sur" in p for p in _prompts(gemini))
+    assert [o.proveedor for r in resultado.resultados for o in r.ofertas] == ["MILENIUM", "MILENIUM"]
+
+
+def test_a_name_found_in_no_sheet_is_kept_and_a_single_sheet_is_never_filtered():
+    perfil = _perfil(proveedores=[*NOMBRES_OTRA_HOJA, "Drogueria Delta"])
+    hoja2, hoja1 = _sin_nombres_y_con_nombres()
+
+    bloques = cortar_en_bloques([hoja2, hoja1], perfil)
+
+    assert bloques[0].proveedores == ["", "", "", "Drogueria Delta"]
+    assert bloques[1].proveedores is None
+    assert cortar_en_bloques([hoja2], perfil)[0].proveedores is None
+
+
+def test_every_offer_carries_the_sheet_of_its_block_also_after_a_split(gemini):
+    def responder(cliente, prompt, **kw):
+        if len(_renglones_del_prompt(prompt)) > 1:
+            return _respuesta("{", finish_reason="FinishReason.MAX_TOKENS")
+        return _por_renglon(prompt)
+
+    gemini.side_effect = responder
+
+    resultado = ex.extraer_bloques([_bloque(0, 1, 2, hoja="Hoja2"), _bloque(1, 3)], _perfil())
+
+    assert gemini.call_count == 4   # the sheet block truncated and was split in halves
+    assert [(o.renglon, o.hoja) for o in resultado.ofertas] == [("1", "Hoja2"), ("2", "Hoja2"), ("3", None)]
+    assert [o.hoja for r in resultado.resultados for o in r.ofertas] == ["Hoja2", "Hoja2", None]

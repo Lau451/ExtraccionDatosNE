@@ -185,7 +185,7 @@ def _resultado_agente(advertencias=()):
             _procesada("2", "Prov D", "57*", "57.00", motivo="vencimiento"),
             _procesada("2", "Prov D", "10", "10.00", marca="EL;EA", marca_normalizada="EL;EA"),
             _procesada("1-1", "Droguería Sur", "20", "20.00", marca="GENFAR", marca_normalizada="GENFAR",
-                       nota="Vto 4/27", alt=True, adjudicada=True),
+                       nota="Vto 4/27", alt=True, adjudicada=True, hoja="Hoja1"),
             _procesada("1-1", "Farmex", "9", "9.00", motivo="alt", alt=True),
         ],
         advertencias=list(advertencias),
@@ -206,10 +206,10 @@ _CSV_AGENTE = (
 ).encode("utf-8")
 
 
-def _oferta_json(renglon, proveedor, marca, precio, extraida, motivo=None):
+def _oferta_json(renglon, proveedor, marca, precio, extraida, motivo=None, hoja=None):
     return {
         "renglon": renglon, "proveedor": proveedor, "marca": marca, "precio": precio,
-        "incluida": motivo is None, "motivo_exclusion": motivo,
+        "incluida": motivo is None, "motivo_exclusion": motivo, "hoja": hoja,
         "extraida": {"nota": "", "alt": False, "desestimada": False, "adjudicada": False, **extraida},
     }
 
@@ -226,7 +226,8 @@ _JSON_AGENTE = {
         _oferta_json("2", "ProvC", "sin marca", "12.50", {"precio": "12,5", "marca": ""}),
         _oferta_json("2", "Prov D", "ELEA", "10.00", {"precio": "10", "marca": "EL;EA"}),
         _oferta_json("1-1", "Droguería Sur", "GENFAR", "20.00",
-                     {"precio": "20", "marca": "GENFAR", "nota": "Vto 4/27", "alt": True, "adjudicada": True}),
+                     {"precio": "20", "marca": "GENFAR", "nota": "Vto 4/27", "alt": True, "adjudicada": True},
+                     hoja="Hoja1"),
     ],
     "excluidas": [
         _oferta_json("2", "Prov D", "ELEA", "57.00", {"precio": "57*", "marca": "ELEA"}, motivo="vencimiento"),

@@ -33,10 +33,17 @@ Rules:
   texto (max_caracteres_por_bloque, task 1.24), never mix Excel sheets nor tables with different
   headers, and a renglon larger than either limit is a block on its own (splitting it on
   truncation is the extractor's job, design 3.5).
+- Provider names of a sheet (task 1.32, PEDIDO 2099): in a workbook with several sheets, a
+  profile name that does not appear in a sheet's text but appears in another sheet's is blanked
+  for that sheet's blocks (Bloque.proveedores, also its contexto), keeping its position: the
+  column is "Proveedor N" as any unnamed one (task 1.17). Names are compared as the union does
+  (extractor._clave_proveedor: case, accents, spacing and company suffixes ignored). A name found
+  in no sheet is kept. Pages of a PDF are never filtered: names of page 1 apply to later pages.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
@@ -45,6 +52,8 @@ from .modelos import Bloque, PerfilEstructura
 
 if TYPE_CHECKING:
     from services.extraccion.parsers import Fragmento
+
+logger = logging.getLogger(__name__)
 
 # The extractor's output budget is max_output_tokens=65_536 (robot_comparativas). A compact
 # offer ({"p": 3, "precio": "1234.56", "marca": "...", "nota": "..."}, design 3.4) is about 40
@@ -399,6 +408,33 @@ def _contexto(preambulo: list[str], encabezado: Optional[_Encabezado], perfil: P
     return "\n\n".join(p for p in [previo, *fijas] if p)[:MAX_CARACTERES_CONTEXTO]
 
 
+def _proveedores_por_hoja(fragmentos: list[Fragmento], perfil: PerfilEstructura) -> dict[str, list[str]]:
+    """Sheet -> its provider list, only for the sheets where some name is blanked (module doc)."""
+    from .extractor import _clave_proveedor  # noqa: PLC0415 - extractor imports this module
+
+    textos: dict[str, list[str]] = {}
+    for fragmento in fragmentos:
+        if fragmento.hoja is not None:
+            textos.setdefault(fragmento.hoja, []).append(fragmento.texto)
+    if len(textos) < 2:
+        return {}
+    normalizados = {hoja: f" {_clave_proveedor(' '.join(t))} " for hoja, t in textos.items()}
+    claves = [_clave_proveedor(nombre) for nombre in perfil.proveedores]
+    listas: dict[str, list[str]] = {}
+    for hoja, texto in normalizados.items():
+        lista = [
+            "" if clave and f" {clave} " not in texto
+            and any(f" {clave} " in otro for h, otro in normalizados.items() if h != hoja)
+            else nombre
+            for nombre, clave in zip(perfil.proveedores, claves)
+        ]
+        if lista != list(perfil.proveedores):
+            logger.info("Hoja %r: proveedores de otra hoja sin usar: %s", hoja,
+                        [n for n, propio in zip(perfil.proveedores, lista) if n != propio])
+            listas[hoja] = lista
+    return listas
+
+
 def _rango(paginas: list[tuple[int, int]]) -> Optional[tuple[int, int]]:
     if not paginas:
         return None
@@ -418,6 +454,7 @@ def cortar_en_bloques(
         raise ValueError(f"max_caracteres_por_bloque debe ser positivo: {max_caracteres_por_bloque}")
 
     bloques: list[Bloque] = []
+    propios = _proveedores_por_hoja(fragmentos, perfil)
 
     def emitir(grupo: list[_Renglon], seccion: _Seccion) -> None:
         bloques.append(Bloque(
@@ -427,10 +464,13 @@ def cortar_en_bloques(
             renglon_desde=grupo[0].clave,
             renglon_hasta=grupo[-1].clave,
             texto="\n".join(linea for r in grupo for linea in r.lineas),
-            contexto=_contexto(seccion.preambulo, grupo[0].encabezado, perfil),
+            contexto=_contexto(seccion.preambulo, grupo[0].encabezado, perfil_hoja),
+            proveedores=propios.get(seccion.hoja),
         ))
 
     for seccion in _recorrer(fragmentos, perfil):
+        lista = propios.get(seccion.hoja)
+        perfil_hoja = perfil if lista is None else perfil.model_copy(update={"proveedores": lista})
         if not seccion.renglones:
             if seccion.preambulo:
                 bloques.append(Bloque(
@@ -438,7 +478,8 @@ def cortar_en_bloques(
                     paginas=_rango(seccion.paginas_preambulo),
                     hoja=seccion.hoja,
                     texto="\n".join(seccion.preambulo),
-                    contexto=_contexto([], None, perfil),
+                    contexto=_contexto([], None, perfil_hoja),
+                    proveedores=lista,
                 ))
             continue
         grupo: list[_Renglon] = []

@@ -54,6 +54,9 @@ class Bloque(BaseModel):
     renglon_hasta: Optional[str] = None
     texto: str                                  # markdown of the block
     contexto: str                               # headers and provider list, repeated in every block
+    # This block's provider list when it is not the profile's: an Excel sheet blanks the names that
+    # appear only in another sheet (task 1.32). None: the profile's list.
+    proveedores: Optional[list[str]] = None
 
     @model_validator(mode="after")
     def _paginas_en_orden(self) -> Bloque:
@@ -83,6 +86,9 @@ class OfertaExtraida(BaseModel):
     alt: bool = False
     desestimada: bool = False
     adjudicada: bool = False          # the awarded offer in a (pre)adjudication sheet or report (CO-2)
+    # Sheet of the block it was read from (Bloque.hoja, task 1.32); None for PDF/HTML and for
+    # results stored before task 1.32.
+    hoja: Optional[str] = None
 
 
 class OfertaProcesada(OfertaExtraida):

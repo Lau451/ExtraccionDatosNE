@@ -1188,12 +1188,15 @@ RESULTADO_JSON_VERSION_AGENTE = 2
 
 
 def _oferta_json_agente(oferta) -> dict:
-    """One OfertaProcesada as the JSON keeps it: the CSV values, the post-process decision and,
-    under "extraida", what the model read, so the post-process can be re-applied (design 3.7)."""
+    """One OfertaProcesada as the JSON keeps it: the CSV values, the post-process decision, the
+    sheet it was read from ("hoja", added in task 1.32 without a version bump; None for PDF/HTML,
+    absent in older results) and, under "extraida", what the model read, so the post-process can
+    be re-applied (design 3.7)."""
     return {
         **_oferta_csv(oferta.renglon, oferta.proveedor, oferta.marca_normalizada, oferta.precio_normalizado),
         "incluida": oferta.incluida,
         "motivo_exclusion": oferta.motivo_exclusion,
+        "hoja": oferta.hoja,   # sheet it was read from, None for PDF/HTML (task 1.32)
         "extraida": oferta.model_dump(include={"precio", "marca", "nota", "alt", "desestimada", "adjudicada"}),
     }
 

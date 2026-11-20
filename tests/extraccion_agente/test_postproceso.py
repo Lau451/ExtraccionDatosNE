@@ -411,6 +411,25 @@ def test_reapplying_the_post_process_on_its_output_gives_the_same_result():
     assert aplicar_postproceso(desde_json, perfil, columna_de_marca=True) == primera
 
 
+def test_the_sheet_of_an_offer_goes_through_the_post_process():
+    salida = aplicar_postproceso([_o(precio="10", hoja="Hoja2"), _o(proveedor="BETA", precio="11")], _perfil(),
+                                 columna_de_marca=True)
+    assert [o.hoja for o in salida] == ["Hoja2", None]
+
+
+def test_an_offer_stored_before_task_1_32_has_no_sheet_and_can_be_reapplied():
+    """Results stored before task 1.32 have no "hoja": they load with None and re-apply as before."""
+    guardadas = _guardadas(True)
+    antiguas = []
+    for oferta in guardadas:
+        datos = oferta.model_dump(mode="json")
+        datos.pop("hoja", None)
+        antiguas.append(OfertaProcesada.model_validate(datos))
+
+    assert all(o.hoja is None for o in antiguas)
+    assert reaplicar_postproceso(antiguas, _perfil(columnas=_SIN_ROL_DE_MARCA), _traza()) == guardadas
+
+
 def test_the_input_offers_are_not_modified():
     ofertas = _mezcla()
     copia = [o.model_copy(deep=True) for o in ofertas]

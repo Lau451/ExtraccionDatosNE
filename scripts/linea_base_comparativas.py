@@ -20,6 +20,18 @@ level of that folder is processed one at a time with real Gemini calls. Output:
     <ref>/esperado/<stem>.csv draft of the expected result, copied from the full result
                               only when it does not exist yet; correct it by hand
 
+Ignored sheets (optional, task 1.32): <ref>/hojas_ignoradas.json maps an original file
+name to the sheets left out of the measurement, for a sheet that is not part of the
+comparison (PEDIDO 2099: Hoja1 is another, incomplete planilla):
+
+    {"COMPARATIVA PEDIDO Nº 2099 (N).xlsx": ["Hoja1"]}
+
+Offers read from those sheets (the "hoja" of each offer in the full-result JSON) are left
+out of <stem>.completo.csv and <stem>.top3.csv, and resumen.json gets "hojas_ignoradas"
+and "ofertas_ignoradas" for that file. A full result without "hoja" (written before task
+1.32) loses nothing. Without the file nothing changes. A malformed file stops the script
+with exit code 2 before any file is processed.
+
 The originals are copied before processing and are never moved or modified.
 Nothing is written to Supabase or to the configured OUTPUT_BASE_DIR. The pipeline's
 intermediate files go to a short temporary directory: nested under the reference
@@ -41,6 +53,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 ENV_VAR = "COMPARATIVAS_REFERENCIA_DIR"
+HOJAS_IGNORADAS = "hojas_ignoradas.json"
 EXTENSIONES = {".pdf", ".xlsx", ".xls", ".ods", ".html", ".htm"}
 CAMPOS = ["renglon", "proveedor", "marca", "precio"]
 # The pipeline nests the file name twice (client folder + file), which breaks the
@@ -51,11 +64,65 @@ MAX_STEM = 60
 Procesar = Callable[[Path, str, Path], tuple[Path, Path]]
 
 
-def filas_de_resultado(resultado_path: Path) -> list[dict]:
-    """Every offer of the extractor's full-result JSON, in reading order."""
+class HojasIgnoradasError(ValueError):
+    """hojas_ignoradas.json is not valid JSON or not {"<file>": ["<sheet>", ...]}."""
+
+
+def cargar_hojas_ignoradas(ref_dir: Path) -> dict[str, list[str]]:
+    """The ignored sheets of each file, {} when ref_dir has no hojas_ignoradas.json.
+
+    Raises:
+        HojasIgnoradasError: the file exists but is malformed.
+    """
+    path = ref_dir / HOJAS_IGNORADAS
+    if not path.is_file():
+        return {}
+    try:
+        datos = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise HojasIgnoradasError(f"{path} no es JSON válido: {exc}") from exc
+    valido = isinstance(datos, dict) and all(
+        isinstance(hojas, list) and all(isinstance(hoja, str) for hoja in hojas) for hojas in datos.values()
+    )
+    if not valido:
+        raise HojasIgnoradasError(
+            f'{path} debe ser un objeto {{"<archivo>": ["<hoja>", ...]}} con listas de nombres de hoja.'
+        )
+    return datos
+
+
+def _leer_ofertas(resultado_path: Path, ignorar: frozenset[str] = frozenset()) -> tuple[list[dict], list[dict]]:
+    """Offers of the full-result JSON in reading order, as (kept, left out): an offer is left out
+    when its "hoja" is in ignorar."""
     with open(resultado_path, encoding="utf-8") as f:
         ofertas = json.load(f)["ofertas"]
-    return [{campo: oferta[campo] for campo in CAMPOS} for oferta in ofertas]
+    quedan, fuera = [], []
+    for oferta in ofertas:
+        fila = {campo: oferta[campo] for campo in CAMPOS}
+        (fuera if oferta.get("hoja") in ignorar else quedan).append(fila)
+    return quedan, fuera
+
+
+def filas_de_resultado(resultado_path: Path) -> list[dict]:
+    """Every offer of the extractor's full-result JSON, in reading order."""
+    return _leer_ofertas(resultado_path)[0]
+
+
+def _sin_filas(filas: list[dict], fuera: list[dict]) -> list[dict]:
+    """filas (pipeline CSV rows) without one row per offer of fuera, matched on CAMPOS from the
+    end: the pipeline CSV has no sheet, but its rows are the full result's offers."""
+    pendientes: dict[tuple, int] = {}
+    for oferta in fuera:
+        clave = tuple(oferta[campo] for campo in CAMPOS)
+        pendientes[clave] = pendientes.get(clave, 0) + 1
+    quedan = []
+    for fila in reversed(filas):
+        clave = tuple(fila.get(campo) for campo in CAMPOS)
+        if pendientes.get(clave):
+            pendientes[clave] -= 1
+            continue
+        quedan.append(fila)
+    return quedan[::-1]
 
 
 def top3_por_renglon(filas: list[dict]) -> list[dict]:
@@ -112,9 +179,15 @@ def archivos_de(ref_dir: Path, solo: Optional[list[str]] = None) -> list[Path]:
 
 
 def correr(ref_dir: Path, procesar: Optional[Procesar] = None,
-           ahora: Optional[datetime] = None, solo: Optional[list[str]] = None) -> Path:
-    """Process the supported files in ref_dir and return the run directory."""
+           ahora: Optional[datetime] = None, solo: Optional[list[str]] = None,
+           hojas_ignoradas: Optional[dict[str, list[str]]] = None) -> Path:
+    """Process the supported files in ref_dir and return the run directory.
+
+    hojas_ignoradas: as cargar_hojas_ignoradas returns it; None reads it from ref_dir.
+    """
     procesar = procesar or _procesar_real
+    if hojas_ignoradas is None:
+        hojas_ignoradas = cargar_hojas_ignoradas(ref_dir)
     run_dir = ref_dir / "linea_base" / (ahora or datetime.now()).strftime("%Y%m%d-%H%M%S")
     (run_dir / "markdown").mkdir(parents=True)
     esperado_dir = ref_dir / "esperado"
@@ -129,16 +202,17 @@ def correr(ref_dir: Path, procesar: Optional[Procesar] = None,
         if len(stem) > MAX_STEM:
             nombre_pipeline = stem[:MAX_STEM].rstrip() + original.suffix
         inicio = time.monotonic()
+        ignorar = hojas_ignoradas.get(original.name)
         with tempfile.TemporaryDirectory(prefix="lb-") as tmp:
             trabajo = Path(tmp)
             copia = trabajo / f"original{original.suffix.lower()}"
             shutil.copy2(original, copia)
             try:
                 resultado_path, csv_pipeline = procesar(copia, nombre_pipeline, trabajo)
-                filas = filas_de_resultado(resultado_path)
+                filas, fuera = _leer_ofertas(resultado_path, frozenset(ignorar or ()))
                 with open(csv_pipeline, encoding="utf-8", newline="") as f:
                     lector = csv.DictReader(f, delimiter=";")
-                    filas_top3 = top3_por_renglon(list(lector))
+                    filas_top3 = top3_por_renglon(_sin_filas(list(lector), fuera))
                     campos_top3 = list(lector.fieldnames or [])
             except Exception as exc:  # noqa: BLE001 - one bad file must not stop the run
                 resultados.append({
@@ -164,6 +238,7 @@ def correr(ref_dir: Path, procesar: Optional[Procesar] = None,
             "archivo": original.name, "estado": "ok",
             "renglones": len({f["renglon"] for f in filas}),
             "ofertas": len(filas), "ofertas_top3": len(filas_top3),
+            **({"hojas_ignoradas": ignorar, "ofertas_ignoradas": len(fuera)} if ignorar is not None else {}),
             "segundos": round(time.monotonic() - inicio, 1),
             **_anotar_nombre(original.name, nombre_pipeline),
         })
@@ -186,6 +261,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"La carpeta del set de referencia no existe: {ref_dir}", file=sys.stderr)
         raise SystemExit(2)
 
+    try:
+        hojas_ignoradas = cargar_hojas_ignoradas(ref_dir)
+    except HojasIgnoradasError as exc:
+        print(f"No se puede leer {HOJAS_IGNORADAS}: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
+
     solo = list(argv or [])
     faltantes = sorted(set(solo) - {p.name for p in archivos_de(ref_dir)})
     if faltantes:
@@ -193,7 +274,7 @@ def main(argv: Optional[list[str]] = None) -> int:
               file=sys.stderr)
         raise SystemExit(2)
 
-    run_dir = correr(ref_dir, solo=solo or None)
+    run_dir = correr(ref_dir, solo=solo or None, hojas_ignoradas=hojas_ignoradas)
     print(f"Linea de base guardada en {run_dir}")
     return 0
 

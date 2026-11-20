@@ -21,6 +21,10 @@ _nombre_de_proveedor (codes and vendor-code prefixes as in tasks 1.17 and 1.23) 
 matches it to the profile's names like any other; with neither, the offer is dropped as out of
 the list (a blank or "Sin proveedor" counts as none). The open mode does not change.
 
+A block with its own provider list (Bloque.proveedores, a sheet's names, task 1.32) is extracted
+with it instead of the profile's: layer 2 and "p" use the same list. The union keeps the profile's
+names as canonical.
+
 - Truncation (MAX_TOKENS or invalid JSON): the block is split in halves (bloques.dividir_bloque,
   both keep contexto) recursively down to one renglon. A part that still truncates, or fails
   after its retries, is a bloque_sin_extraer problem; its siblings are kept.
@@ -348,6 +352,9 @@ def _extraer_partes(bloque: Bloque, perfil: PerfilEstructura, instrucciones: Opt
     try:
         texto = _llamar_gemini(prompt.texto, abierto=proveedor_abierto(perfil))
         renglones = _renglones_de(texto, perfil, bloque.indice)
+        for renglon in renglones:   # provenance of every offer (task 1.32); halves keep the sheet
+            for oferta in renglon.ofertas:
+                oferta.hoja = bloque.hoja
         return _Lectura(renglones, [], prompt.capas, 1)
     except GeminiTruncationError as exc:
         mitades = dividir_bloque(bloque, perfil)
@@ -368,6 +375,8 @@ def _extraer_partes(bloque: Bloque, perfil: PerfilEstructura, instrucciones: Opt
 
 
 def _extraer_bloque(bloque: Bloque, perfil: PerfilEstructura, instrucciones: Optional[str]) -> _Lectura:
+    if bloque.proveedores is not None:   # the sheet's own names (task 1.32): prompt and "p" agree
+        perfil = perfil.model_copy(update={"proveedores": bloque.proveedores})
     lectura = _extraer_partes(bloque, perfil, instrucciones)
     if lectura.partes_ok == 0:
         motivos = [p.detalle.split(": ", 1)[-1] for p in lectura.problemas]

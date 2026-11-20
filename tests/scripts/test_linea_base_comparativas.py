@@ -44,7 +44,8 @@ def _fake_procesar(ofertas_por_archivo: dict):
             writer = csv.DictWriter(f, fieldnames=["renglon", "proveedor", "marca", "precio", "cliente"],
                                     delimiter=";")
             writer.writeheader()
-            writer.writerows({**o, "cliente": "x"} for o in sorted(ofertas, key=lambda o: float(o["precio"])))
+            writer.writerows({**{c: o[c] for c in lb.CAMPOS}, "cliente": "x"}
+                             for o in sorted(ofertas, key=lambda o: float(o["precio"])))
         resultado = salida.with_suffix(".json")
         resultado.write_text(json.dumps({"version": 1, "ofertas": ofertas}), encoding="utf-8")
         copia.unlink()  # the real pipeline moves the file away
@@ -263,3 +264,92 @@ def test_corrida_registra_errores_y_sigue_con_los_demas(tmp_path):
     assert por_archivo["anda.html"]["renglones"] == 1
     assert por_archivo["anda.html"]["ofertas"] == 3
     assert por_archivo["anda.html"]["ofertas_top3"] == 3
+
+
+# ---------------------------------------------------------------------------
+# Ignored sheets (hojas_ignoradas.json, task 1.32)
+# ---------------------------------------------------------------------------
+
+def _ofertas_por_hoja() -> list[dict]:
+    """Renglon 1 of a two-sheet workbook: three offers of Hoja2, two cheaper ones of Hoja1."""
+    return [
+        {"renglon": "1", "proveedor": "Proveedor 1", "marca": "sin marca", "precio": "30.00", "hoja": "Hoja2"},
+        {"renglon": "1", "proveedor": "Proveedor 2", "marca": "sin marca", "precio": "20.00", "hoja": "Hoja2"},
+        {"renglon": "1", "proveedor": "Proveedor 3", "marca": "sin marca", "precio": "10.00", "hoja": "Hoja2"},
+        {"renglon": "1", "proveedor": "BOSCH", "marca": "sin marca", "precio": "5.00", "hoja": "Hoja1"},
+        {"renglon": "1", "proveedor": "MEC", "marca": "sin marca", "precio": "6.00", "hoja": "Hoja1"},
+    ]
+
+
+def _hojas_ignoradas(ref_dir: Path, contenido) -> None:
+    texto = contenido if isinstance(contenido, str) else json.dumps(contenido)
+    (ref_dir / lb.HOJAS_IGNORADAS).write_text(texto, encoding="utf-8")
+
+
+def test_hojas_ignoradas_dejan_fuera_sus_ofertas_y_el_resumen_las_cuenta(tmp_path):
+    (tmp_path / "libro.xlsx").write_bytes(b"x")
+    (tmp_path / "otro.pdf").write_bytes(b"x")
+    _hojas_ignoradas(tmp_path, {"libro.xlsx": ["Hoja1"]})
+    procesar = _fake_procesar({"libro.xlsx": _ofertas_por_hoja(), "otro.pdf": _ofertas(4)})
+
+    run_dir = lb.correr(tmp_path, procesar=procesar, ahora=AHORA)
+
+    assert (run_dir / "libro.completo.csv").read_bytes() == (
+        b"renglon;proveedor;marca;precio\r\n"
+        b"1;Proveedor 1;sin marca;30.00\r\n1;Proveedor 2;sin marca;20.00\r\n1;Proveedor 3;sin marca;10.00\r\n"
+    )
+    assert (run_dir / "libro.top3.csv").read_bytes() == (
+        b"renglon;proveedor;marca;precio;cliente\r\n"
+        b"1;Proveedor 3;sin marca;10.00;x\r\n1;Proveedor 2;sin marca;20.00;x\r\n1;Proveedor 1;sin marca;30.00;x\r\n"
+    )
+    assert _leer_csv(tmp_path / "esperado" / "libro.csv") == _leer_csv(run_dir / "libro.completo.csv")
+    resumen = {r["archivo"]: r for r in json.loads((run_dir / "resumen.json").read_text(encoding="utf-8"))["archivos"]}
+    assert resumen["libro.xlsx"]["ofertas"] == 3
+    assert resumen["libro.xlsx"]["ofertas_top3"] == 3
+    assert resumen["libro.xlsx"]["hojas_ignoradas"] == ["Hoja1"]
+    assert resumen["libro.xlsx"]["ofertas_ignoradas"] == 2
+    # A file not listed keeps today's output and summary.
+    assert resumen["otro.pdf"]["ofertas"] == 4
+    assert "hojas_ignoradas" not in resumen["otro.pdf"] and "ofertas_ignoradas" not in resumen["otro.pdf"]
+
+
+def test_sin_hojas_ignoradas_las_ofertas_con_hoja_quedan_todas(tmp_path):
+    (tmp_path / "libro.xlsx").write_bytes(b"x")
+
+    run_dir = lb.correr(tmp_path, procesar=_fake_procesar({"libro.xlsx": _ofertas_por_hoja()}), ahora=AHORA)
+
+    assert len(_leer_csv(run_dir / "libro.completo.csv")) == 5
+    resumen = json.loads((run_dir / "resumen.json").read_text(encoding="utf-8"))["archivos"][0]
+    assert "ofertas_ignoradas" not in resumen
+
+
+def test_un_resultado_sin_hoja_no_pierde_ofertas_aunque_el_archivo_tenga_hojas_ignoradas(tmp_path):
+    """Full results written before task 1.32 have no "hoja": nothing can be traced, nothing is left out."""
+    (tmp_path / "libro.xlsx").write_bytes(b"x")
+    _hojas_ignoradas(tmp_path, {"libro.xlsx": ["Hoja1"]})
+
+    run_dir = lb.correr(tmp_path, procesar=_fake_procesar({"libro.xlsx": _ofertas(3)}), ahora=AHORA)
+
+    assert len(_leer_csv(run_dir / "libro.completo.csv")) == 3
+    assert json.loads((run_dir / "resumen.json").read_text(encoding="utf-8"))["archivos"][0]["ofertas_ignoradas"] == 0
+
+
+@pytest.mark.parametrize("contenido", [
+    "{no es json",
+    ["Hoja1"],
+    {"libro.xlsx": "Hoja1"},
+    {"libro.xlsx": ["Hoja1", 2]},
+])
+def test_hojas_ignoradas_mal_formado_corta_con_mensaje_antes_de_procesar(monkeypatch, tmp_path, capsys, contenido):
+    (tmp_path / "libro.xlsx").write_bytes(b"x")
+    _hojas_ignoradas(tmp_path, contenido)
+    monkeypatch.setenv("COMPARATIVAS_REFERENCIA_DIR", str(tmp_path))
+    monkeypatch.setattr(lb, "_procesar_real", lambda *a: pytest.fail("no debe procesar"))
+
+    with pytest.raises(SystemExit) as exc:
+        lb.main([])
+
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert lb.HOJAS_IGNORADAS in err and str(tmp_path) in err
+    assert not (tmp_path / "linea_base").exists()
