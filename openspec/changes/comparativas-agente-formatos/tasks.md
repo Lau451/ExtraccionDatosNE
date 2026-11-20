@@ -487,6 +487,21 @@
        4/4, Pliego 461 79/79, Lic. Acelerada 11-26 1/384 y PlanillaPreAdj 655/660 (ninguno tiene una celda
        Marca/Laboratorio/Observaciones); señal True con esperado todo `sin marca`: Comparativa (3), FARMACIA
        y PEDIDO 725. Sin medir con Gemini.
+- [ ] 1.30 Diagnóstico de "columnas corridas" (precio correcto bajo otro proveedor), solo con el set de
+       referencia (`20261119-162906`; evidencia en `data/diag_columnas/`, 2 llamadas a Gemini). Con 3.8 flash son
+       pocas: LIC PRIV 12-26 29 (28 por un cruce de dos proveedores), PlanillaPreAdj 26 (1.19), Faltas Ocasa 2,
+       c10150 1; FARMACIA 0 (sus 119 inventadas son las columnas "<PROVEEDOR> 5%", decisión de criterio),
+       066 MED 0 y ANAULA 2. Las planillas anchas no corren columnas.
+       - Causa en LIC PRIV 12-26: `parsers._page_text_and_tables` descarta los caracteres dentro de la caja de la
+         tabla (`outside_tables`) y `table.extract()` no tiene celda para el nombre de proveedor de la celda
+         combinada del borde derecho de la página; solo sobreviven pedazos cortados como texto suelto después
+         de la tabla, el analizador arma la lista con fragmentos ("GyC al", "del Litor") y el modelo cruza los
+         nombres. Los precios los lee bien.
+       - Propuesta general (sin implementar): ubicar las palabras de encabezado que caen dentro de la caja pero
+         en ninguna celda por su posición x; repetir el nombre del proveedor en todas las columnas de su bloque
+         combinado (PDF y Excel); unir páginas partidas por columnas (1.18).
+       - El set de referencia ya no reproduce la falla principal del set de control (columnas corridas en
+         624.26, 34-26, OCTUBRE y PEDIDO 2099, que no se miraron por la regla de 1.28).
 - [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
 - [ ] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0). PlanillaPreAdj
