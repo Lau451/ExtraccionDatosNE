@@ -695,6 +695,21 @@
        como el texto crudo de la página. Diagnóstico aparte, sin Gemini: las 17 columnas corridas de Faltas
        Ocasa en `20261121-191722` (qué páginas, qué oferente, si el precio rescatado quedó en la celda de
        otro oferente o si es el modelo).
+       Hecho (sin Gemini): las palabras se pegaban porque `_caracteres_sueltos` descartaba los espacios del
+       propio PDF; en Bionexo la letra es de 6 pt y el espacio mide 1,87 pt, menos que `_X_TOLERANCIA_TEXTO`.
+       Ahora el texto agregado conserva un espacio suelto solo si está en la misma línea (1 pt) entre dos
+       caracteres sueltos (`_espacios_entre`); conservar todos partía palabras de ANAULA con espacios de la
+       línea de arriba ("prell ena"). Los espacios nunca van a una celda. En los 14 PDF solo cambia
+       Medicamentos JUNIO ("Pharmasur S.A. $ 8.481,0000", "DNM Farma S.A."); los otros 13 dan el mismo texto y
+       `precios_perdidos` es 0 en todas las páginas. Descartables no tenía palabras pegadas. Tests en
+       `test_parsers_celdas_sueltas.py` (también conservación de caracteres, celda ya llena, camino por
+       defecto de `_split_merged_rows`); `tests/extraccion_agente` y `tests/extraccion`: 797 passed.
+       Diagnóstico de las 17 columnas corridas de Faltas Ocasa: **las 17 son del modelo**; el parser dejó
+       cada precio bajo su oferente. 9 son precios rescatados por 1.33b (pág. 21, AUSTRAL FARMA, el modelo
+       dice MEDICAL PRO) y 8 estaban en celdas propias antes de 1.33b (pág. 21 ERCO y pág. 31 PILOÑA, el
+       modelo dice PHARMAKON). Cada página tiene su encabezado "OFERENTE Nº k"; el modelo usa los nombres
+       de los oferentes 1 y 2 de las páginas 1-5, o sea que asigna por posición de columna. Va con 1.33d
+       (los proveedores salen del encabezado de la propia página).
 - [ ] 1.33e Clase "celda de marca con descripción" (ejemplos: Descartables y Medicamentos JUNIO, formato
        Bionexo; VI FARMA "CATETER INTRAV TEFLON N 24 JELCO", Comarsa "ATROPINA 1 MG AMP. BIOL C:3938"). Con
        el mismo texto el modelo a veces saca la marca ("JELCO") y a veces copia la celda: la marca cambia

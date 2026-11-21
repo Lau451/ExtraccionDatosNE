@@ -1220,6 +1220,29 @@ def _en_bbox_semiabierto(obj, bbox) -> bool:
     return bbox[0] <= cx < bbox[2] and bbox[1] <= cy < bbox[3]
 
 
+def _espacios_entre(blancos: list, chars: list) -> list:
+    """The blank chars of `blancos` that separate two words of `chars` on the same line (task 1.33b2).
+
+    The PDF's own spaces separate the words of the loose text, as in `page.extract_text()`:
+    without them a 6 pt space (1.67 pt) is below the 2 pt tolerance and "Pharmasur S.A." reads
+    "PharmasurS.A.". A blank is kept when, on its baseline (tops within 1 pt), a char of `chars`
+    ends at or before its center, another starts at or after it, and none covers it: a blank
+    whose own line went to the cells would otherwise split a word of a nearby line
+    ("prell ena").
+    """
+    kept = []
+    for blank in blancos:
+        cx = (blank["x0"] + blank["x1"]) / 2
+        line = [char for char in chars if abs(char["top"] - blank["top"]) <= 1]
+        if (
+            any(char["x1"] <= cx for char in line)
+            and any(char["x0"] >= cx for char in line)
+            and not any(char["x0"] < cx < char["x1"] for char in line)
+        ):
+            kept.append(blank)
+    return kept
+
+
 def _caracteres_sueltos(page, tables: list) -> list[tuple[dict, list]]:
     """Per table, the chars inside its bounding box that belong to none of its cells (task 1.33b).
 
@@ -1235,14 +1258,16 @@ def _caracteres_sueltos(page, tables: list) -> list[tuple[dict, list]]:
       its columns) when that cell is empty or None in `extract()` and no loose
       char of that column falls in several rows there;
     - rest: the other loose chars (a sub-table spanning several rows, a
-      filled cell), to be read as text after the table.
-    A table without loose chars gives ({}, []).
+      filled cell), to be read as text after the table, plus the loose blank
+      chars between two of them (task 1.33b2, see `_espacios_entre`). Blank
+      chars are never placed in a cell.
+    A table without loose non-blank chars gives ({}, []).
     """
     resultado: list[tuple[dict, list]] = [({}, []) for _ in tables]
     all_cells = [cell for table in tables for cell in table.cells]
     loose: list[list[dict]] = [[] for _ in tables]
     for char in page.chars:
-        if not char["text"].strip() or any(_en_bbox_semiabierto(char, cell) for cell in all_cells):
+        if any(_en_bbox_semiabierto(char, cell) for cell in all_cells):
             continue
         cx, cy = _char_center(char)
         owners = [
@@ -1254,7 +1279,8 @@ def _caracteres_sueltos(page, tables: list) -> list[tuple[dict, list]]:
             loose[min(owners, key=area)].append(char)
 
     for k, (table, chars) in enumerate(zip(tables, loose)):
-        if not chars:
+        blanks = {id(char) for char in chars if not char["text"].strip()}
+        if len(blanks) == len(chars):
             continue
         xs = sorted({cell[0] for cell in table.cells})
         col_bands = list(zip(xs, xs[1:] + [table.bbox[2]]))
@@ -1263,6 +1289,8 @@ def _caracteres_sueltos(page, tables: list) -> list[tuple[dict, list]]:
         ambiguous_rows: set[tuple[int, int]] = set()   # (row, col) touched by a char of several rows
         rest: list[dict] = []
         for char in chars:
+            if id(char) in blanks:
+                continue
             cx, cy = _char_center(char)
             cols = [j for j, (a, b) in enumerate(col_bands) if a <= cx <= b]
             rows = [i for i, (a, b) in enumerate(row_bands) if a <= cy <= b]
@@ -1282,7 +1310,11 @@ def _caracteres_sueltos(page, tables: list) -> list[tuple[dict, list]]:
             texto = pdfplumber.utils.extract_text(group, x_tolerance=_X_TOLERANCIA_TEXTO).strip()
             if texto:
                 placed[(i, j)] = (texto, (col_bands[j][0], row_bands[i][0], col_bands[j][1], row_bands[i][1]))
-        rest_ids = {id(char) for char in rest}
+        rest_ids = {id(char) for char in rest} | {
+            id(char) for char in _espacios_entre(
+                [char for char in chars if id(char) in blanks], rest,
+            )
+        }
         resultado[k] = (placed, [char for char in chars if id(char) in rest_ids])
     return resultado
 
