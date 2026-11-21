@@ -554,6 +554,32 @@
        corridas hacia la derecha en los últimos proveedores (Proveedor 9 -> 10, 11 -> 13, 12 -> 14) y 33
        ofertas descartadas "con proveedor fuera de la lista (12 proveedores)". Propuesta: cuando a una hoja
        no le queda ningún nombre, la cantidad de columnas de proveedor sale de la propia hoja, no del perfil.
+- [ ] 1.33 pdfplumber pierde datos en algunos PDF nativos; usar Docling solo cuando su salida viene rota.
+       Pregunta del usuario: "PUEDE SER QUE DOCLING DEFORME MUCHO EL ARCHIVO? POR ESO LE CUESTA A GEMINI
+       EXTRAER?". Comparación local, sin Gemini (2026-11-21, script y salidas en la carpeta temporal, fuera del
+       repo): los 14 PDF del set de referencia por `_extract_native_pdf_fragmentos` (camino de producción) y
+       por `_docling_convert(lightweight=True)` en tramos de 15 páginas. Medida: precios del esperado (en
+       centavos, por valor, en cualquier lugar del texto) y nombres de proveedor presentes en cada texto.
+       - `is_scanned_pdf_spread` da nativo en los 14: en producción ninguno pasa por Docling. El que pierde
+         datos es pdfplumber, en documentos puntuales.
+       - Precios, pdfplumber vs Docling: IPre-2026-00135782 1/72 vs 72/72 (texto partido en una letra por
+         línea; hay texto superpuesto o girado, el sello de firma repetido); Faltas Ocasa 82/313 vs 309/313 (el
+         agente da 90/313); LIC PRIV 12-26 67/114 vs 114/114 (pierde el encabezado "Drog Centenario" de la celda
+         combinada y parte valores como "$ 5 8.340,00", ver 1.18); PEDIDO 725 159/160 vs 160/160.
+       - OCTUBRE 375/475 vs 468/475 es en buena parte de la medida: pdfplumber deja espacios dentro de los
+         números ("$ 4 .253,97") y el script no los reconoce, pero Gemini dio 475/475 en 1.19.
+       - En los grandes pdfplumber trae casi todo y Docling pierde 1-2% (Comparativa (3) 1698/1733,
+         Medicamentos JUNIO 1607/1645, Descartables 1649/1666) y algún proveedor (F-LPR 8/12, CP 30-26
+         17/19). Docling tarda de 20 a 100 veces más (Comparativa (3): 33 min contra 26 s) y su texto es 2 a
+         5 veces más largo (tablas rellenas con espacios): más tokens y más truncamiento. No conviene pasar
+         todo a Docling.
+       - Límite de la medida: no ve si el precio quedó bajo el proveedor correcto (columnas corridas).
+       Diagnóstico (sin Gemini, sin cambios en el código): para Faltas Ocasa, IPre y LIC PRIV 12-26, ubicar
+       por página qué renglones y precios se pierden; mirar en esas páginas la capa de texto del PDF
+       (caracteres con posición y giro, texto superpuesto) y las tablas que detecta `find_tables()`;
+       clasificar la causa (se arregla en pdfplumber / necesita Docling / es de la medida); y definir una
+       señal de "salida rota" que no se prenda en los 10 PDF que pdfplumber lee bien.
+       Después, con la propuesta aprobada: test + cambio y medición con Gemini solo sobre esos documentos.
 - [ ] 1.31 Marca de un bloque de adjudicación (diagnóstico de FARMACIA en 1.30). **Decisión del usuario:
        "Marca solo para la oferta ganadora"**: el original no se edita (el usuario propuso borrar la columna
        MONUMENTO, pero es un proveedor con 7 ofertas en el esperado, y en producción el archivo llega tal
