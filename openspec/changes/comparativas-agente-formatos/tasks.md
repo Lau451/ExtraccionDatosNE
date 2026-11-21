@@ -600,6 +600,31 @@
          91; con los espacios de adentro sacados: 217/313 (Docling 309). Faltan 96 sin explicar todavía.
        - En común: precios con espacios internos en OCTUBRE, LIC PRIV y Faltas Ocasa. Gemini los leyó bien en
          OCTUBRE (475/475 en 1.19); falta saber si también en los otros.
+       **Decisión del usuario (2026-11-21): cambiar el enfoque, de arreglos por documento a clases de
+       defecto.** Cada arreglo nombra la clase que corrige; el documento que la mostró es solo un ejemplo; la
+       regla tiene que ser general y se decide midiendo en el set de control (que nunca se usa para ajustar).
+       Los pendientes por documento (1.18, 1.32b, el resto de Faltas Ocasa) se reubican en su clase o se
+       posponen. Sub-tareas:
+- [ ] 1.33a Control del parser y clase "texto girado o superpuesto". Solo en `_extract_native_pdf_fragmentos`
+       (`parse_document` y `parse_document_orden_compra` sin cambios):
+       - Antes de extraer, descartar los caracteres cuyo giro no es múltiplo de 90° (sellos de firma, marcas
+         de agua). El texto girado 90° (encabezados verticales) se conserva. Ejemplo: IPre.
+       - Control por página: los precios del texto crudo de la página (ya sin esos caracteres) tienen que
+         estar en el fragmento que recibe el modelo. Si faltan, la página queda marcada con la cantidad
+         perdida (log y traza). Sin reproceso todavía: la acción se decide en 1.33b con lo que muestre el
+         control.
+       - Medir el control sobre los 26 documentos del set y los del set de control, sin Gemini: tiene que
+         marcar IPre (antes del filtro), Faltas Ocasa y LIC PRIV 12-26, y nada en los que se leen bien.
+- [ ] 1.33b Clase "caracteres dentro del recuadro de la tabla y fuera de toda celda" (ejemplos: Faltas Ocasa,
+       el encabezado de LIC PRIV 12-26). Con la señal de 1.33a, elegir la acción: ubicar esos caracteres en
+       su fila y columna, usar el texto plano de la página o Docling solo para la página marcada. Explicar
+       antes los 96 precios de Faltas Ocasa que siguen faltando.
+- [ ] 1.33c Clase "números con espacios internos" (`$ 4 .087,97`; ejemplos: OCTUBRE, LIC PRIV 12-26, Faltas
+       Ocasa). Primero medir con Gemini si los lee bien en LIC PRIV y Faltas Ocasa; si no, normalizar solo
+       los números que siguen a `$` (sacar todos los espacios entre dígitos rompe "8000 8000" en IPre).
+- [ ] 1.33d Clase "encabezado de proveedores en celdas combinadas" (ejemplos: LIC PRIV 12-26, PEDIDO 2099
+       Hoja2). Reúne 1.18 y 1.32b: la cantidad y el orden de las columnas de proveedor salen de la propia
+       página u hoja.
 - [ ] 1.31 Marca de un bloque de adjudicación (diagnóstico de FARMACIA en 1.30). **Decisión del usuario:
        "Marca solo para la oferta ganadora"**: el original no se edita (el usuario propuso borrar la columna
        MONUMENTO, pero es un proveedor con 7 ofertas en el esperado, y en producción el archivo llega tal
