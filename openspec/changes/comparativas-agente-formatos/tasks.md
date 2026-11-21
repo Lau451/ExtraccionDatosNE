@@ -580,6 +580,26 @@
        clasificar la causa (se arregla en pdfplumber / necesita Docling / es de la medida); y definir una
        señal de "salida rota" que no se prenda en los 10 PDF que pdfplumber lee bien.
        Después, con la propuesta aprobada: test + cambio y medición con Gemini solo sobre esos documentos.
+       Resultado del diagnóstico (2026-11-21, sin Gemini; precios del esperado presentes en el texto):
+       - IPre: un sello de firma girado 45° (Helvetica-Bold, matriz `[0.71, 0.71, -0.71, 0.71]`, 1593
+         caracteres por página) se mete entre las letras de la tabla, que es de 5-6 pt. `upright` no lo marca.
+         Sacando los caracteres con matriz no alineada a los ejes antes de extraer: 1/72 -> 72/72, con líneas
+         limpias ("1 1 1 GRUPO BOSCH S.C 8000 8000 Peso Argentino 364,78 2.918.240,0"). Proporción máxima de
+         esos caracteres por página: 33-87% en IPre y 0,0% en los otros 13 PDF. Se arregla en pdfplumber, sin
+         Docling; la proporción sirve como señal sin falsos positivos en el set.
+       - LIC PRIV 12-26: los precios están todos, con espacios adentro que vienen del propio PDF ("$ 4 .087,97",
+         "$ 1 61,53"); sacando esos espacios da 114/114. La pérdida real es el encabezado: la fila de
+         proveedores de `find_tables()` trae 2 de 4 ("Drog Nueva Era", "Drog Bosch"; faltan Centenario y GyC)
+         y "Drog Centenar..." sale como texto suelto después de la tabla. Es la relación proveedor-columna,
+         sigue en 1.18. Además una celda junta dos precios ("$ 1.625.000,00 $ 183.750,00") que
+         `_split_merged_rows` no separa.
+       - Faltas Ocasa: la columna de precio de cada oferente sale vacía en la tabla ("| TEVA |  |") aunque el
+         texto crudo tiene el precio ("$ 7 11,42"). Esos caracteres caen dentro del recuadro de la tabla pero
+         fuera de toda celda: `table.extract()` no los trae y `_page_text_and_tables` los saca del texto libre
+         por estar dentro del recuadro (en la página 6, 382 caracteres entre x 468 y 577). Recuperarlos: 82 ->
+         91; con los espacios de adentro sacados: 217/313 (Docling 309). Faltan 96 sin explicar todavía.
+       - En común: precios con espacios internos en OCTUBRE, LIC PRIV y Faltas Ocasa. Gemini los leyó bien en
+         OCTUBRE (475/475 en 1.19); falta saber si también en los otros.
 - [ ] 1.31 Marca de un bloque de adjudicación (diagnóstico de FARMACIA en 1.30). **Decisión del usuario:
        "Marca solo para la oferta ganadora"**: el original no se edita (el usuario propuso borrar la columna
        MONUMENTO, pero es un proveedor con 7 ofertas en el esperado, y en producción el archivo llega tal
