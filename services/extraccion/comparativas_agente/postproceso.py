@@ -16,10 +16,14 @@ decide it: they are free text and change with the model (COMPARA CP 30-26 got an
 description does not count. The decision is stored in Traza.columna_de_marca, and
 reaplicar_postproceso uses it on a stored result.
 
+With a brand column the brand is the cell as written, whitespace collapsed (task 1.33e, decision
+"Copiar la celda tal cual"): no first brand, no company suffix, no laboratory picked out of a
+product description. The typo map only rewrites a whole cell that is one of its entries.
+
 The rules mirror the ones the expected files of the reference set were built with (tasks 0.1b and
-0.1c): the expiry keywords and loose dates of the expiry audit, the brand pass (first brand, no
-company suffix, typo map) and its typo map, versioned in marcas_tipeo.json (MARCAS_TIPEO_V<n>).
-The trace records CRITERIOS_OFERTA_VERSION and MARCAS_TIPEO_VERSION.
+0.1c): the expiry keywords and loose dates of the expiry audit, and the brand typo map, versioned
+in marcas_tipeo.json (MARCAS_TIPEO_V<n>). The trace records CRITERIOS_OFERTA_VERSION and
+MARCAS_TIPEO_VERSION.
 """
 
 from __future__ import annotations
@@ -77,19 +81,14 @@ _MAS_DE_UN_ANO = re.compile(
     re.IGNORECASE,
 )
 
-# Brand pass of task 0.1c: several brands split on "/", " - " or "-"; trailing company suffixes.
-_SEPARADOR_MARCAS = re.compile(r"\s*/\s*|\s+-\s+|-")
-_SUFIJO_EMPRESA = re.compile(r"\s+(S\.?A\.?|S\.?R\.?L\.?|ARG\.?|HNOS\.?|PHARMA|FARMA|ALEMANA)$", re.IGNORECASE)
-_LISTA_DE_LABORATORIOS = 10
-
-
 # ---------------------------------------------------------------------------
 # Brand
 # ---------------------------------------------------------------------------
 
 @lru_cache(maxsize=1)
 def _cargar_mapa() -> tuple[dict[str, str], frozenset[str], frozenset[str]]:
-    """(typo and short-form map with upper-case keys, "no brand" texts, brands with a separator)."""
+    """(typo and short-form map with upper-case keys, "no brand" texts, brands with a separator;
+    the last one is unused since task 1.33e, which no longer splits a cell)."""
     datos = json.loads(_RUTA_MAPA.read_text(encoding="utf-8"))
     if datos.get("version") != MARCAS_TIPEO_VERSION:
         raise ValueError(f"{_RUTA_MAPA.name}: versión {datos.get('version')!r}, se esperaba {MARCAS_TIPEO_VERSION}")
@@ -118,26 +117,16 @@ def mapa_de_marcas() -> dict[str, str]:
 
 
 def normalizar_marca(cruda: str) -> str:
-    """Short brand of a brand cell: map entry for the whole cell, else the first of several brands
-    (10 or more is a list of laboratories: sin marca), without company suffixes, then the map.
-    Case is kept as written except where the map corrects it; empty is sin marca."""
-    mapa, sin_marca, una_marca = _cargar_mapa()
+    """Brand of a brand cell (task 1.33e, "Copiar la celda tal cual"): the cell as written with its
+    whitespace collapsed; the map entry when the whole cell is one (typo or short form); sin marca
+    when it is empty or a "no brand" text. A map key inside a longer cell is left as written.
+    Case is kept as written except where the map corrects it."""
+    mapa, sin_marca, _ = _cargar_mapa()
     texto = " ".join(cruda.split())
     clave = texto.upper()
-    if clave in sin_marca:
+    if not texto or clave in sin_marca:
         return SIN_MARCA
-    if clave in mapa:
-        return mapa[clave]
-    if clave in una_marca:
-        return texto
-    partes = [p.strip() for p in _SEPARADOR_MARCAS.split(texto) if p.strip()]
-    if len(partes) >= _LISTA_DE_LABORATORIOS:
-        return SIN_MARCA
-    marca = partes[0] if partes else texto
-    while (corta := _SUFIJO_EMPRESA.sub("", marca).strip()) and corta != marca:
-        marca = corta
-    marca = mapa.get(marca.upper(), marca)
-    return SIN_MARCA if not marca or marca.upper() in sin_marca else marca
+    return mapa.get(clave, texto)
 
 
 def columna_de_marca_guardada(traza: Traza, ofertas: Sequence[OfertaProcesada]) -> bool:

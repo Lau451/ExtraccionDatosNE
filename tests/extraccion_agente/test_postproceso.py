@@ -236,19 +236,25 @@ def test_provider_and_renglon_are_kept_as_given():
 
 
 @pytest.mark.parametrize("cruda, esperada", [
-    ("QUIMICA LUAR", "LUAR"),                      # spec: short brand, no presentation text
-    ("DENVAER", "DENVER"),                         # spec: typo map
+    # Task 1.33e, decision "Copiar la celda tal cual": the whole cell, whitespace collapsed only.
+    ("CATETER INTRAV TEFLON N 24 JELCO", "CATETER INTRAV TEFLON N 24 JELCO"),
+    ("ATROPINA 1 MG AMP. BIOL C:3938", "ATROPINA 1 MG AMP. BIOL C:3938"),
+    ("GUANTE  LATEX\nT 7  ACME", "GUANTE LATEX T 7 ACME"),
+    ("LAFEDAR S.A.", "LAFEDAR S.A."),              # no company suffix removed
+    ("ACME FARMA", "ACME FARMA"),
+    ("DENVER FARMA", "DENVER"),                    # whole-cell map entry (forma_corta)
+    ("KLONAL/DENVER/VANNIER", "KLONAL/DENVER/VANNIER"),  # several brands: not the first
+    ("JERINGA 5 ML C/AGUJA - ACME", "JERINGA 5 ML C/AGUJA - ACME"),
+    ("DENVAER JERINGA 5 ML", "DENVAER JERINGA 5 ML"),  # a map key inside a longer cell: untouched
+    # The versioned map (PA-6) still rewrites a whole-cell match.
+    ("QUIMICA LUAR", "LUAR"),
+    ("DENVAER", "DENVER"),
     ("Denvaer", "DENVER"),
-    ("LAFEDAR S.A.", "LAFEDAR"),                   # no company suffix
-    ("DENVER FARMA", "DENVER"),
-    ("Bina Pharma", "Bina"),
-    ("KLONAL/DENVER/VANNIER", "KLONAL"),           # several brands: the first
-    ("LAFEDAR /SIDUS", "LAFEDAR"),
-    ("DENVER-TEVA-MEDIPHARMA", "DENVER"),
-    ("Lafedar", "Lafedar"),                        # case kept as written (task 0.1c)
-    ("V-CARE", "V-CARE"),                          # one brand with a separator
+    (" DENVAER ", "DENVER"),
     ("VENT-3", "VENT 3"),
-    ("NEXADRON KLONAL", "KLONAL"),                 # product description: the laboratory
+    ("NEXADRON KLONAL", "KLONAL"),
+    ("Lafedar", "Lafedar"),                        # case kept as written (task 0.1c)
+    ("V-CARE", "V-CARE"),
     ("  elea  ", "elea"),
     ("", SIN_MARCA),                               # never an empty field
     ("   ", SIN_MARCA),
@@ -259,10 +265,11 @@ def test_brand_normalization(cruda, esperada):
     assert normalizar_marca(cruda) == esperada
 
 
-def test_a_list_of_10_or_more_laboratories_is_sin_marca():
+def test_a_list_of_laboratories_is_copied_as_written():
+    """Task 1.33e: the cell is copied as written; the 10-laboratories rule of 0.1c no longer applies."""
     labs = ["KLONAL", "DENVER", "VANNIER", "ELEA", "BAGO", "GADOR", "ROEMMERS", "SIDUS", "CASASCO", "RICHET"]
-    assert normalizar_marca("/".join(labs)) == SIN_MARCA
-    assert normalizar_marca("/".join(labs[:9])) == "KLONAL"
+    assert normalizar_marca("/".join(labs)) == "/".join(labs)
+    assert normalizar_marca("/".join(labs[:9])) == "/".join(labs[:9])
 
 
 def test_every_brand_in_the_typo_map_is_already_normalized():
@@ -297,12 +304,22 @@ def test_without_the_header_signal_every_offer_is_sin_marca_whatever_the_profile
     assert [o.marca_normalizada for o in salida] == [SIN_MARCA, SIN_MARCA]
 
 
-def test_brand_normalization_and_typo_map_still_apply_with_the_header_signal():
-    """Unchanged by task 1.29: first brand, no company suffix, typo map."""
+def test_brand_cell_is_copied_and_typo_map_still_applies_with_the_header_signal():
+    """Task 1.33e: the brand cell as written; the typo map only for a whole-cell match."""
     salida = aplicar_postproceso(
-        [_o(marca="DENVAER"), _o(proveedor="BETA", marca="LAFEDAR S.A."), _o(proveedor="GAMA", marca="KLONAL/DENVER")],
+        [_o(marca="DENVAER"), _o(proveedor="BETA", marca="LAFEDAR S.A."), _o(proveedor="GAMA", marca="KLONAL/DENVER"),
+         _o(proveedor="DELTA", marca="CATETER INTRAV TEFLON N 24 JELCO")],
         _perfil(columnas=_SIN_ROL_DE_MARCA), columna_de_marca=True)
-    assert [o.marca_normalizada for o in salida] == ["DENVER", "LAFEDAR", "KLONAL"]
+    assert [(o.marca, o.marca_normalizada) for o in salida] == [
+        ("DENVAER", "DENVER"), ("LAFEDAR S.A.", "LAFEDAR S.A."), ("KLONAL/DENVER", "KLONAL/DENVER"),
+        ("CATETER INTRAV TEFLON N 24 JELCO", "CATETER INTRAV TEFLON N 24 JELCO")]
+
+
+def test_without_the_header_signal_a_brand_cell_is_still_sin_marca():
+    """Task 1.33e keeps 1.16/1.29: without a brand column, sin marca, however long the cell."""
+    (procesada,) = aplicar_postproceso([_o(marca="CATETER INTRAV TEFLON N 24 JELCO")],
+                                       _perfil(columnas=_SIN_ROL_DE_MARCA), columna_de_marca=False)
+    assert procesada.marca_normalizada == SIN_MARCA
 
 
 def test_without_marca_nor_observaciones_column_every_offer_is_sin_marca():

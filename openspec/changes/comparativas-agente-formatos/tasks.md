@@ -718,6 +718,21 @@
        recortar ni interpretar (sigue la regla de 1.16/1.29: sin columna de marca, `sin marca`). La
        medición da la marca por buena si la celda extraída contiene la marca esperada (normalizada, palabra
        completa), con una nueva versión de medición.
+       Segunda decisión del usuario, sobre las reglas de "marca corta" de 0.1c: **"Sacarlas todas: celda tal
+       cual"**. Hecho (sin Gemini): regla del prompt en `prompt_builder.py` (copiar la celda de marca
+       completa, sin elegir, acortar, corregir ni interpretar); `postproceso.normalizar_marca` solo colapsa
+       espacios, pasa vacío y textos de "sin marca" (S/M...) a `sin marca` y aplica el mapa de tipeo cuando
+       la celda entera coincide; ya no quita formas societarias, no parte por "/" o " - " ni aplica la regla
+       de 10 laboratorios. Sin columna de marca sigue `sin marca`. `medir_comparativas.marca_correcta`:
+       igual o contiene la marca esperada como palabras completas ("ELEA" no entra en "ELEANOR"); `sin marca`
+       solo con `sin marca` o vacío; `VERSION_MEDICION` 3. spec.md y design.md (3.4, 3.7, medición)
+       actualizados. `tests/extraccion_agente` y `tests/scripts`: 495 passed.
+       - Solo por la medición nueva, sobre las mismas corridas: `20261121-191722` marcas 4499 -> 4984 de
+         5466; `20261120-085647` 11761 -> 12396 de 13959. El cambio del prompt falta medirlo con Gemini.
+       - Ojo: celdas con 10 o más laboratorios cuyo esperado dice `sin marca` ahora cuentan como error;
+         `PROMPT_BASE_V1` y `MARCAS_TIPEO_V1` no cambiaron de versión, así que la traza no distingue
+         resultados con la regla vieja; la lista `una_marca` de `marcas_tipeo.json` queda sin uso. La regla
+         1.31 (marca del bloque de adjudicación) sigue sin implementar.
 - [ ] 1.33c Clase "números con espacios internos" (`$ 4 .087,97`; ejemplos: OCTUBRE, LIC PRIV 12-26, Faltas
        Ocasa). Primero medir con Gemini si los lee bien en LIC PRIV y Faltas Ocasa; si no, normalizar solo
        los números que siguen a `$` (sacar todos los espacios entre dígitos rompe "8000 8000" en IPre).

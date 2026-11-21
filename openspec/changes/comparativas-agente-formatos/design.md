@@ -148,7 +148,8 @@ Capas en orden fijo, cada una con tope de tokens:
 {"renglones": [{"renglon": "12", "ofertas": [{"p": 0, "precio": "12.50", "marca": "ELEA", "nota": "Vto 4/27", "alt": false, "desestimada": false}]}]}
 ```
 
-- `marca` es el texto crudo de la celda y `nota` el texto propio de esa oferta (observación del
+- `marca` es el texto crudo de la celda, la celda entera (tarea 1.33e, decisión del usuario: "Copiar
+  la celda tal cual": el modelo no saca una marca de ella), y `nota` el texto propio de esa oferta (observación del
   proveedor en ese renglón), sin interpretar. `alt` y `desestimada` solo reflejan lo que dice el
   documento. El modelo no excluye ni normaliza: eso es del post-proceso (sección 3.7).
 
@@ -191,7 +192,9 @@ puro, sin IA, y aplica los criterios CO-1 a CO-11 y las normalizaciones de la sp
   marca (decisión 1.16, estricta; tarea 1.29): sin ella todas las ofertas van `sin marca`, y los roles
   de `perfil.columnas` (texto libre del modelo) no cuentan. Una marca dentro de la descripción no cuenta.
 - Salida: cada oferta con `incluida`, `motivo_exclusion` (`alt`, `desestimada`, `vencimiento`,
-  `duplicada`) y la marca normalizada. Las excluidas quedan en el JSON para revisarlas.
+  `duplicada`) y la marca normalizada: la celda con los espacios colapsados, el mapa de tipeos solo si
+  la celda entera es una entrada, `sin marca` si está vacía (tarea 1.33e). Las excluidas quedan en el
+  JSON para revisarlas.
 - Los criterios viven en `CRITERIOS_OFERTA_V<n>` y el mapa de errores de tipeo de marca en un
   archivo versionado en el repo. La traza registra ambas versiones.
 - Cambiar un criterio no exige volver a extraer: se re-aplica el post-proceso sobre el JSON
@@ -353,7 +356,9 @@ flowchart LR
 - `tests/fixtures/` solo guarda ejemplos sintéticos para los tests unitarios, nunca archivos reales.
 - `scripts/linea_base_comparativas.py` corre el pipeline y guarda la salida;
   `scripts/medir_comparativas.py` la compara contra los esperados (no llama a Gemini) y reporta, por documento y en total,
-  renglones recuperados, ofertas correctas (renglón + proveedor + precio), marcas correctas y
+  renglones recuperados, ofertas correctas (renglón + proveedor + precio), marcas correctas (desde la
+  versión 3 de la medición, la marca extraída es correcta si es igual a la esperada o la contiene como
+  palabras completas, normalizadas; `sin marca` solo con `sin marca` o vacío; tarea 1.33e) y
   ofertas inventadas. Compara las ofertas **incluidas** contra el esperado, que ya aplica los
   criterios de oferta válida. Una oferta del esperado que el sistema excluyó cuenta como faltante y
   se informa con su `motivo_exclusion`.

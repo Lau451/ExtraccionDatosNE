@@ -244,6 +244,49 @@ def test_proveedor_sin_acentos_mayusculas_ni_forma_societaria(ref, salida, capsy
     assert total[2] == "2/2"
 
 
+def test_marca_contenida_como_palabras_completas_es_correcta(ref, salida, capsys):
+    """Task 1.33e: the output copies the brand cell; it is right when it contains the expected brand
+    (normalized) as whole words."""
+    _esperado(ref, "doc", ["1;Alfa;JELCO;10.00", "2;Alfa;Química Luar;5.00", "3;Alfa;ELEA;1.00",
+                           "4;Alfa;BIOL;2.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Alfa;CATETER INTRAV TEFLON N 24 JELCO;10.00",
+                                   "2;Alfa;AMOX 500 QUIMICA  LUAR;5.00", "3;Alfa;ELEANOR;1.00",
+                                   "4;Alfa;ATROPINA 1 MG AMP. BIOL C:3938;2.00"])
+
+    _, total = _medir(capsys, salida)
+
+    assert total[4] == "3/4"
+    doc = _reporte(salida)["documentos"][0]
+    assert doc["marca_distinta"] == [{
+        "renglon": "3", "proveedor": "Alfa", "precio": "1.00",
+        "marca_esperada": "ELEA", "marca_salida": "ELEANOR",
+    }]
+
+
+def test_sin_marca_solo_coincide_con_sin_marca_o_vacio(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;Alfa;sin marca;10.00", "2;Alfa;sin marca;5.00", "3;Alfa;JELCO;1.00",
+                           "4;Alfa;sin marca;2.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Alfa;CATETER SIN MARCA X;10.00", "2;Alfa;;5.00",
+                                   "3;Alfa;sin marca;1.00", "4;Alfa;Sin Marca;2.00"])
+
+    _, total = _medir(capsys, salida)
+
+    assert total[4] == "2/4"
+    distintas = _reporte(salida)["documentos"][0]["marca_distinta"]
+    assert [(d["renglon"], d["marca_salida"]) for d in distintas] == [
+        ("1", "CATETER SIN MARCA X"), ("3", "sin marca")]
+
+
+def test_emparejado_prefiere_la_salida_que_contiene_la_marca(ref, salida, capsys):
+    """Same renglon + proveedor + price twice: the pairing matches the cell containing each brand."""
+    _esperado(ref, "doc", ["1;Alfa;ELEA;10.00", "1;Alfa;BAGO;10.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Alfa;IBUPROFENO BAGO;10.00", "1;Alfa;IBUPROFENO ELEA;10.00"])
+
+    _, total = _medir(capsys, salida)
+
+    assert total[4] == "2/2"
+
+
 def test_marca_sin_acentos(ref, salida, capsys):
     _esperado(ref, "doc", ["1;Alfa;Química Montpellier;10.00"])
     _escribir(salida / "doc.csv", [CABECERA, "1;Alfa;QUIMICA  MONTPELLIER;10.00"])
@@ -421,5 +464,5 @@ def test_reporte_lleva_version_de_medicion(ref, salida, capsys):
 
     out, _ = _medir(capsys, salida)
 
-    assert _reporte(salida)["version_medicion"] == mc.VERSION_MEDICION == 2
-    assert "version de medicion: 2" in out
+    assert _reporte(salida)["version_medicion"] == mc.VERSION_MEDICION == 3
+    assert "version de medicion: 3" in out

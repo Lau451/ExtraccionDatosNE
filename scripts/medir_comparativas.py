@@ -17,7 +17,11 @@ It does not run the pipeline or call Gemini. Per document and in total it report
     renglones   expected renglones with at least one offer in the output
     ofertas     correct offers (renglon + proveedor + precio) over expected offers
     marcas      correct brands among the correct offers (case and accent insensitive,
-                "sin marca" equals empty)
+                "sin marca" equals empty). The output copies the brand cell (task
+                1.33e), so a brand is correct when the output brand equals the expected
+                one or contains it as whole words ("JELCO" in "CATETER N 24 JELCO",
+                not "ELEA" in "ELEANOR"); an expected "sin marca" only matches "sin
+                marca" or empty
     faltan      expected offers with no output offer left for their renglon + proveedor
     invent      output offers with no expected offer left for their renglon + proveedor
     precio      renglon + proveedor match but the price differs
@@ -58,7 +62,7 @@ ENV_VAR = "COMPARATIVAS_REFERENCIA_DIR"
 VARIANTES = ("completo", "top3")
 REPORTE = "medicion.json"
 # Bump when a rule of the measurement changes; reports of different versions are not comparable.
-VERSION_MEDICION = 2
+VERSION_MEDICION = 3  # 3: brand contained as whole words is correct (task 1.33e)
 TAMANOS = (("corto", "<=200", 200), ("medio", "<=1000", 1000), ("largo", ">1000", None))
 FORMAS_SOCIETARIAS = {"sa", "srl", "sas", "saic", "saci", "sacif", "sh", "ltda"}
 METRICAS = [
@@ -94,6 +98,22 @@ def norm_proveedor(valor: str) -> str:
 def norm_marca(valor: str) -> str:
     texto = " ".join(_sin_acentos(valor.casefold()).split())
     return "" if texto == "sin marca" else texto
+
+
+def _palabras(marca: str) -> list[str]:
+    return re.sub(r"[^\w]+", " ", marca).split()
+
+
+def marca_correcta(esperada: str, salida: str) -> bool:
+    """Normalized brands (norm_marca): equal, or the expected words appear in a row in the output.
+    An expected sin marca (empty) only matches an empty output."""
+    if esperada == salida:
+        return True
+    buscadas, palabras = _palabras(esperada), _palabras(salida)
+    if not buscadas:
+        return False
+    n = len(buscadas)
+    return any(palabras[i:i + n] == buscadas for i in range(len(palabras) - n + 1))
 
 
 def precio_centavos(valor: str) -> Optional[int]:
@@ -178,7 +198,7 @@ def comparar(esperadas: list[dict], salidas: list[dict]) -> dict:
             for e in list(exp):
                 for s in sal:
                     if s["_centavos"] == e["_centavos"] and (
-                            not misma_marca or s["_marca"] == e["_marca"]):
+                            not misma_marca or marca_correcta(e["_marca"], s["_marca"])):
                         correctas.append((e, s))
                         exp.remove(e)
                         sal.remove(s)
@@ -190,7 +210,7 @@ def comparar(esperadas: list[dict], salidas: list[dict]) -> dict:
     columna_corrida = _columnas_corridas(precio_distinto, faltantes, inventadas)
 
     for e, s in correctas:
-        if e["_marca"] != s["_marca"]:
+        if not marca_correcta(e["_marca"], s["_marca"]):
             marca_distinta.append({
                 "renglon": e["renglon"], "proveedor": e["proveedor"], "precio": e["precio"],
                 "marca_esperada": e["marca"], "marca_salida": s["marca"],

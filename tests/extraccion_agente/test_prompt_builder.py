@@ -143,7 +143,6 @@ def test_layer_1_keeps_the_proven_rules_of_the_current_prompt():
     base = pb.PROMPT_BASE_V1
     assert "Never put the product description here" in base
     assert 'If the document has no item numbers, use an empty string ""' in base
-    assert "no catalog codes" in base
     assert '"sin marca"' in base
     assert "unit price as a number string" in base
     assert "only providers that quote this renglon" in base
@@ -152,6 +151,14 @@ def test_layer_1_keeps_the_proven_rules_of_the_current_prompt():
     assert "Do not exclude" in base
     # CO-2: the awarded offer, only when the document marks it (task 1.11).
     assert '"adjudicada": true only if the document marks this offer as the awarded one' in base
+
+
+def test_layer_1_copies_the_brand_cell_as_written():
+    """Task 1.33e, decision "Copiar la celda tal cual": the whole brand cell, never a word out of it."""
+    base = pb.PROMPT_BASE_V1
+    assert "copy that provider's brand cell exactly as written, the whole cell" in base
+    assert "never pick a brand name or laboratory out of it" in base
+    assert "no catalog codes" not in base
 
 
 def test_prompt_example_matches_the_output_of_design_3_4():

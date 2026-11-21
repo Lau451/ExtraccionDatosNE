@@ -41,14 +41,15 @@ from .modelos import Bloque, PerfilEstructura, Problema
 PROMPT_BASE_VERSION = "PROMPT_BASE_V1"
 
 # Adapted from robot_comparativas._PROMPT_UNIFIED, keeping its proven rules (item number only in
-# renglon, no catalog codes in marca, "sin marca", unit price as a number string, only quoting
+# renglon, "sin marca", unit price as a number string, only quoting
 # providers, ALL renglones). Changes: "p" indexes the provider list of layer 2 instead of a
 # per-response "proveedores", and the model reports nota/alt/desestimada/adjudicada without
 # deciding on them (the post-process applies CO-1 to CO-11, design 3.7). Changing it means a new
 # version once a trace with it is stored (task 2.5); adjudicada and the "*" of a price were added
 # in task 1.11, the open provider mode ("proveedor" instead of "p") in task 1.17 and a null "p"
 # with "proveedor" for a provider not in the list in task 1.25, before any extraction stored a
-# trace with V1.
+# trace with V1. Task 1.33e (decision "Copiar la celda tal cual") replaced the marca rule ("as
+# written, no catalog codes") with copying the whole brand cell, also before any stored trace.
 PROMPT_BASE_V1 = """Extract the offers from one block of a price comparison document (comparativa de precios).
 
 The document lists items (renglones) with their number, description and quantity, and the
@@ -79,7 +80,7 @@ RULES:
 - When DOCUMENT STRUCTURE says PROVIDER MODE: open, write "proveedor" instead of "p": the provider of that offer exactly as written in the document (name or vendor code), "" if it shows none
 - "ofertas": only providers that quote this renglon, in reading order. Leave out those that don't quote; use an empty list if nobody quotes. If one provider has two prices in the renglon, return both as separate offers, in reading order
 - "precio": unit price as a number string, not the line total. Keep a "*" written next to the price ("57*")
-- "marca": the brand text of that provider's offer as written, no catalog codes (PM/C. numbers). Use "sin marca" if no brand is found
+- "marca": copy that provider's brand cell exactly as written, the whole cell (Marca, Laboratorio or Observaciones column): never pick a brand name or laboratory out of it, never shorten, correct or interpret it (a cell "GUANTE LATEX T 7 ACME" gives "GUANTE LATEX T 7 ACME", not "ACME"). Use "sin marca" if the cell is empty or there is no brand
 - "nota": the provider's own remark for this offer (observation, expiry, conditions) as written; "" if there is none. Not the item description, not a note for the whole renglon, not document headers
 - "alt": true only if the document marks this offer as alternative (ALT, alternativa)
 - "desestimada": true only if the document says this offer was rejected (desestimada, rechazada, descalificada)

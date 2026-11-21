@@ -79,10 +79,13 @@ Normalizaciones del post-proceso (no excluyen, corrigen):
   marca y su precio, al costado de la comparativa) da la marca solo a la oferta del adjudicado en ese
   renglón; las demás ofertas del renglón quedan `sin marca`. El adjudicado se reconoce aunque su nombre
   esté escrito distinto que en el encabezado de su columna.
-- Marca corta: sin sufijos de empresa ni texto de presentación (QUIMICA LUAR → LUAR). Con varias
-  marcas en la celda, la primera. Si la celda trae la descripción de un producto, el laboratorio.
-  Una lista de 10 o más laboratorios → `sin marca`.
-- Errores de tipeo de marca corregidos contra un mapa versionado (DENVAER → DENVER).
+- Con columna de marca, la marca de la oferta es el contenido de su celda tal como está escrito, con
+  los espacios colapsados: sin recortar, sin elegir una palabra ni interpretar (tarea 1.33e, decisión
+  del usuario: "Copiar la celda tal cual"). Una celda "CATETER INTRAV TEFLON N 24 JELCO" da esa marca
+  completa, no "JELCO". Reemplaza la marca corta de la 0.1c (sin sufijos de empresa, la primera de
+  varias, el laboratorio de una descripción, lista de 10 o más laboratorios → `sin marca`).
+- Errores de tipeo de marca corregidos contra un mapa versionado (DENVAER → DENVER), solo cuando la
+  celda entera es una entrada del mapa; una entrada dentro de una celda más larga no se toca.
 - Marca vacía → `sin marca`; nunca un campo vacío.
 
 Un informe de adjudicación (una oferta ganadora por renglón) es una comparativa válida. Los
@@ -96,6 +99,10 @@ renglones sin adjudicar no cuentan como faltantes para el validador de cobertura
 - **Given** una oferta con observación "+ de 1 año"
   **When** corre el post-proceso
   **Then** la oferta queda incluida.
+
+- **Given** un documento con columna Marca cuya celda dice "CATETER INTRAV TEFLON N 24 JELCO"
+  **When** corre el post-proceso
+  **Then** la oferta lleva la marca "CATETER INTRAV TEFLON N 24 JELCO".
 
 - **Given** un documento sin columna Marca ni Observaciones
   **When** corre el post-proceso
