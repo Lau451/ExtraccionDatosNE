@@ -1180,7 +1180,7 @@ def _rows_from_text_lines(page, cells: list) -> list[list] | None:
     return rows
 
 
-def _split_merged_rows(page, table) -> list[list]:
+def _split_merged_rows(page, table, sueltos: dict | None = None) -> list[list]:
     """`table.extract()` with each row that holds several visual rows split.
 
     A table without lines between its rows comes out of pdfplumber as one row
@@ -1188,19 +1188,103 @@ def _split_merged_rows(page, table) -> list[list]:
     split (by the position of its text lines, see `_rows_from_text_lines`)
     when two or more of its cells have several lines holding one value per
     row; cells that only wrap their text are left as they are.
+
+    `sueltos` ({(row, col): (text, bbox)}, see `_caracteres_sueltos`) fills
+    empty or missing cells with the chars pdfplumber left outside every cell;
+    the bbox stands for the missing cell when the row is split.
     """
+    sueltos = sueltos or {}
     result: list[list] = []
-    for row, table_row in zip(table.extract(), table.rows):
+    for i, (row, table_row) in enumerate(zip(table.extract(), table.rows)):
+        cells = table_row.cells
+        en_fila = {col: valor for (fila, col), valor in sueltos.items() if fila == i}
+        if en_fila:
+            row, cells = list(row), list(cells)
+            for col, (texto, bbox) in en_fila.items():
+                row[col], cells[col] = texto, bbox
         multiline = sum(
             1 for cell in row
             if cell and sum(1 for line in str(cell).split("\n") if line.strip()) > 1
         )
-        split = _rows_from_text_lines(page, table_row.cells) if multiline >= 2 else None
+        split = _rows_from_text_lines(page, cells) if multiline >= 2 else None
         if split:
             result.extend(split)
         else:
             result.append(row)
     return result
+
+
+def _en_bbox_semiabierto(obj, bbox) -> bool:
+    """Char center inside `bbox` the way `Table.extract()` tests it (right and bottom edges open)."""
+    cx, cy = _char_center(obj)
+    return bbox[0] <= cx < bbox[2] and bbox[1] <= cy < bbox[3]
+
+
+def _caracteres_sueltos(page, tables: list) -> list[tuple[dict, list]]:
+    """Per table, the chars inside its bounding box that belong to none of its cells (task 1.33b).
+
+    `find_tables()` builds no cell where a column has vertical borders but no
+    horizontal ones: `extract()` gives None there and its chars are inside the
+    table's box, outside every cell, so neither the table nor the free text
+    (`_page_text_and_tables`) has them. A char inside several boxes belongs to
+    the smallest; a char in a cell of any table is not loose.
+
+    For each table returns (placed, rest):
+    - placed {(row, col): (text, bbox)}: the loose chars of one row band (from
+      `table.rows`) and one column band (the cells' x0, as pdfplumber numbers
+      its columns) when that cell is empty or None in `extract()` and no loose
+      char of that column falls in several rows there;
+    - rest: the other loose chars (a sub-table spanning several rows, a
+      filled cell), to be read as text after the table.
+    A table without loose chars gives ({}, []).
+    """
+    resultado: list[tuple[dict, list]] = [({}, []) for _ in tables]
+    all_cells = [cell for table in tables for cell in table.cells]
+    loose: list[list[dict]] = [[] for _ in tables]
+    for char in page.chars:
+        if not char["text"].strip() or any(_en_bbox_semiabierto(char, cell) for cell in all_cells):
+            continue
+        cx, cy = _char_center(char)
+        owners = [
+            k for k, table in enumerate(tables)
+            if table.bbox[0] <= cx <= table.bbox[2] and table.bbox[1] <= cy <= table.bbox[3]
+        ]
+        if owners:
+            area = lambda k: (tables[k].bbox[2] - tables[k].bbox[0]) * (tables[k].bbox[3] - tables[k].bbox[1])  # noqa: E731
+            loose[min(owners, key=area)].append(char)
+
+    for k, (table, chars) in enumerate(zip(tables, loose)):
+        if not chars:
+            continue
+        xs = sorted({cell[0] for cell in table.cells})
+        col_bands = list(zip(xs, xs[1:] + [table.bbox[2]]))
+        row_bands = [(row.bbox[1], row.bbox[3]) for row in table.rows]
+        groups: dict[tuple[int, int], list[dict]] = {}
+        ambiguous_rows: set[tuple[int, int]] = set()   # (row, col) touched by a char of several rows
+        rest: list[dict] = []
+        for char in chars:
+            cx, cy = _char_center(char)
+            cols = [j for j, (a, b) in enumerate(col_bands) if a <= cx <= b]
+            rows = [i for i, (a, b) in enumerate(row_bands) if a <= cy <= b]
+            if len(cols) == 1 and len(rows) == 1:
+                groups.setdefault((rows[0], cols[0]), []).append(char)
+            else:
+                rest.append(char)
+                if len(cols) == 1:
+                    ambiguous_rows.update((i, cols[0]) for i in rows)
+        extracted = table.extract()
+        placed: dict = {}
+        for (i, j), group in groups.items():
+            cell = extracted[i][j] if i < len(extracted) and j < len(extracted[i]) else ""
+            if (i, j) in ambiguous_rows or (cell is not None and str(cell).strip()):
+                rest.extend(group)
+                continue
+            texto = pdfplumber.utils.extract_text(group, x_tolerance=_X_TOLERANCIA_TEXTO).strip()
+            if texto:
+                placed[(i, j)] = (texto, (col_bands[j][0], row_bands[i][0], col_bands[j][1], row_bands[i][1]))
+        rest_ids = {id(char) for char in rest}
+        resultado[k] = (placed, [char for char in chars if id(char) in rest_ids])
+    return resultado
 
 
 def _page_text_and_tables(page, found_tables: list) -> str:
@@ -1211,7 +1295,9 @@ def _page_text_and_tables(page, found_tables: list) -> str:
     outside every table (titles, provider names, notes) is kept as lines placed
     by their vertical position: a line goes before the first table that starts
     below it. Characters inside a table's bounding box are dropped from the free
-    text so cell content is not repeated.
+    text so cell content is not repeated; those of them outside every cell go to
+    their empty cell or, when they don't fit one, as text right after the table
+    (see `_caracteres_sueltos`).
     """
     tables = sorted(found_tables, key=lambda t: t.bbox[1])
     bboxes = [t.bbox for t in tables]
@@ -1230,13 +1316,16 @@ def _page_text_and_tables(page, found_tables: list) -> str:
         text = line["text"].strip()
         if text:
             items.append((line["top"], 0, text))
-    for table in tables:
-        merged = _merge_fragmented_rows(_split_merged_rows(page, table))
-        if not merged:
-            continue
-        md = _rows_to_markdown(_distribute_brands(merged))
+    for table, (placed, rest) in zip(tables, _caracteres_sueltos(page, tables)):
+        merged = _merge_fragmented_rows(_split_merged_rows(page, table, placed))
+        md = _rows_to_markdown(_distribute_brands(merged)) if merged else ""
         if md:
             items.append((table.bbox[1], 1, md))
+        if rest:
+            texto = pdfplumber.utils.extract_text(rest, x_tolerance=_X_TOLERANCIA_TEXTO).strip()
+            if texto:
+                # kind 2: right after its table, before free text further down
+                items.append((table.bbox[1], 2, texto))
     items.sort(key=lambda item: (item[0], item[1]))
 
     # consecutive free text lines form one paragraph; blocks are split by a blank line

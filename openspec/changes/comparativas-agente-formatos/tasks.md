@@ -655,6 +655,27 @@
        vacía o es `None`, ponerlos en esa celda; (2) si no (sub-tabla que abarca varias filas, como Bionexo),
        agregarlos como texto después de la tabla, en orden de lectura, para que el modelo los reciba. El
        control de 1.33a tiene que dar 0 en esas páginas y las tablas sin caracteres sueltos no cambian.
+       Hecho (sin Gemini; aprobado por el usuario: "dale al arreglo"): `_caracteres_sueltos` (por tabla, los
+       caracteres dentro del recuadro y en ninguna celda de ninguna tabla; si hay tablas anidadas, van a la
+       más chica) y el argumento opcional `sueltos` de `_split_merged_rows`. Regla más estricta que la
+       propuesta: no se llena una celda si en esa columna hay otro grupo suelto que abarca varias filas.
+       Tests en `tests/extraccion_agente/test_parsers_celdas_sueltas.py`; `tests/extraccion_agente` y
+       `tests/extraccion`: 789 passed. Verificación independiente: sin bloqueos; en los 14 PDF, caracteres
+       sueltos = ubicados + agregados en todas las páginas (ni pérdidas ni duplicados).
+       - Control de 1.33a: Faltas Ocasa 37 páginas / 220 precios -> 0; Medicamentos JUNIO 10 -> 0; COMP 93
+         1 -> 0. Clasificación de ofertas: Ocasa 313/313 en el fragmento (antes 132).
+       - Cambia el texto de 7 de los 14 PDF; en todos los casos revisados recupera datos que se perdían:
+         ANAULA (marcas que faltaban, 146 de 155 páginas), Descartables (texto Bionexo), LIC PRIV 12-26
+         ("Drog Centenar", "Drog GyC", "Drog del Litor" en el encabezado, parte de 1.33d), PEDIDO 725
+         ("5,716.00" en su celda), COMP 93. Los otros 7 dan el mismo texto byte a byte.
+       - Efectos a vigilar: en COMP 93 pág. 1 un glifo suelto "h" (gris, de los números de fila de la
+         planilla) pasa a ser la fila de encabezado (riesgo bajo; regla posible: un grupo de un solo carácter
+         en una fila vacía va al texto agregado). El texto agregado de Bionexo junta palabras
+         ("PharmasurS.A.", x_tolerance 2) sin romper precios. ANAULA agrega 9168 caracteres de texto suelto
+         sin contexto de fila. Documentos grandes 20-36% más lentos (ANAULA 47 -> 64 s).
+       - Pendiente: medir con Gemini los 7 documentos que cambian (riesgo 6: los tests no muestran si el
+         modelo mejora o empeora); tests sugeridos por el verificador (conservación de caracteres, celda ya
+         llena, camino por defecto de `_split_merged_rows`); llevar la marca a la traza.
 - [ ] 1.33c Clase "números con espacios internos" (`$ 4 .087,97`; ejemplos: OCTUBRE, LIC PRIV 12-26, Faltas
        Ocasa). Primero medir con Gemini si los lee bien en LIC PRIV y Faltas Ocasa; si no, normalizar solo
        los números que siguen a `$` (sacar todos los espacios entre dígitos rompe "8000 8000" en IPre).
