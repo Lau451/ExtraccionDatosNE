@@ -673,8 +673,22 @@
          en una fila vacía va al texto agregado). El texto agregado de Bionexo junta palabras
          ("PharmasurS.A.", x_tolerance 2) sin romper precios. ANAULA agrega 9168 caracteres de texto suelto
          sin contexto de fila. Documentos grandes 20-36% más lentos (ANAULA 47 -> 64 s).
-       - Pendiente: medir con Gemini los 7 documentos que cambian (riesgo 6: los tests no muestran si el
-         modelo mejora o empeora); tests sugeridos por el verificador (conservación de caracteres, celda ya
+       - Medición con Gemini de los 7 documentos que cambian (`20261121-191722`, 16 min; antes: última
+         corrida de cada uno, `20261120-085647`, `-102204`, `-152617`). Ofertas correctas 5260 -> 5466,
+         marcas 3923 -> 4499, inventadas 168 -> 113, errores críticos 51 -> 54:
+         - Faltas Ocasa 89 -> 279/313 (faltantes 224 -> 34; columnas corridas 2 -> 17, a revisar).
+         - LIC PRIV 12-26 66 -> 83/114 (columnas corridas 47 -> 31).
+         - ANAULA marcas 748 -> 1305 (inventadas 115 -> 61). PEDIDO 725 159 -> 160 (marcas 159 -> 154).
+         - Medicamentos JUNIO: las 4 "columnas corridas" nuevas son las ofertas rescatadas de Pharmasur con
+           el precio bien y el nombre pegado ("PharmasurS.A.", "DNMFarmaS.A."): el texto agregado junta
+           palabras. Marcas 1417 -> 1380.
+         - Descartables: marcas 1416 -> 1364, sobre todo VI FARMA y Comarsa (toman la descripción de la celda
+           de marca, "CATETER INTRAV TEFLON N 24 JELCO"). El texto de esos renglones es idéntico antes y
+           después; sí cambió la muestra del análisis de formato (primeros 24k caracteres, primer cambio en
+           el carácter ~10k), así que puede ser el perfil o ruido entre corridas: sin banda de ruido (2.0b) no
+           se puede separar.
+       - Pendiente: palabras pegadas en el texto agregado; decidir la baja de marcas de Descartables y JUNIO
+         (repetir esas corridas o medir la banda de ruido); revisar las 17 columnas corridas de Ocasa; tests sugeridos por el verificador (conservación de caracteres, celda ya
          llena, camino por defecto de `_split_merged_rows`); llevar la marca a la traza.
 - [ ] 1.33c Clase "números con espacios internos" (`$ 4 .087,97`; ejemplos: OCTUBRE, LIC PRIV 12-26, Faltas
        Ocasa). Primero medir con Gemini si los lee bien en LIC PRIV y Faltas Ocasa; si no, normalizar solo
