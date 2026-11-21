@@ -636,6 +636,25 @@
        el encabezado de LIC PRIV 12-26). Con la señal de 1.33a, elegir la acción: ubicar esos caracteres en
        su fila y columna, usar el texto plano de la página o Docling solo para la página marcada. Explicar
        antes los 96 precios de Faltas Ocasa que siguen faltando.
+       Diagnóstico (2026-11-21, sin Gemini): se clasificó cada oferta del esperado según dónde está su precio
+       (en el fragmento / en caracteres dentro del recuadro de una tabla y fuera de toda celda / en una celda
+       pero perdido por nuestros pasos / en el texto fuera de tablas / en ningún lado).
+       - Faltas Ocasa: 132 en el fragmento y **181 en caracteres sin celda; 0 en otro lado**. Los 96 "sin
+         explicar" eran de la medida anterior (no contaba precios con espacios en los decimales ni sin `$`).
+         Las columnas del último oferente de cada página (x 468-580) tienen bordes verticales, pero
+         `find_tables()` no arma sus celdas: `extract()` da `None` en esa columna y el texto queda suelto.
+         Las filas sí existen (las arman las otras columnas).
+       - Medicamentos JUNIO (formato Bionexo): 1620 en el fragmento, 4 sin celda, 21 "en ningún lado". Los 4
+         son el renglón 1 de la pág. 3: la columna "Respuestas" es una sub-tabla dentro de una celda
+         combinada (`None`), con 469 caracteres sueltos ("Pharmasur S.A. $ 8.481,0000 $ 169.620,0000
+         aeropiel"). Los 21 son de la medida: precios con 4 decimales que el script trunca (2.166,6667 da
+         2166.66 y el esperado redondea a 2166.67).
+       - Misma clase en los dos: la celda no existe (`None`) y sus caracteres quedan dentro del recuadro.
+       Propuesta: en `_page_text_and_tables`, solo para las tablas con caracteres sin celda, (1) si caen en
+       una sola franja de fila (de `table.rows`) y una sola columna (bordes de las celdas) y esa celda está
+       vacía o es `None`, ponerlos en esa celda; (2) si no (sub-tabla que abarca varias filas, como Bionexo),
+       agregarlos como texto después de la tabla, en orden de lectura, para que el modelo los reciba. El
+       control de 1.33a tiene que dar 0 en esas páginas y las tablas sin caracteres sueltos no cambian.
 - [ ] 1.33c Clase "números con espacios internos" (`$ 4 .087,97`; ejemplos: OCTUBRE, LIC PRIV 12-26, Faltas
        Ocasa). Primero medir con Gemini si los lee bien en LIC PRIV y Faltas Ocasa; si no, normalizar solo
        los números que siguen a `$` (sacar todos los espacios entre dígitos rompe "8000 8000" en IPre).
