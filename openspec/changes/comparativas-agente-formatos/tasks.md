@@ -615,6 +615,23 @@
          control.
        - Medir el control sobre los 26 documentos del set y los del set de control, sin Gemini: tiene que
          marcar IPre (antes del filtro), Faltas Ocasa y LIC PRIV 12-26, y nada en los que se leen bien.
+       Hecho (sin Gemini, sobre los 14 PDF del set; falta el set de control): `_giro_recto` descarta un
+       carácter si min(|a|,|b|) de su matriz supera el 1% de max(|a|,|b|) (0/90/180/270° y cursiva se
+       conservan); una página sin caracteres girados se lee igual que antes. `precios_perdidos(crudo,
+       fragmento)` cuenta los montos con `$` y decimales con coma del texto crudo de la página que faltan en el
+       fragmento (multiconjunto, sin espacios internos); queda en el log y en `Fragmento.precios_perdidos`
+       (0 por defecto). Tests en `tests/extraccion_agente/test_parsers_control.py`.
+       - IPre 1/72 -> 72/72. Los otros 13 PDF dan fragmentos idénticos byte a byte a los de antes.
+       - El control marca Faltas Ocasa (37 de 60 páginas, 220 precios) y dos pérdidas reales que no
+         conocíamos: Medicamentos JUNIO pág. 3 (10 precios, 5 ofertas de Pharmasur, "$ 8.481,0000 $
+         169.620,0000") y COMP 93-458-011 pág. 3 (la fila "Total $ 762.927,50", no es oferta). Van a 1.33b.
+       - Dos marcas esperadas no aparecen, y es correcto: LIC PRIV 12-26 tiene todos los precios (pierde
+         nombres de proveedor del encabezado, que un control de precios no ve: 1.33d). IPre sin el filtro
+         tampoco se marca: el sello rompe el texto crudo igual que el fragmento, y el control solo ve lo que
+         pierde nuestro paso de tablas, no los defectos de la capa de texto del PDF. Para esa clase la señal
+         es la proporción de caracteres girados (33-87% en IPre, 0% en los demás).
+       - Pendiente: llevar la marca a la traza del agente (`Traza` en `comparativas_agente/modelos.py`)
+         cuando 1.33b defina la acción.
 - [ ] 1.33b Clase "caracteres dentro del recuadro de la tabla y fuera de toda celda" (ejemplos: Faltas Ocasa,
        el encabezado de LIC PRIV 12-26). Con la señal de 1.33a, elegir la acción: ubicar esos caracteres en
        su fila y columna, usar el texto plano de la página o Docling solo para la página marcada. Explicar

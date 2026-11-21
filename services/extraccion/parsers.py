@@ -24,6 +24,7 @@ Anything else raises UnsupportedFormatError.
 import gc
 import logging
 import re
+from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
@@ -1011,11 +1012,14 @@ class Fragmento:
     paginas: 1-based inclusive page range (PDF only).
     hoja: sheet name (Excel / ODS only).
     texto: Markdown text of the piece.
+    precios_perdidos: `$` prices of the page's raw text missing from `texto`
+        (native PDF only, see `precios_perdidos`); 0 when nothing was lost.
     """
 
     paginas: tuple[int, int] | None
     hoja: str | None
     texto: str
+    precios_perdidos: int = 0
 
 
 def _count_pdf_pages(filepath: Path) -> int | None:
@@ -1249,6 +1253,44 @@ def _page_text_and_tables(page, found_tables: list) -> str:
 
 _X_TOLERANCIA_TEXTO = 2
 
+# Relative tolerance for a char matrix entry to count as zero (rounding in the PDF).
+_EPS_GIRO = 0.01
+
+
+def _giro_recto(obj) -> bool:
+    """False for a char whose rotation is not a multiple of 90° (signature stamps, watermarks).
+
+    The baseline direction is the char matrix's (a, b): horizontal text has b ≈ 0, vertical text
+    a ≈ 0. pdfplumber's `upright` only tells horizontal from the rest, so a 45° stamp
+    ([0.71, 0.71, -0.71, 0.71]) is not caught by it. Other objects (lines, rects) are kept.
+    """
+    if obj.get("object_type") != "char" or "matrix" not in obj:
+        return True
+    a, b = abs(obj["matrix"][0]), abs(obj["matrix"][1])
+    return min(a, b) <= _EPS_GIRO * max(a, b)
+
+
+# A `$` amount with comma decimals; PDFs may put spaces inside it ("$ 4 .087,97", "$ 1 61,53").
+_PRECIO_PESOS = re.compile(r"\$ *((?:\d[ .]*)+?, *\d *\d)")
+
+
+def _precios_pesos(texto: str) -> Counter:
+    """Multiset of the `$` amounts of a text, in cents, with their inner spaces removed."""
+    precios: Counter = Counter()
+    for match in _PRECIO_PESOS.finditer(texto):
+        entero, decimales = re.sub(r"[ .]", "", match.group(1)).split(",")
+        precios[int(entero) * 100 + int(decimales)] += 1
+    return precios
+
+
+def precios_perdidos(texto_crudo: str, texto_fragmento: str) -> int:
+    """How many `$` amounts of a page's raw text are missing from its fragment (as multisets).
+
+    Cheap control of the comparativas parser (task 1.33a): a price the PDF has and the model
+    does not receive means the table extraction lost data on that page.
+    """
+    return sum((_precios_pesos(texto_crudo) - _precios_pesos(texto_fragmento)).values())
+
 
 def _extract_native_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
     """One fragment per non-empty page of a native PDF, via pdfplumber.
@@ -1260,6 +1302,10 @@ def _extract_native_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
     and tables with text beside them (boxes inside text lines, see
     `_table_inside_text_lines`) are read as text.
 
+    Chars whose rotation is not a multiple of 90° are dropped first (see `_giro_recto`); a page
+    without them is read as is. Each page is checked: the `$` prices of its raw text missing from
+    its fragment are logged and kept in `Fragmento.precios_perdidos` (no reprocessing).
+
     Raises RuntimeError if pdfplumber is not installed.
     """
     if not PDFPLUMBER_AVAILABLE:
@@ -1270,6 +1316,8 @@ def _extract_native_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
     with pdfplumber.open(str(filepath)) as pdf:
         page_count = len(pdf.pages)
         for page_num, page in enumerate(pdf.pages, start=1):
+            if not all(_giro_recto(char) for char in page.chars):
+                page = page.filter(_giro_recto)
             found_tables = [
                 table for table in page.find_tables()
                 if not _table_inside_text_lines(page, table)
@@ -1280,8 +1328,17 @@ def _extract_native_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
                 # x_tolerance 2 instead of pdfplumber's 3: adjacent columns 2-3 pt apart (item
                 # number and product code in F-LPR-034-26, task 1.19) otherwise glue into one word.
                 texto = (page.extract_text(x_tolerance=_X_TOLERANCIA_TEXTO) or "").strip()
+            crudo = page.extract_text() or ""
+            perdidos = precios_perdidos(crudo, texto)
+            if perdidos:
+                logger.warning(
+                    "native_pdf_fragmentos file=%s page=%d precios raw=%d lost=%d",
+                    filepath.name, page_num, sum(_precios_pesos(crudo).values()), perdidos,
+                )
             if texto:
-                fragmentos.append(Fragmento(paginas=(page_num, page_num), hoja=None, texto=texto))
+                fragmentos.append(Fragmento(
+                    paginas=(page_num, page_num), hoja=None, texto=texto, precios_perdidos=perdidos,
+                ))
 
     logger.info(
         "pipeline=native_pdf_fragmentos file=%s pages=%d fragments=%d",
