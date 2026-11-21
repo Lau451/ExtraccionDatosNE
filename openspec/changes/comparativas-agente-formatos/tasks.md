@@ -690,6 +690,19 @@
        - Pendiente: palabras pegadas en el texto agregado; decidir la baja de marcas de Descartables y JUNIO
          (repetir esas corridas o medir la banda de ruido); revisar las 17 columnas corridas de Ocasa; tests sugeridos por el verificador (conservación de caracteres, celda ya
          llena, camino por defecto de `_split_merged_rows`); llevar la marca a la traza.
+- [ ] 1.33b2 Palabras pegadas en el texto agregado de 1.33b ("PharmasurS.A.", "DNMFarmaS.A.",
+       "ACEITEDE"): el texto suelto que va después de la tabla tiene que conservar los espacios entre palabras
+       como el texto crudo de la página. Diagnóstico aparte, sin Gemini: las 17 columnas corridas de Faltas
+       Ocasa en `20261121-191722` (qué páginas, qué oferente, si el precio rescatado quedó en la celda de
+       otro oferente o si es el modelo).
+- [ ] 1.33e Clase "celda de marca con descripción" (ejemplos: Descartables y Medicamentos JUNIO, formato
+       Bionexo; VI FARMA "CATETER INTRAV TEFLON N 24 JELCO", Comarsa "ATROPINA 1 MG AMP. BIOL C:3938"). Con
+       el mismo texto el modelo a veces saca la marca ("JELCO") y a veces copia la celda: la marca cambia
+       entre corridas (Descartables -52, JUNIO -37 en `20261121-191722`). **Decisión del usuario:
+       "Copiar la celda tal cual"**: cuando hay columna de marca, la marca es el contenido de la celda, sin
+       recortar ni interpretar (sigue la regla de 1.16/1.29: sin columna de marca, `sin marca`). La
+       medición da la marca por buena si la celda extraída contiene la marca esperada (normalizada, palabra
+       completa), con una nueva versión de medición.
 - [ ] 1.33c Clase "números con espacios internos" (`$ 4 .087,97`; ejemplos: OCTUBRE, LIC PRIV 12-26, Faltas
        Ocasa). Primero medir con Gemini si los lee bien en LIC PRIV y Faltas Ocasa; si no, normalizar solo
        los números que siguen a `$` (sacar todos los espacios entre dígitos rompe "8000 8000" en IPre).
