@@ -733,6 +733,20 @@
          `PROMPT_BASE_V1` y `MARCAS_TIPEO_V1` no cambiaron de versión, así que la traza no distingue
          resultados con la regla vieja; la lista `una_marca` de `marcas_tipeo.json` queda sin uso. La regla
          1.31 (marca del bloque de adjudicación) sigue sin implementar.
+       - Medición con Gemini, dos corridas iguales (`20261121-205642` y `-210647`, medición v3) contra
+         `20261121-191722` (antes de 1.33b2 y 1.33e):
+         - Descartables: ofertas 1659 -> 1661 / 1659 de 1666; marcas 1503 -> 1573 / 1631.
+         - Medicamentos JUNIO: ofertas 1639 -> 1642 / 1643 de 1645; marcas 1604 -> 1626 / 1628; columnas
+           corridas 4 -> 0 (Pharmasur con el nombre bien, 1.33b2), errores críticos 6 -> 2.
+         - Ruido entre las dos corridas nuevas: la marca difiere en 88 de 1659 ofertas en Descartables y en
+           73 de 1644 en JUNIO (contra 222 y 361 entre la corrida vieja y la nueva). Casi todo es Comarsa y VI
+           FARMA en Descartables, y Comarsa en JUNIO. En Bionexo la sub-tabla de respuestas llega al modelo como
+           texto suelto, no como tabla, y la celda de marca ocupa varias líneas mezcladas con las de otras
+           columnas ("CATETER I.V. N24 / DC TEFLON / PM:661-116"). El modelo decide cuántas líneas son la celda:
+           una corrida da "DC" y la otra "CATETER I.V. N24 DC TEFLON PM:661-116". La regla del prompt no lo
+           resuelve porque el límite de la celda no está en el texto. Clase nueva para el parser: sub-tabla sin
+           líneas leída como texto (armar las columnas con las posiciones del encabezado "Proveedor | Precio
+           Unitario | Valor Total | Marca | Embalaje | Comentario | Estado").
 - [ ] 1.33c Clase "números con espacios internos" (`$ 4 .087,97`; ejemplos: OCTUBRE, LIC PRIV 12-26, Faltas
        Ocasa). Primero medir con Gemini si los lee bien en LIC PRIV y Faltas Ocasa; si no, normalizar solo
        los números que siguen a `$` (sacar todos los espacios entre dígitos rompe "8000 8000" en IPre).
