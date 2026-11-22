@@ -747,6 +747,32 @@
            resuelve porque el límite de la celda no está en el texto. Clase nueva para el parser: sub-tabla sin
            líneas leída como texto (armar las columnas con las posiciones del encabezado "Proveedor | Precio
            Unitario | Valor Total | Marca | Embalaje | Comentario | Estado").
+- [ ] 1.33f Clase "sub-tabla sin líneas leída como texto" (elección del usuario: "Nuevo tipo en el parser:
+       sub-tablas sin líneas"; ejemplos: Descartables y Medicamentos JUNIO, formato Bionexo). Se reconoce por
+       la estructura, no por el cliente: una tabla con bordes de una sola fila, con 3 o más celdas llenas (el
+       encabezado), y debajo texto sin bordes cuyas palabras empiezan dentro de las franjas de columna de ese
+       encabezado. Diagnóstico local (sin Gemini), JUNIO página 4: el encabezado "Proveedor | Precio Unitario |
+       Valor Total | Marca | Embalaje | Comentario | Estado" es una tabla de una fila (un rect por celda) y las
+       filas de respuestas van debajo sin líneas, con celdas de varias líneas centradas en vertical; hoy llegan
+       al modelo como líneas sueltas mezcladas (texto libre, no los caracteres sueltos de 1.33b). En los dos
+       PDFs hay 410 encabezados de este tipo y 77 páginas donde la sub-tabla sigue arriba sin encabezado.
+       Regla: cada palabra va a la columna en cuya franja empieza; una palabra que pisa la columna siguiente
+       deja el texto como antes. Las filas salen de la columna ancla (la de más líneas entre las que tienen una
+       sola línea por celda); cada bloque de líneas de otra columna va a la fila de ancla más cercana a su
+       centro; un bloque que abarca dos anclas deja el texto como antes. La región termina en la próxima tabla
+       de abajo que se superpone en horizontal o en la primera palabra que empieza a la izquierda de la tabla.
+       Prototipo fuera del repo sobre las ofertas emparejadas por proveedor y precio: marca contenida en la
+       celda 1293/1336 (JUNIO) y 1075/1185 (Descartables); casi todas las diferencias son de tipeo (VENT-3,
+       BBRAUN) o de emparejar con otro renglón del mismo precio.
+       - a) Sub-tabla debajo de su encabezado en la misma página. Hecho (sin Gemini):
+         `parsers._subtabla_sin_lineas` y `_page_text_and_tables`; una palabra que cruza el inicio de una
+         columna se parte ahí solo si hay un hueco entre dos de sus caracteres ("169.620,00DC": precio
+         alineado a la derecha a 2 pt de la marca). Tests en
+         `tests/extraccion_agente/test_parsers_subtabla_sin_lineas.py` (6); `tests/extraccion_agente` y
+         `tests/extraccion`: 809 passed. Diff del parser contra HEAD sobre los 14 PDFs de referencia: solo
+         cambian Descartables (66 de 70 páginas; filas de tabla 1103 -> 2291) y Medicamentos JUNIO (64 de 68;
+         1959 -> 3445); los otros 12 salen iguales y ningún documento pierde precios. Falta medir con Gemini.
+       - b) Continuación en la página siguiente con el encabezado de la página anterior.
 - [ ] 1.33c Clase "números con espacios internos" (`$ 4 .087,97`; ejemplos: OCTUBRE, LIC PRIV 12-26, Faltas
        Ocasa). Primero medir con Gemini si los lee bien en LIC PRIV y Faltas Ocasa; si no, normalizar solo
        los números que siguen a `$` (sacar todos los espacios entre dígitos rompe "8000 8000" en IPre).

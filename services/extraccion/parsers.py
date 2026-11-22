@@ -1319,6 +1319,188 @@ def _caracteres_sueltos(page, tables: list) -> list[tuple[dict, list]]:
     return resultado
 
 
+# Sub-table without lines under a one-row header (task 1.33f).
+# Slack to the left of a column start for a word to still begin in that column (pt).
+_SUBTABLA_TOL_IZQ = 1.5
+# Slack past the next column start / own column end before a word crosses columns (pt).
+_SUBTABLA_TOL_DER = 1.0
+# Max distance from the column's left (or right) edge for a line to count as aligned (pt).
+_SUBTABLA_ALINEACION = 4.5
+# Max |difference of top| for two words to be on the same line (pt).
+_SUBTABLA_MISMA_LINEA = 1.0
+# Max vertical gap (next top - previous bottom) between lines of one block (pt).
+_SUBTABLA_HUECO_BLOQUE = 2.0
+# Slack around a block when counting the anchors it spans (pt).
+_SUBTABLA_TOL_ANCLA = 0.1
+# Slack for a table or word to count as starting at or below a given edge (pt).
+_SUBTABLA_TOL_BORDE = 0.5
+# Min gap between two chars of a word for it to be split at a column start (pt).
+_SUBTABLA_HUECO_PALABRA = 0.5
+
+
+def _partir_en_columnas(word: dict, starts: list) -> list[dict]:
+    """`word` split where it crosses a column start at a gap between two of its chars (task 1.33f).
+
+    The text tolerance joins a right-aligned value with the first word of the
+    next column ("169.620,00DC") when they are 2 pt apart. A word is cut only
+    where a gap of `_SUBTABLA_HUECO_PALABRA` lies at a column start; a word
+    whose chars run across the start without a gap is kept whole.
+    """
+    chars = sorted(word.get("chars") or [], key=lambda c: c["x0"])
+    for start in starts[1:]:
+        if not (word["x0"] < start - _SUBTABLA_TOL_IZQ and word["x1"] > start + _SUBTABLA_TOL_DER):
+            continue
+        for i in range(1, len(chars)):
+            prev, nxt = chars[i - 1], chars[i]
+            if (
+                nxt["x0"] - prev["x1"] > _SUBTABLA_HUECO_PALABRA
+                and prev["x1"] <= start + _SUBTABLA_TOL_DER
+                and nxt["x0"] >= start - _SUBTABLA_TOL_IZQ
+            ):
+                parts = []
+                for group in (chars[:i], chars[i:]):
+                    parts.append({
+                        "text": "".join(c["text"] for c in group),
+                        "x0": min(c["x0"] for c in group),
+                        "x1": max(c["x1"] for c in group),
+                        "top": min(c["top"] for c in group),
+                        "bottom": max(c["bottom"] for c in group),
+                        "chars": group,
+                    })
+                return _partir_en_columnas(parts[0], starts) + _partir_en_columnas(parts[1], starts)
+    return [word]
+
+
+def _encabezado_de_una_fila(table) -> list | None:
+    """The header row of a bordered one-row table with 3+ filled cells, else None (task 1.33f)."""
+    if len(table.rows) != 1:
+        return None
+    extracted = table.extract()
+    cells = table.rows[0].cells
+    if len(extracted) != 1 or len(extracted[0]) < 3 or any(cell is None for cell in cells):
+        return None
+    header = extracted[0]
+    if len(cells) != len(header) or any(c is None or not str(c).strip() for c in header):
+        return None
+    return header
+
+
+def _lineas_de_palabras(words: list[dict]) -> list[dict]:
+    """Words grouped into lines by their top (task 1.33f): {text, x0, x1, top, bottom}, in top order."""
+    lines: list[list[dict]] = []
+    for word in sorted(words, key=lambda w: (w["top"], w["x0"])):
+        if lines and abs(word["top"] - lines[-1][0]["top"]) < _SUBTABLA_MISMA_LINEA:
+            lines[-1].append(word)
+        else:
+            lines.append([word])
+    result = []
+    for group in lines:
+        group.sort(key=lambda w: w["x0"])
+        result.append({
+            "text": " ".join(w["text"] for w in group),
+            "x0": min(w["x0"] for w in group),
+            "x1": max(w["x1"] for w in group),
+            "top": min(w["top"] for w in group),
+            "bottom": max(w["bottom"] for w in group),
+        })
+    return result
+
+
+def _subtabla_sin_lineas(table, header: list, words: list[dict], tables: list, page_height: float):
+    """Rows of the sub-table without lines under the one-row header `table` (task 1.33f, part a).
+
+    `words` are the free words of the page (outside every table). Each word goes
+    to the header column whose band it starts in; each line of a cell is left- or
+    right-aligned to its column; rows come from the anchor column (one line per
+    block, the most blocks) and each block of the other columns goes to the
+    nearest anchor row. The region ends at the next table below that overlaps
+    horizontally or at the first word starting left of the table.
+
+    Returns (rows, consumed_words), or None when the region is empty or
+    anything does not fit (the text then stays as it was).
+    """
+    cells = table.rows[0].cells
+    starts = [cell[0] for cell in cells]
+    ends = [cell[2] for cell in cells]
+    x0_t, _, x1_t, bottom_t = table.bbox
+    below = [
+        t.bbox[1] for t in tables
+        if t is not table and t.bbox[1] >= bottom_t - _SUBTABLA_TOL_BORDE
+        and t.bbox[0] < x1_t and t.bbox[2] > x0_t
+    ]
+    ybot = min(below) if below else page_height
+    left = starts[0] - _SUBTABLA_TOL_IZQ
+    region = sorted(
+        (w for w in words if w["top"] >= bottom_t and w["bottom"] <= ybot and w["x1"] > left and w["x0"] < x1_t),
+        key=lambda w: w["top"],
+    )
+    stop = next((w for w in region if w["x0"] < left), None)
+    if stop is not None:
+        region = [w for w in region if w["top"] < stop["top"] - _SUBTABLA_TOL_BORDE]
+    if not region:
+        return None
+    region = [part for word in region for part in _partir_en_columnas(word, starts)]
+
+    ncols = len(starts)
+    by_col: list[list[dict]] = [[] for _ in range(ncols)]
+    for word in region:
+        col = next(
+            (j for j in range(ncols)
+             if word["x0"] >= starts[j] - _SUBTABLA_TOL_IZQ
+             and (j == ncols - 1 or word["x0"] < starts[j + 1] - _SUBTABLA_TOL_IZQ)),
+            None,
+        )
+        if col is None:
+            return None
+        if col < ncols - 1 and word["x1"] > starts[col + 1] + _SUBTABLA_TOL_DER:
+            return None
+        by_col[col].append(word)
+
+    blocks_by_col: list[list[list[dict]]] = []
+    for j, col_words in enumerate(by_col):
+        lines = _lineas_de_palabras(col_words)
+        for line in lines:
+            left_ok = starts[j] - _SUBTABLA_TOL_IZQ <= line["x0"] <= starts[j] + _SUBTABLA_ALINEACION
+            right_ok = ends[j] - _SUBTABLA_ALINEACION <= line["x1"] <= ends[j] + _SUBTABLA_TOL_DER
+            if not (left_ok or right_ok):
+                return None
+        blocks: list[list[dict]] = []
+        for line in lines:
+            if blocks and line["top"] - blocks[-1][-1]["bottom"] <= _SUBTABLA_HUECO_BLOQUE:
+                blocks[-1].append(line)
+            else:
+                blocks.append([line])
+        blocks_by_col.append(blocks)
+
+    candidates = [
+        j for j, blocks in enumerate(blocks_by_col)
+        if blocks and all(len(block) == 1 for block in blocks)
+    ]
+    if not candidates:
+        return None
+    anchor_col = max(candidates, key=lambda j: (len(blocks_by_col[j]), -j))
+    anchors = [(block[0]["top"] + block[0]["bottom"]) / 2 for block in blocks_by_col[anchor_col]]
+
+    cell_blocks: list[list[list[tuple[float, str]]]] = [[[] for _ in range(ncols)] for _ in anchors]
+    for j, blocks in enumerate(blocks_by_col):
+        for block in blocks:
+            top = block[0]["top"]
+            bottom = max(line["bottom"] for line in block)
+            spanned = sum(
+                1 for a in anchors if top - _SUBTABLA_TOL_ANCLA <= a <= bottom + _SUBTABLA_TOL_ANCLA
+            )
+            if spanned >= 2:
+                return None
+            center = (top + bottom) / 2
+            row = min(range(len(anchors)), key=lambda i: abs(anchors[i] - center))
+            cell_blocks[row][j].append((top, " ".join(line["text"] for line in block)))
+    rows = [
+        [" ".join(text for _, text in sorted(cell)) for cell in row_cells]
+        for row_cells in cell_blocks
+    ]
+    return rows, region
+
+
 def _page_text_and_tables(page, found_tables: list) -> str:
     """Text of a pdfplumber page and its `page.find_tables()`, in reading order.
 
@@ -1330,6 +1512,11 @@ def _page_text_and_tables(page, found_tables: list) -> str:
     text so cell content is not repeated; those of them outside every cell go to
     their empty cell or, when they don't fit one, as text right after the table
     (see `_caracteres_sueltos`).
+
+    A bordered one-row header followed by rows without lines (task 1.33f, part a,
+    see `_subtabla_sin_lineas`) becomes one table: the header plus those rows,
+    and their words leave the free text. When the rows don't fit the header's
+    columns, the output is the same as without that rule.
     """
     tables = sorted(found_tables, key=lambda t: t.bbox[1])
     bboxes = [t.bbox for t in tables]
@@ -1341,16 +1528,46 @@ def _page_text_and_tables(page, found_tables: list) -> str:
         cy = (obj["top"] + obj["bottom"]) / 2
         return not any(x0 <= cx <= x1 and top <= cy <= bottom for x0, top, x1, bottom in bboxes)
 
+    # task 1.33f: header-only tables whose rows below have no lines
+    subtablas: dict[int, str] = {}
+    consumed: list[tuple[float, float, float, float]] = []
+    headers = [(k, _encabezado_de_una_fila(table)) for k, table in enumerate(tables)]
+    if any(header for _, header in headers):
+        free_words = page.filter(outside_tables).extract_words(
+            x_tolerance=_X_TOLERANCIA_TEXTO, return_chars=True,
+        )
+        for k, header in headers:
+            if not header:
+                continue
+            found = _subtabla_sin_lineas(tables[k], header, free_words, tables, page.height)
+            if found is None:
+                continue
+            rows, words = found
+            subtablas[k] = _rows_to_markdown([header] + rows)
+            consumed.extend((w["x0"], w["top"], w["x1"], w["bottom"]) for w in words)
+
+    def free_text(obj) -> bool:
+        if not outside_tables(obj):
+            return False
+        if not consumed or obj.get("object_type") != "char":
+            return True
+        cx = (obj["x0"] + obj["x1"]) / 2
+        cy = (obj["top"] + obj["bottom"]) / 2
+        return not any(x0 <= cx <= x1 and top <= cy <= bottom for x0, top, x1, bottom in consumed)
+
     # (top, kind, text): kind 0 = free text line, 1 = table; lines at the same
     # height as a table's top edge go before it.
     items: list[tuple[float, int, str]] = []
-    for line in page.filter(outside_tables).extract_text_lines():
+    for line in page.filter(free_text).extract_text_lines():
         text = line["text"].strip()
         if text:
             items.append((line["top"], 0, text))
-    for table, (placed, rest) in zip(tables, _caracteres_sueltos(page, tables)):
-        merged = _merge_fragmented_rows(_split_merged_rows(page, table, placed))
-        md = _rows_to_markdown(_distribute_brands(merged)) if merged else ""
+    for k, (table, (placed, rest)) in enumerate(zip(tables, _caracteres_sueltos(page, tables))):
+        if k in subtablas:
+            md = subtablas[k]
+        else:
+            merged = _merge_fragmented_rows(_split_merged_rows(page, table, placed))
+            md = _rows_to_markdown(_distribute_brands(merged)) if merged else ""
         if md:
             items.append((table.bbox[1], 1, md))
         if rest:
