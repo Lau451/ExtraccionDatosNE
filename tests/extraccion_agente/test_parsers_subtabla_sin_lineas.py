@@ -159,3 +159,139 @@ class TestSubtablaSinLineas:
             TABLA_MD.rstrip("\n"),
             "Pharmasur S.A. $ 8.481,00 linea 1\nlinea 2\nlinea 3\nDNM Farma S.A. $ 9.895,00 linea 4",
         ]
+
+
+# --- tarea 1.33f b: continuación en la página siguiente con el encabezado de la página anterior ---
+
+CABECERA = [("texto", 24, 800, "1/6/26, 9:50 a.m."), ("texto", 300, 800, "Bionexo")]
+PIE = ("texto", 24, 15, "p/RelatPDC/relat_geral_pdc.jsp")
+# filas de la página 1; la última llega al final de la página (su marca sigue en la página 2)
+FILAS_PAGINA_1 = [
+    (680, {0: ["Pharmasur S.A."], 1: ["$ 8.481,00"], 2: ["$ 169.620,00"], 3: ["PORTA"], 4: ["x 1"]}),
+    (40, {0: ["DNM Farma S.A."], 1: ["$ 1.000,00"], 2: ["$ 20.000,00"], 3: ["ALCOHOL ETILICO"], 4: ["12"]}),
+]
+# resto de la celda de marca de la última fila de la página 1: sin ancla propia
+RESTO_DE_CELDA = (780, {3: ["ALCOHOL AL 96°", "PURO X 1 LT", "BIALCOHOL"]})
+FILAS_CONTINUACION = [
+    (750, {0: ["Soldini S.A."], 1: ["$ 2.500,00"], 2: ["$ 50.000,00"], 3: ["IBATIN"], 4: ["1"]}),
+    (720, {0: ["Gador S.A."], 1: ["$ 3.100,50"], 2: ["$ 62.010,00"], 3: ["GADOR", "X 10"], 4: ["10"]}),
+]
+FILA_NUEVA = (665, {0: ["Rigoni S.A."], 1: ["$ 4.200,00"], 2: ["$ 84.000,00"], 3: ["RIGONI"], 4: ["5"]})
+FILAS_MD_CONTINUACION = (
+    "| Soldini S.A. | $ 2.500,00 | $ 50.000,00 | IBATIN | 1 |  |  |\n"
+    "| Gador S.A. | $ 3.100,50 | $ 62.010,00 | GADOR X 10 | 10 |  |  |"
+)
+FILA_MD_NUEVA = "| Rigoni S.A. | $ 4.200,00 | $ 84.000,00 | RIGONI | 5 |  |  |"
+
+
+def _tabla_dos_filas(lienzo, y_abajo: float) -> None:
+    """Tabla con bordes de dos filas y dos columnas (no es un encabezado de una fila)."""
+    for fila, y in enumerate((y_abajo + 12, y_abajo)):
+        for x0, x1 in ((150, 320), (320, 500)):
+            lienzo.rect(x0, y, x1 - x0, 12, stroke=1, fill=0)
+            lienzo.drawString(x0 + 1, y + 4, f"Nota {fila + 1} {x0}")
+
+
+def _generar_paginas(destino: Path, paginas: list[list[tuple]]) -> None:
+    """Un PDF de varias páginas; cada página es una lista de elementos:
+    ("texto", x, y, texto), ("encabezado", y_abajo), ("filas", filas) o ("tabla", y_abajo)."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+
+    lienzo = canvas.Canvas(str(destino), pagesize=A4)
+    for pagina in paginas:
+        lienzo.setFont("Helvetica", 6)
+        for elemento, *args in pagina:
+            if elemento == "texto":
+                x, y, texto = args
+                lienzo.drawString(x, y, texto)
+            elif elemento == "encabezado":
+                _encabezado(lienzo, args[0])
+            elif elemento == "filas":
+                for y_centro, celdas in args[0]:
+                    for columna, lineas in celdas.items():
+                        _celda(lienzo, columna, y_centro, lineas, derecha=columna in (1, 2))
+            elif elemento == "tabla":
+                _tabla_dos_filas(lienzo, args[0])
+        lienzo.showPage()
+    lienzo.save()
+
+
+def _paginas(pdf: Path) -> list[list[str]]:
+    fragmentos = parse_document_fragmentos(pdf)
+    assert [f.precios_perdidos for f in fragmentos] == [0] * len(fragmentos)
+    return [f.texto.split("\n\n") for f in fragmentos]
+
+
+PAGINA_1 = [*CABECERA, ("encabezado", 700), ("filas", FILAS_PAGINA_1), PIE]
+PAGINA_2 = [
+    *CABECERA, ("filas", [RESTO_DE_CELDA, *FILAS_CONTINUACION]),
+    ("encabezado", 680), ("filas", [FILA_NUEVA]), PIE,
+]
+
+
+class TestContinuacionEnLaPaginaSiguiente:
+    def test_continuacion_se_arma_con_el_encabezado_de_la_pagina_anterior(self, tmp_path, sin_servicios):
+        pdf = tmp_path / "continuacion.pdf"
+        _generar_paginas(pdf, [PAGINA_1, PAGINA_2])
+        assert _paginas(pdf)[1] == [
+            "1/6/26, 9:50 a.m. Bionexo",
+            # resto de la celda de la página anterior: texto antes de la tabla
+            "ALCOHOL AL 96°\nPURO X 1 LT\nBIALCOHOL",
+            TABLA_MD + FILAS_MD_CONTINUACION,
+            TABLA_MD + FILA_MD_NUEVA,
+            "p/RelatPDC/relat_geral_pdc.jsp",
+        ]
+
+    def test_sin_arrastre_si_la_region_termina_en_una_tabla(self, tmp_path, sin_servicios):
+        pdf = tmp_path / "sin_arrastre.pdf"
+        pagina_1 = [*CABECERA, ("encabezado", 700), ("filas", FILAS_PAGINA_1[:1]), ("tabla", 100), PIE]
+        _generar_paginas(pdf, [pagina_1, PAGINA_2])
+        # la página 2 sale como antes de 1.33f b
+        assert _paginas(pdf)[1] == PAGINA_2_COMO_ANTES
+
+    def test_pagina_sin_tablas_toda_continuacion_y_el_encabezado_sigue(self, tmp_path, sin_servicios):
+        pdf = tmp_path / "sin_tablas.pdf"
+        pagina_2 = [*CABECERA, ("filas", [RESTO_DE_CELDA, *FILAS_CONTINUACION]), PIE]
+        pagina_3 = [*CABECERA, ("filas", [FILA_NUEVA]), PIE]
+        _generar_paginas(pdf, [PAGINA_1, pagina_2, pagina_3])
+        paginas = _paginas(pdf)
+        assert paginas[1] == [
+            "1/6/26, 9:50 a.m. Bionexo",
+            "ALCOHOL AL 96°\nPURO X 1 LT\nBIALCOHOL",
+            TABLA_MD + FILAS_MD_CONTINUACION,
+            "p/RelatPDC/relat_geral_pdc.jsp",
+        ]
+        assert paginas[2] == [
+            "1/6/26, 9:50 a.m. Bionexo",
+            TABLA_MD + FILA_MD_NUEVA,
+            "p/RelatPDC/relat_geral_pdc.jsp",
+        ]
+
+    def test_texto_corrido_arriba_de_la_pagina_queda_como_antes(self, tmp_path, sin_servicios):
+        pdf = tmp_path / "parrafo.pdf"
+        parrafo = ("texto", 151, 760, "Las ofertas se evaluan segun el pliego y los precios incluyen IVA y flete.")
+        pagina_2 = [*CABECERA, parrafo, ("encabezado", 680), ("filas", [FILA_NUEVA]), PIE]
+        pagina_3 = [*CABECERA, parrafo, PIE]
+        _generar_paginas(pdf, [PAGINA_1, pagina_2])
+        assert _paginas(pdf)[1] == PARRAFO_COMO_ANTES
+        _generar_paginas(pdf, [PAGINA_1, pagina_3])
+        assert _paginas(pdf)[1] == PARRAFO_SIN_TABLAS_COMO_ANTES
+
+
+# salidas antes de 1.33f b (registradas con el parser de 060c3a6)
+PAGINA_2_COMO_ANTES = [
+    "1/6/26, 9:50 a.m. Bionexo\nALCOHOL AL 96°\nPURO X 1 LT\nBIALCOHOL\n"
+    "Soldini S.A. $ 2.500,00 $ 50.000,00IBATIN 1\nGADOR\nGador S.A. $ 3.100,50 $ 62.010,00 10\nX 10",
+    TABLA_MD + FILA_MD_NUEVA,
+    "p/RelatPDC/relat_geral_pdc.jsp",
+]
+PARRAFO_COMO_ANTES = [
+    "1/6/26, 9:50 a.m. Bionexo\nLas ofertas se evaluan segun el pliego y los precios incluyen IVA y flete.",
+    TABLA_MD + FILA_MD_NUEVA,
+    "p/RelatPDC/relat_geral_pdc.jsp",
+]
+PARRAFO_SIN_TABLAS_COMO_ANTES = [
+    "1/6/26, 9:50 a.m. Bionexo\nLas ofertas se evaluan segun el pliego y los precios incluyen IVA y flete.\n"
+    "p/RelatPDC/relat_geral_pdc.jsp",
+]

@@ -772,7 +772,23 @@
          `tests/extraccion`: 809 passed. Diff del parser contra HEAD sobre los 14 PDFs de referencia: solo
          cambian Descartables (66 de 70 páginas; filas de tabla 1103 -> 2291) y Medicamentos JUNIO (64 de 68;
          1959 -> 3445); los otros 12 salen iguales y ningún documento pierde precios. Falta medir con Gemini.
-       - b) Continuación en la página siguiente con el encabezado de la página anterior.
+       - b) Continuación en la página siguiente con el encabezado de la página anterior. Diagnóstico (JUNIO
+         página 5): arriba está la línea de cabecera de la página ("1/6/26, 9:50 a.m. ... Bionexo", empieza a la
+         izquierda de la tabla), después el resto de la celda de marca de la última fila de la página anterior
+         ("ALCOHOL AL 96° / PURO X 1 LT / BIALCOHOL", sin ancla propia) y después filas completas, hasta la
+         primera tabla. Regla: el encabezado pasa a la página siguiente cuando la región de la última sub-tabla
+         de la página llega al final (no hay tabla debajo). En la página siguiente la región empieza después de
+         las líneas de arriba que tienen una palabra a la izquierda de la tabla y termina en la próxima línea así
+         o en la primera tabla que se superpone en horizontal. Las filas salen como en a), con el encabezado
+         repetido. Los bloques que quedan enteros arriba de la primera ancla (resto de una celda de la página
+         anterior) van como texto antes de la tabla. Una página sin tablas que es toda continuación también se
+         arma y sigue pasando el encabezado. Hecho (sin Gemini): `_continuacion_sin_lineas`,
+         `_encabezado_que_pasa` y el pase de encabezado en `_extract_native_pdf_fragmentos`; 4 tests más
+         (10 en el archivo); `tests/extraccion_agente` y `tests/extraccion`: 813 passed. Diff del parser contra
+         antes de 1.33f en los 14 PDFs: siguen cambiando solo Descartables (filas de tabla 1103 -> 2744) y
+         JUNIO (1959 -> 3727); los otros 12 iguales y 0 precios perdidos. Filas armadas contra el esperado
+         (emparejadas por proveedor y precio, sin Gemini): JUNIO 1516 de 1645 con marca contenida en 1479;
+         Descartables 1526 de 1666 con marca en 1389 (solo a: 1336/1291 y 1185/1075). Falta medir con Gemini.
 - [ ] 1.33c Clase "números con espacios internos" (`$ 4 .087,97`; ejemplos: OCTUBRE, LIC PRIV 12-26, Faltas
        Ocasa). Primero medir con Gemini si los lee bien en LIC PRIV y Faltas Ocasa; si no, normalizar solo
        los números que siguen a `$` (sacar todos los espacios entre dígitos rompe "8000 8000" en IPre).

@@ -1406,6 +1406,16 @@ def _lineas_de_palabras(words: list[dict]) -> list[dict]:
     return result
 
 
+def _tablas_debajo(table, tables: list) -> list[float]:
+    """Tops of the other tables at or below `table`'s bottom that overlap it horizontally (task 1.33f)."""
+    x0_t, _, x1_t, bottom_t = table.bbox
+    return [
+        t.bbox[1] for t in tables
+        if t is not table and t.bbox[1] >= bottom_t - _SUBTABLA_TOL_BORDE
+        and t.bbox[0] < x1_t and t.bbox[2] > x0_t
+    ]
+
+
 def _subtabla_sin_lineas(table, header: list, words: list[dict], tables: list, page_height: float):
     """Rows of the sub-table without lines under the one-row header `table` (task 1.33f, part a).
 
@@ -1413,8 +1423,9 @@ def _subtabla_sin_lineas(table, header: list, words: list[dict], tables: list, p
     to the header column whose band it starts in; each line of a cell is left- or
     right-aligned to its column; rows come from the anchor column (one line per
     block, the most blocks) and each block of the other columns goes to the
-    nearest anchor row. The region ends at the next table below that overlaps
-    horizontally or at the first word starting left of the table.
+    nearest anchor row (see `_filas_sin_lineas`). The region ends at the next
+    table below that overlaps horizontally or at the first word starting left of
+    the table.
 
     Returns (rows, consumed_words), or None when the region is empty or
     anything does not fit (the text then stays as it was).
@@ -1422,12 +1433,8 @@ def _subtabla_sin_lineas(table, header: list, words: list[dict], tables: list, p
     cells = table.rows[0].cells
     starts = [cell[0] for cell in cells]
     ends = [cell[2] for cell in cells]
-    x0_t, _, x1_t, bottom_t = table.bbox
-    below = [
-        t.bbox[1] for t in tables
-        if t is not table and t.bbox[1] >= bottom_t - _SUBTABLA_TOL_BORDE
-        and t.bbox[0] < x1_t and t.bbox[2] > x0_t
-    ]
+    _, _, x1_t, bottom_t = table.bbox
+    below = _tablas_debajo(table, tables)
     ybot = min(below) if below else page_height
     left = starts[0] - _SUBTABLA_TOL_IZQ
     region = sorted(
@@ -1437,6 +1444,23 @@ def _subtabla_sin_lineas(table, header: list, words: list[dict], tables: list, p
     stop = next((w for w in region if w["x0"] < left), None)
     if stop is not None:
         region = [w for w in region if w["top"] < stop["top"] - _SUBTABLA_TOL_BORDE]
+    found = _filas_sin_lineas(region, starts, ends)
+    if found is None:
+        return None
+    rows, region, _ = found
+    return rows, region
+
+
+def _filas_sin_lineas(region: list[dict], starts: list, ends: list, huerfanos: bool = False):
+    """Rows of the words `region` in the columns `starts`/`ends` of a one-row header (task 1.33f).
+
+    Shared by part a (`_subtabla_sin_lineas`) and part b (`_continuacion_sin_lineas`).
+    With `huerfanos` (part b), the blocks entirely above the first anchor (the
+    rest of a cell of the previous page) are not put in a row but returned apart.
+
+    Returns (rows, consumed_words, orphans) with orphans a list of
+    (top, column, lines), or None when the region is empty or anything does not fit.
+    """
     if not region:
         return None
     region = [part for word in region for part in _partir_en_columnas(word, starts)]
@@ -1482,10 +1506,14 @@ def _subtabla_sin_lineas(table, header: list, words: list[dict], tables: list, p
     anchors = [(block[0]["top"] + block[0]["bottom"]) / 2 for block in blocks_by_col[anchor_col]]
 
     cell_blocks: list[list[list[tuple[float, str]]]] = [[[] for _ in range(ncols)] for _ in anchors]
+    orphans: list[tuple[float, int, list[str]]] = []
     for j, blocks in enumerate(blocks_by_col):
         for block in blocks:
             top = block[0]["top"]
             bottom = max(line["bottom"] for line in block)
+            if huerfanos and bottom + _SUBTABLA_TOL_ANCLA < anchors[0]:
+                orphans.append((top, j, [line["text"] for line in block]))
+                continue
             spanned = sum(
                 1 for a in anchors if top - _SUBTABLA_TOL_ANCLA <= a <= bottom + _SUBTABLA_TOL_ANCLA
             )
@@ -1498,10 +1526,97 @@ def _subtabla_sin_lineas(table, header: list, words: list[dict], tables: list, p
         [" ".join(text for _, text in sorted(cell)) for cell in row_cells]
         for row_cells in cell_blocks
     ]
-    return rows, region
+    return rows, region, sorted(orphans)
 
 
-def _page_text_and_tables(page, found_tables: list) -> str:
+def _encabezado_que_pasa(found_tables: list):
+    """(has_header, carry) of a page for the next one (task 1.33f, part b).
+
+    has_header tells whether the page has a one-row header table. carry is
+    (header, column starts, column ends) of the last one (lowest) when no table
+    below it overlaps it horizontally (its region reaches the end of the page),
+    else None.
+    """
+    tables = sorted(found_tables, key=lambda t: t.bbox[1])
+    last = None
+    for table in tables:
+        header = _encabezado_de_una_fila(table)
+        if header:
+            last = (table, header)
+    if last is None:
+        return False, None
+    table, header = last
+    if _tablas_debajo(table, tables):
+        return True, None
+    cells = table.rows[0].cells
+    return True, (header, [cell[0] for cell in cells], [cell[2] for cell in cells])
+
+
+def _continuacion_sin_lineas(arrastre, words: list[dict], tables: list, page_height: float) -> dict | None:
+    """Continuation, at the top of a page, of the sub-table of the previous one (task 1.33f, part b).
+
+    `arrastre` is the previous page's carry (see `_encabezado_que_pasa`) and
+    `words` the free words of this page. The region starts after the top lines
+    that have a word starting left of the table (the page header) and ends at
+    the next such line or at the first table that overlaps horizontally. Rows
+    are built as in part a (`_filas_sin_lineas`); the blocks entirely above the
+    first anchor are kept apart as text.
+
+    Returns {header, rows, words, orphans, top, sigue} (`sigue`: no table
+    overlaps the region horizontally, so the header carries on), or None when
+    the region is empty or anything does not fit.
+    """
+    header, starts, ends = arrastre
+    left = starts[0] - _SUBTABLA_TOL_IZQ
+    x0_t, x1_t = starts[0], ends[-1]
+    lines = _lineas_de_palabras(words) if words else []
+    ytop = 0.0
+    i = 0
+    while i < len(lines) and lines[i]["x0"] < left:
+        ytop = lines[i]["bottom"]
+        i += 1
+    stop = next((line for line in lines[i:] if line["x0"] < left), None)
+    overlapping = [t.bbox[1] for t in tables if t.bbox[0] < x1_t and t.bbox[2] > x0_t]
+    ybot = min(overlapping) if overlapping else page_height
+    region = [
+        w for w in words
+        if w["top"] >= ytop and w["bottom"] <= ybot and w["x1"] > left and w["x0"] < x1_t
+        and (stop is None or w["top"] < stop["top"] - _SUBTABLA_TOL_BORDE)
+    ]
+    region.sort(key=lambda w: w["top"])
+    found = _filas_sin_lineas(region, starts, ends, huerfanos=True)
+    if found is None:
+        return None
+    rows, consumed, orphans = found
+    return {
+        "header": header,
+        "rows": rows,
+        "words": consumed,
+        "orphans": "\n".join(text for _, _, block in orphans for text in block),
+        "top": min(w["top"] for w in consumed),
+        "sigue": not overlapping,
+    }
+
+
+def _fuera_de_tablas(bboxes: list):
+    """Predicate: the object is not a char, or its center is outside every bbox."""
+    def outside_tables(obj) -> bool:
+        if obj.get("object_type") != "char":
+            return True
+        cx = (obj["x0"] + obj["x1"]) / 2
+        cy = (obj["top"] + obj["bottom"]) / 2
+        return not any(x0 <= cx <= x1 and top <= cy <= bottom for x0, top, x1, bottom in bboxes)
+    return outside_tables
+
+
+def _palabras_libres(page, tables: list) -> list[dict]:
+    """Words of the page outside every table, with their chars (task 1.33f)."""
+    return page.filter(_fuera_de_tablas([t.bbox for t in tables])).extract_words(
+        x_tolerance=_X_TOLERANCIA_TEXTO, return_chars=True,
+    )
+
+
+def _page_text_and_tables(page, found_tables: list, continuacion: dict | None = None) -> str:
     """Text of a pdfplumber page and its `page.find_tables()`, in reading order.
 
     Each table becomes Markdown (each one keeps its own header row), with the
@@ -1517,20 +1632,21 @@ def _page_text_and_tables(page, found_tables: list) -> str:
     see `_subtabla_sin_lineas`) becomes one table: the header plus those rows,
     and their words leave the free text. When the rows don't fit the header's
     columns, the output is the same as without that rule.
+
+    `continuacion` (task 1.33f, part b, see `_continuacion_sin_lineas`): the
+    continuation of the previous page's sub-table becomes one table with the
+    repeated header, at the region top, after the rest of a cell of the previous
+    page as text; its words leave the free text. `found_tables` may then be empty.
     """
     tables = sorted(found_tables, key=lambda t: t.bbox[1])
     bboxes = [t.bbox for t in tables]
-
-    def outside_tables(obj) -> bool:
-        if obj.get("object_type") != "char":
-            return True
-        cx = (obj["x0"] + obj["x1"]) / 2
-        cy = (obj["top"] + obj["bottom"]) / 2
-        return not any(x0 <= cx <= x1 and top <= cy <= bottom for x0, top, x1, bottom in bboxes)
+    outside_tables = _fuera_de_tablas(bboxes)
 
     # task 1.33f: header-only tables whose rows below have no lines
     subtablas: dict[int, str] = {}
     consumed: list[tuple[float, float, float, float]] = []
+    if continuacion:
+        consumed.extend((w["x0"], w["top"], w["x1"], w["bottom"]) for w in continuacion["words"])
     headers = [(k, _encabezado_de_una_fila(table)) for k, table in enumerate(tables)]
     if any(header for _, header in headers):
         free_words = page.filter(outside_tables).extract_words(
@@ -1562,6 +1678,11 @@ def _page_text_and_tables(page, found_tables: list) -> str:
         text = line["text"].strip()
         if text:
             items.append((line["top"], 0, text))
+    if continuacion:
+        # kind 0.5: the rest of a cell of the previous page, its own block before the table
+        if continuacion["orphans"]:
+            items.append((continuacion["top"], 0.5, continuacion["orphans"]))
+        items.append((continuacion["top"], 1, _rows_to_markdown([continuacion["header"]] + continuacion["rows"])))
     for k, (table, (placed, rest)) in enumerate(zip(tables, _caracteres_sueltos(page, tables))):
         if k in subtablas:
             md = subtablas[k]
@@ -1644,6 +1765,13 @@ def _extract_native_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
     without them is read as is. Each page is checked: the `$` prices of its raw text missing from
     its fragment are logged and kept in `Fragmento.precios_perdidos` (no reprocessing).
 
+    Task 1.33f, part b: when the last one-row header of a page has no table below
+    it (see `_encabezado_que_pasa`), its columns carry to the next page, whose
+    top rows without lines are rebuilt as a table with that header
+    (`_continuacion_sin_lineas`), also on a page without tables. The carry is
+    dropped when the next page has no continuation; when the continuation does
+    not fit, the page is read as without this rule.
+
     Raises RuntimeError if pdfplumber is not installed.
     """
     if not PDFPLUMBER_AVAILABLE:
@@ -1653,6 +1781,7 @@ def _extract_native_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
 
     with pdfplumber.open(str(filepath)) as pdf:
         page_count = len(pdf.pages)
+        arrastre = None
         for page_num, page in enumerate(pdf.pages, start=1):
             if not all(_giro_recto(char) for char in page.chars):
                 page = page.filter(_giro_recto)
@@ -1660,7 +1789,20 @@ def _extract_native_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
                 table for table in page.find_tables()
                 if not _table_inside_text_lines(page, table)
             ]
-            if found_tables:
+            continuacion = None
+            if arrastre is not None:
+                continuacion = _continuacion_sin_lineas(
+                    arrastre, _palabras_libres(page, found_tables), found_tables, page.height,
+                )
+            con_encabezado, siguiente = _encabezado_que_pasa(found_tables)
+            if not con_encabezado and not (continuacion and continuacion["sigue"]):
+                siguiente = None
+            elif not con_encabezado:
+                siguiente = arrastre
+            arrastre = siguiente
+            if continuacion:
+                texto = _page_text_and_tables(page, found_tables, continuacion)
+            elif found_tables:
                 texto = _page_text_and_tables(page, found_tables)
             else:
                 # x_tolerance 2 instead of pdfplumber's 3: adjacent columns 2-3 pt apart (item
