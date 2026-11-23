@@ -12,7 +12,8 @@ Rules:
   (_RE_NUMERO_ITEM, same idea as robot_comparativas._RE_NUMERO_RENGLON). The renglon cell of
   a table is its leftmost column where some row matches, so a quantity or price further right
   never opens a renglon. A number that repeats in a column is not a renglon (task 1.33g, the
-  Embalaje "12" / "1" of Bionexo's offer sub-tables): a column where a table repeats a matching
+  Embalaje "12" / "1" of Bionexo's offer sub-tables): a column, other than a table's first one
+  (which cuts as before 1.33g, user decision), where a table repeats a matching
   value, other than in consecutive rows (provider rows repeating their renglon's number), is
   never the renglon cell of any table of the document with the same header (a one-row sub-table
   with "12" does not count either); a table where no column qualifies opens no renglones. A table
@@ -323,7 +324,9 @@ def _repite(inicio: _Inicio, filas: list[list[str]], columna: int) -> bool:
 
 def _columnas_repetidas(inicio: _Inicio, segmentos: list[str | _Tabla]) -> dict[int, frozenset[int]]:
     """id of each table -> its columns that cannot be the renglon cell: a table with the same
-    header repeats a matching value there (_repite). A table without a header is its own group."""
+    header repeats a matching value there (_repite). A table without a header is its own group.
+    The first column is never excluded (it cuts as before 1.33g: numbering restarting on a later
+    page, or a summary with the same header, must not erase the main table's renglones)."""
     tablas = [s for s in segmentos if isinstance(s, _Tabla)]
     por_grupo: dict[object, set[int]] = {}
     grupos: list[object] = []
@@ -333,7 +336,7 @@ def _columnas_repetidas(inicio: _Inicio, segmentos: list[str | _Tabla]) -> dict[
         grupos.append(clave_grupo)
         repetidas = por_grupo.setdefault(clave_grupo, set())
         ancho = max((len(c) for c in filas), default=0)
-        repetidas.update(c for c in range(ancho) if _repite(inicio, filas, c))
+        repetidas.update(c for c in range(1, ancho) if _repite(inicio, filas, c))
     return {id(t): frozenset(por_grupo[g]) for t, g in zip(tablas, grupos)}
 
 

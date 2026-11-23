@@ -1,7 +1,8 @@
 """Renglon column of a table (task 1.33g; user decision: "Un número que se repite en la columna
 no es renglón"): a column whose values matching patron_renglon repeat is not the renglon column,
 counted over the tables of the document with the same header; a table where no column qualifies
-opens no renglones.
+opens no renglones. A table's first column is never excluded (second verification; user decision:
+"La primera columna como antes; tu regla en las demás").
 
 Fragments and profiles are built directly: no files, no Gemini.
 """
@@ -100,8 +101,8 @@ def test_repeated_numbers_keep_offers_with_their_renglon_under_default_limits():
 
 
 def test_table_without_a_qualifying_column_opens_no_renglones():
-    tabla = _tabla(["Cantidad", "Descripcion", "Precio"], ["1", "Gasa", "10,00"], ["2", "Venda", "5,00"],
-                   ["1", "Algodon", "3,00"])
+    tabla = _tabla(["Descripcion", "Cantidad", "Precio"], ["Gasa", "1", "10,00"], ["Venda", "2", "5,00"],
+                   ["Algodon", "1", "3,00"])
     bloques = cortar_en_bloques([_pagina(1, "Titulo\n" + tabla)], _perfil())
 
     assert len(bloques) == 1
@@ -110,8 +111,8 @@ def test_table_without_a_qualifying_column_opens_no_renglones():
 
 
 def test_a_repeated_column_on_the_left_is_skipped_for_the_unique_one():
-    tabla = _tabla(["Cant", "Renglon", "Descripcion", "ALFA"], ["1", "10", "Gasa", "10,00"],
-                   ["2", "11", "Venda", "5,00"], ["1", "12", "Algodon", "3,00"])
+    tabla = _tabla(["Codigo", "Cant", "Renglon", "Descripcion", "ALFA"], ["A-7", "1", "10", "Gasa", "10,00"],
+                   ["B-3", "2", "11", "Venda", "5,00"], ["C-1", "1", "12", "Algodon", "3,00"])
     bloques = cortar_en_bloques([_pagina(1, tabla)], _perfil("proveedores_en_columnas"), max_ofertas_por_bloque=1)
 
     assert _renglones(bloques) == [("10", "10"), ("11", "11"), ("12", "12")]
@@ -176,8 +177,8 @@ def test_numbering_restarting_after_three_still_opens_renglones():
 
 def test_numbers_that_do_not_restart_in_order_are_still_repeated():
     for valores in (("12", "1", "12"), ("1", "12", "1")):
-        tabla = _tabla(["Embalaje", "Descripcion", "Precio"],
-                       *[[v, f"Producto {i}", "1,00"] for i, v in enumerate(valores)])
+        tabla = _tabla(["Descripcion", "Embalaje", "Precio"],
+                       *[[f"Producto {i}", v, "1,00"] for i, v in enumerate(valores)])
         bloques = cortar_en_bloques([_pagina(1, "Titulo\n" + tabla)], _perfil())
 
         assert len(bloques) == 1, valores
@@ -198,3 +199,47 @@ def test_headerless_tables_do_not_share_the_repeated_column():
     assert ("3", "3") in renglones and ("4", "4") in renglones
     textos = {b.renglon_desde: b.texto for b in bloques}
     assert "Amoxicilina" in textos["3"] and "Cefalexina" in textos["4"]
+
+
+# ---------------------------------------------------------------------------
+# First column as before 1.33g (second independent verification; user decision: "La primera
+# columna como antes; tu regla en las demás")
+# ---------------------------------------------------------------------------
+
+
+def test_split_table_restarting_numbering_on_a_later_page_keeps_its_renglones():
+    encabezado = ["Renglon", "Descripcion", "ALFA"]
+    pagina1 = _tabla(encabezado, *[[str(n), f"Producto {n}", "1,00"] for n in range(1, 9)])
+    pagina2 = _tabla(
+        encabezado,
+        ["9", "Producto 9", "1,00"],
+        ["10", "Producto 10", "1,00"],
+        ["SECCION B", "", ""],
+        *[[str(n), f"Seccion B {n}", "2,00"] for n in range(1, 11)],
+    )
+    bloques = cortar_en_bloques([_pagina(1, pagina1), _pagina(2, pagina2)], _perfil("proveedores_en_columnas"),
+                                max_ofertas_por_bloque=1)
+
+    esperados = [(str(n), str(n)) for n in range(1, 11)] * 2
+    assert _renglones(bloques) == esperados
+    assert "Seccion B 10" in bloques[-1].texto
+
+
+def test_summary_with_the_same_header_does_not_erase_the_main_table():
+    encabezado = ["Renglon", "Descripcion", "ALFA"]
+    principal = _tabla(encabezado, ["1", "Gasa", "10,00"], ["2", "Venda", "5,00"], ["3", "Algodon", "3,00"])
+    resumen = _tabla(encabezado, ["1", "Total A", "10,00"], ["3", "Total B", "3,00"], ["1", "Total C", "1,00"])
+    bloques = cortar_en_bloques([_pagina(1, principal), _pagina(2, "RESUMEN\n\n" + resumen)],
+                                _perfil("proveedores_en_columnas"), max_ofertas_por_bloque=1)
+
+    renglones = _renglones(bloques)
+    assert renglones[:3] == [("1", "1"), ("2", "2"), ("3", "3")]
+    assert "Gasa" in bloques[0].texto and "Algodon" in bloques[2].texto
+
+
+def test_repeated_numbers_in_the_first_column_cut_as_before():
+    tabla = _tabla(["Renglon", "Descripcion", "Precio"], ["1", "Gasa", "10,00"], ["2", "Venda", "5,00"],
+                   ["1", "Algodon", "3,00"])
+    bloques = cortar_en_bloques([_pagina(1, tabla)], _perfil(), max_ofertas_por_bloque=1)
+
+    assert _renglones(bloques) == [("1", "1"), ("2", "2"), ("1", "1")]

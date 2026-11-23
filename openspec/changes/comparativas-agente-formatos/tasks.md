@@ -844,6 +844,19 @@
          reemplaza el "cuentan juntas" de arriba. 4 tests más (11); suites: 824 passed. Diferencial contra
          antes de 1.33g: cambian los dos Bionexo (inicios JUNIO 671 -> 306, Descartables 603 -> 195) y ANULA
          (solo el '60' falso); Faltas Ocasa y los otros 21 iguales.
+       - Segunda verificación independiente: FAIL. Una tabla partida por página cuya numeración vuelve a
+         empezar en una página posterior (página 1: 1-8; página 2: "9, 10, SECCIÓN B, 1..10") pierde los 20
+         renglones, porque la exclusión se comparte entre las tablas con el mismo encabezado; un resumen con el
+         mismo encabezado y "1, 3, 1" también borra la tabla principal. **Decisión del usuario: "La primera
+         columna como antes; tu regla en las demás"**: la primera columna de cada tabla nunca se excluye (se
+         comporta como antes de 1.33g); "si se repite no es renglón" se aplica solo a las otras columnas.
+       - Hecho (sin Gemini): `bloques._columnas_repetidas` nunca excluye la columna 0 de una tabla. 3 tests
+         nuevos (tabla partida que reinicia la numeración en una página posterior, resumen con el mismo
+         encabezado y "1, 3, 1", números repetidos en la primera columna cortan como antes); 3 tests anteriores
+         ponían la columna repetida primera y pasan a tenerla en la segunda o tercera (14 en el archivo).
+         Diferencial del corte contra el commit anterior (patrones `^\d+$` y `^\d{1,3}$`, un renglón por
+         bloque, 26 archivos de referencia): 26 iguales, 0 distintos; se conservan las mejoras de 1.33g en los
+         dos Bionexo y en ANULA. Suite completa (`tests/`): 2826 passed.
 - [ ] 1.33c Clase "números con espacios internos" (`$ 4 .087,97`; ejemplos: OCTUBRE, LIC PRIV 12-26, Faltas
        Ocasa). Primero medir con Gemini si los lee bien en LIC PRIV y Faltas Ocasa; si no, normalizar solo
        los números que siguen a `$` (sacar todos los espacios entre dígitos rompe "8000 8000" en IPre).
