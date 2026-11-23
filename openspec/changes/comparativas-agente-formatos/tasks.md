@@ -860,6 +860,13 @@
 - [ ] 1.33c Clase "números con espacios internos" (`$ 4 .087,97`; ejemplos: OCTUBRE, LIC PRIV 12-26, Faltas
        Ocasa). Primero medir con Gemini si los lee bien en LIC PRIV y Faltas Ocasa; si no, normalizar solo
        los números que siguen a `$` (sacar todos los espacios entre dígitos rompe "8000 8000" en IPre).
+       - Medido con Gemini (gemini-3.8-flash, 2 corridas, `linea_base/20261123-104618` y `20261123-104846`,
+         después de 19ce748): el parser deja 106 precios con espacios internos en LIC PRIV 12-26 (`$ 4 .087,97`,
+         `$ 7 76.714,30`) y 94 en Faltas Ocasa (`$ 1 1.650,00`, `$ 7 60,00`), y `precio` (precio distinto) da 0 en
+         los dos documentos y las dos corridas: Gemini los lee bien. Las dos corridas salieron iguales.
+         LIC PRIV 83/114 ofertas, marcas 100%, 31 críticos: todos son el nombre del proveedor cortado ("Drog
+         Centenar" por "Drog Centenario", "Drog del Litor"), no precios (clase de 1.33d). Faltas Ocasa 279/313,
+         marcas 89,6%, 34 faltantes y 17 columnas corridas (precio bajo otro proveedor): otra clase.
 - [ ] 1.33d Clase "encabezado de proveedores en celdas combinadas" (ejemplos: LIC PRIV 12-26, PEDIDO 2099
        Hoja2). Reúne 1.18 y 1.32b: la cantidad y el orden de las columnas de proveedor salen de la propia
        página u hoja.
