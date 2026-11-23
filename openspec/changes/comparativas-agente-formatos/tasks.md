@@ -868,6 +868,30 @@
          Centenar" por "Drog Centenario", "Drog del Litor"), no precios (clase de 1.33d). Faltas Ocasa 279/313,
          marcas 89,6%, 34 faltantes y 17 columnas corridas (precio bajo otro proveedor): otra clase.
        - Cerrada sin código (decisión del usuario, 2026-11-23).
+- [x] 1.33h Clase "palabra cortada por el borde de la celda" (ejemplos: LIC PRIV 12-26, COMPARA CP 30-26).
+       Diagnóstico (2026-11-23): los 31 críticos de LIC PRIV en 1.33c son "Drog Centenar" y "Drog del Litor";
+       el texto de la página tiene "Drog Centenario" y "Drog del Litoral" enteros (pdfplumber, p1 x 667-717 de
+       792): la extracción de tablas del parser deja solo las letras que caen dentro de la celda. Con
+       `find_tables()` por defecto la misma clase aparece en COMPARA CP 30-26 (44 palabras: `PRESENTACI` por
+       `PRESENTACION`, `DESAGO` por `DESAGOTE`) y en ningún otro PDF del set; en LIC PRIV el corte viene del
+       camino propio del parser. **Decisión del usuario: "Nueva clase 1.33h: palabra cortada por el borde"**:
+       completar la palabra con las letras que no caen en ninguna celda, sin duplicar texto de celdas vecinas;
+       1.33d queda para PEDIDO 2099.
+       - Hecho (worker; verificación independiente PASS): `parsers._colas_cortadas` y `_texto_con_colas`; los
+         caracteres fuera de toda tabla que siguen una palabra en el borde derecho (hueco <= `_COLA_TOL` = 1 pt) van
+         a su celda y su línea, y salen del texto libre; filas partidas, sub-tablas, continuaciones o cantidad de
+         líneas distinta: como antes. `_split_merged_rows` (`colas`, `usados`) y `_page_text_and_tables` (tablas
+         antes que el texto libre, mismo orden). Tests en
+         `tests/extraccion_agente/test_parsers_palabra_cortada.py` (10); `tests/extraccion_agente` 479 passed;
+         suite completa `tests/` 2833 passed (con 7 de los 10; los 3 últimos pasan aparte).
+         Diferencial del texto del parser (PDF del set de referencia): cambian LIC PRIV ("Drog Centenario", "Drog
+         del Litoral", sin las líneas "io"/"al"), COMPARA CP 30-26 (58 palabras completas: PRESENTACION, DESAGOTE,
+         C/U., 400; precios perdidos 0 y 0) y Medicamentos JUNIO 2026 (la URL del pie de Bionexo); el resto igual.
+         7 PDF de `tests/` y `data/`: iguales. Avisos del verificador (sin casos en el set): una marca a menos de
+         1 pt de un valor en el borde se pega (`$ 4.087,97(*)`); con letra de menos de 4 pt la palabra siguiente
+         puede pegarse.
+       - Medido con Gemini (gemini-3.8-flash, `linea_base/20261123-122614`): LIC PRIV 12-26 83/114 -> 113/114,
+         marcas 100%, críticos 31 -> 0; falta renglón 7 Drog Monumento (Abbott, 2132.14).
 - [ ] 1.33d Clase "encabezado de proveedores en celdas combinadas" (ejemplos: LIC PRIV 12-26, PEDIDO 2099
        Hoja2). Reúne 1.18 y 1.32b: la cantidad y el orden de las columnas de proveedor salen de la propia
        página u hoja.

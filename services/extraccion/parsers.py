@@ -1180,7 +1180,135 @@ def _rows_from_text_lines(page, cells: list) -> list[list] | None:
     return rows
 
 
-def _split_merged_rows(page, table, sueltos: dict | None = None) -> list[list]:
+# Max gap between two chars of a word cut by a table's right border (task 1.33h): the tail
+# chars chain while next.x0 - prev.x1 is at most this, and the first one continues the inside
+# char that ends at most this far before it (pt). A space between words is wider (~2.5 pt at 9 pt).
+_COLA_TOL = 1.0
+# Max |difference of top| for two chars to be on the same line of a cut word (pt).
+_COLA_MISMA_LINEA = 1.0
+# A cell line starts when a char's top is this far below the previous one (pdfplumber's y_tolerance).
+_COLA_SALTO_LINEA = 3.0
+
+
+def _colas_cortadas(page, table, bboxes: list, placed: dict) -> dict:
+    """Tails of the words cut by `table`'s right border, by cell (task 1.33h).
+
+    A word of the right-most column that runs past the table's right border
+    keeps in its cell only the chars whose center is inside it ("Drog
+    Centenar"); the rest ("io") is outside every table and would come out as
+    a stray free text line. The tail chars are the non-blank chars to the
+    right of the table (center x > `table.bbox[2]`, center y within its top
+    and bottom, outside every bbox of `bboxes`), grouped by line and chained
+    while the gap is at most `_COLA_TOL`. A chain is a tail only when its
+    first char continues a char `a` inside the table on the same line (gap
+    from `a`'s right edge between -0.5 and `_COLA_TOL`, the closest one).
+
+    The cell of `a` is the table cell holding it (`table.rows`, as
+    `Table.extract()` tests it) or, when none, the cell of `placed` (see
+    `_caracteres_sueltos`) whose bbox holds it; a tail without a cell is left
+    out. Returns {(row, col): [(a, tail_chars)]}.
+    """
+    x0, top, x1, bottom = table.bbox
+    adentro: list[dict] = []
+    afuera: list[dict] = []
+    for char in page.chars:
+        if not char["text"].strip():
+            continue
+        cx, cy = _char_center(char)
+        if not top <= cy <= bottom:
+            continue
+        if x0 <= cx <= x1:
+            adentro.append(char)
+        elif cx > x1 and not any(
+            b[0] <= cx <= b[2] and b[1] <= cy <= b[3] for b in bboxes
+        ):
+            afuera.append(char)
+    if not afuera:
+        return {}
+
+    lineas: list[list[dict]] = []
+    for char in sorted(afuera, key=lambda c: (c["top"], c["x0"])):
+        if lineas and abs(char["top"] - lineas[-1][0]["top"]) <= _COLA_MISMA_LINEA:
+            lineas[-1].append(char)
+        else:
+            lineas.append([char])
+    cadenas: list[list[dict]] = []
+    for linea in lineas:
+        linea.sort(key=lambda c: c["x0"])
+        cadenas.append([linea[0]])
+        for char in linea[1:]:
+            if char["x0"] - cadenas[-1][-1]["x1"] <= _COLA_TOL:
+                cadenas[-1].append(char)
+            else:
+                cadenas.append([char])
+
+    colas: dict = {}
+    for cadena in cadenas:
+        inicio = cadena[0]
+        previas = [
+            a for a in adentro
+            if abs(a["top"] - inicio["top"]) <= _COLA_MISMA_LINEA
+            and -0.5 <= inicio["x0"] - a["x1"] <= _COLA_TOL
+        ]
+        if not previas:
+            continue
+        a = min(previas, key=lambda c: abs(inicio["x0"] - c["x1"]))
+        celda = next(
+            (
+                (i, j)
+                for i, row in enumerate(table.rows)
+                for j, cell in enumerate(row.cells)
+                if cell is not None and _en_bbox_semiabierto(a, cell)
+            ),
+            None,
+        )
+        if celda is None:
+            cx, cy = _char_center(a)
+            celda = next(
+                (
+                    clave for clave, (_, b) in placed.items()
+                    if b[0] <= cx <= b[2] and b[1] <= cy <= b[3]
+                ),
+                None,
+            )
+        if celda is not None:
+            colas.setdefault(celda, []).append((a, cadena))
+    return colas
+
+
+def _texto_con_colas(page, texto: str, bbox, colas: list) -> str | None:
+    """`texto` of the cell `bbox` with each tail of `colas` appended to its line (task 1.33h).
+
+    The lines of the cell come from its non-blank chars (a new line when the
+    top jumps more than `_COLA_SALTO_LINEA`, as pdfplumber groups them); the
+    line of `a` picks the line of `texto` (split on "\\n") that gets the tail.
+    Returns None (tails not applied, fail safe) when the line counts differ,
+    `a` is not in the cell or not the last char of its line.
+    """
+    chars = sorted(
+        (c for c in page.chars if c["text"].strip() and _en_bbox_semiabierto(c, bbox)),
+        key=lambda c: (c["top"], c["x0"]),
+    )
+    lineas_chars: list[list[dict]] = []
+    for char in chars:
+        if lineas_chars and char["top"] - lineas_chars[-1][-1]["top"] <= _COLA_SALTO_LINEA:
+            lineas_chars[-1].append(char)
+        else:
+            lineas_chars.append([char])
+    lineas = texto.split("\n")
+    if len(lineas) != len(lineas_chars):
+        return None
+    for a, cadena in colas:
+        k = next((k for k, linea in enumerate(lineas_chars) if any(c is a for c in linea)), None)
+        if k is None or any(c["x1"] > a["x1"] for c in lineas_chars[k]):
+            return None
+        lineas[k] += "".join(c["text"] for c in cadena)
+    return "\n".join(lineas)
+
+
+def _split_merged_rows(
+    page, table, sueltos: dict | None = None, colas: dict | None = None, usados: list | None = None,
+) -> list[list]:
     """`table.extract()` with each row that holds several visual rows split.
 
     A table without lines between its rows comes out of pdfplumber as one row
@@ -1192,8 +1320,14 @@ def _split_merged_rows(page, table, sueltos: dict | None = None) -> list[list]:
     `sueltos` ({(row, col): (text, bbox)}, see `_caracteres_sueltos`) fills
     empty or missing cells with the chars pdfplumber left outside every cell;
     the bbox stands for the missing cell when the row is split.
+
+    `colas` ({(row, col): [(a, tail_chars)]}, see `_colas_cortadas`, task 1.33h)
+    completes the words cut by the table's right border, only in rows that are
+    not split (a split row re-reads its cells by bbox, its tails stay free
+    text); the tail chars applied are added to `usados`.
     """
     sueltos = sueltos or {}
+    colas = colas or {}
     result: list[list] = []
     for i, (row, table_row) in enumerate(zip(table.extract(), table.rows)):
         cells = table_row.cells
@@ -1209,8 +1343,18 @@ def _split_merged_rows(page, table, sueltos: dict | None = None) -> list[list]:
         split = _rows_from_text_lines(page, cells) if multiline >= 2 else None
         if split:
             result.extend(split)
-        else:
-            result.append(row)
+            continue
+        en_fila_colas = {col: lista for (fila, col), lista in colas.items() if fila == i}
+        for col, lista in en_fila_colas.items():
+            if col >= len(row) or row[col] is None or cells[col] is None:
+                continue
+            texto = _texto_con_colas(page, str(row[col]), cells[col], lista)
+            if texto is not None:
+                row = list(row)
+                row[col] = texto
+                if usados is not None:
+                    usados.extend(c for _, cadena in lista for c in cadena)
+        result.append(row)
     return result
 
 
@@ -1637,6 +1781,11 @@ def _page_text_and_tables(page, found_tables: list, continuacion: dict | None = 
     continuation of the previous page's sub-table becomes one table with the
     repeated header, at the region top, after the rest of a cell of the previous
     page as text; its words leave the free text. `found_tables` may then be empty.
+
+    Task 1.33h: a word cut by a table's right border gets back its tail (the
+    chars outside every table that continue it, see `_colas_cortadas`) in its
+    cell, and those chars leave the free text. Not done for the 1.33f header
+    tables; a page without cut words gives the same output as before.
     """
     tables = sorted(found_tables, key=lambda t: t.bbox[1])
     bboxes = [t.bbox for t in tables]
@@ -1671,10 +1820,35 @@ def _page_text_and_tables(page, found_tables: list, continuacion: dict | None = 
         cy = (obj["top"] + obj["bottom"]) / 2
         return not any(x0 <= cx <= x1 and top <= cy <= bottom for x0, top, x1, bottom in consumed)
 
+    # tables first: the tail chars they take back (task 1.33h) leave the free text
+    table_items: list[tuple[float, int, str]] = []
+    usados: list[dict] = []
+    for k, (table, (placed, rest)) in enumerate(zip(tables, _caracteres_sueltos(page, tables))):
+        if k in subtablas:
+            md = subtablas[k]
+        else:
+            colas = {
+                celda: [(a, cadena) for a, cadena in lista if all(free_text(c) for c in cadena)]
+                for celda, lista in _colas_cortadas(page, table, bboxes, placed).items()
+            }
+            colas = {celda: lista for celda, lista in colas.items() if lista}
+            merged = _merge_fragmented_rows(_split_merged_rows(page, table, placed, colas, usados))
+            md = _rows_to_markdown(_distribute_brands(merged)) if merged else ""
+        if md:
+            table_items.append((table.bbox[1], 1, md))
+        if rest:
+            texto = pdfplumber.utils.extract_text(rest, x_tolerance=_X_TOLERANCIA_TEXTO).strip()
+            if texto:
+                # kind 2: right after its table, before free text further down
+                table_items.append((table.bbox[1], 2, texto))
+    usados_ids = {id(char) for char in usados}
+
     # (top, kind, text): kind 0 = free text line, 1 = table; lines at the same
     # height as a table's top edge go before it.
     items: list[tuple[float, int, str]] = []
-    for line in page.filter(free_text).extract_text_lines():
+    for line in page.filter(
+        lambda obj: free_text(obj) and id(obj) not in usados_ids
+    ).extract_text_lines():
         text = line["text"].strip()
         if text:
             items.append((line["top"], 0, text))
@@ -1683,19 +1857,7 @@ def _page_text_and_tables(page, found_tables: list, continuacion: dict | None = 
         if continuacion["orphans"]:
             items.append((continuacion["top"], 0.5, continuacion["orphans"]))
         items.append((continuacion["top"], 1, _rows_to_markdown([continuacion["header"]] + continuacion["rows"])))
-    for k, (table, (placed, rest)) in enumerate(zip(tables, _caracteres_sueltos(page, tables))):
-        if k in subtablas:
-            md = subtablas[k]
-        else:
-            merged = _merge_fragmented_rows(_split_merged_rows(page, table, placed))
-            md = _rows_to_markdown(_distribute_brands(merged)) if merged else ""
-        if md:
-            items.append((table.bbox[1], 1, md))
-        if rest:
-            texto = pdfplumber.utils.extract_text(rest, x_tolerance=_X_TOLERANCIA_TEXTO).strip()
-            if texto:
-                # kind 2: right after its table, before free text further down
-                items.append((table.bbox[1], 2, texto))
+    items.extend(table_items)
     items.sort(key=lambda item: (item[0], item[1]))
 
     # consecutive free text lines form one paragraph; blocks are split by a blank line
