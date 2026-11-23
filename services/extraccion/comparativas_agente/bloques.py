@@ -11,7 +11,13 @@ Rules:
   or matches no row of the document, the cut falls back to item-number-like cells
   (_RE_NUMERO_ITEM, same idea as robot_comparativas._RE_NUMERO_RENGLON). The renglon cell of
   a table is its leftmost column where some row matches, so a quantity or price further right
-  never opens a renglon. Text lines open renglones only when no table row does (documents
+  never opens a renglon. A number that repeats in a column is not a renglon (task 1.33g, the
+  Embalaje "12" / "1" of Bionexo's offer sub-tables): a column where a table repeats a matching
+  value, other than in consecutive rows (provider rows repeating their renglon's number), is
+  never the renglon cell of any table of the document with the same header (a one-row sub-table
+  with "12" does not count either); a table where no column qualifies opens no renglones. Tables
+  without a header, or with a data row in its place, share one header for this. Each table is
+  checked on its own, so numbering restarting by section still opens renglones. Text lines open renglones only when no table row does (documents
   without tables): in a document with tables, text is titles and notes.
 - A renglon's key is the profile regex's first group when it has one ("Item: - (\\d+) -" keys
   "Item: - 12 - ..." as "12"), else the matched text as written.
@@ -180,7 +186,8 @@ def _parece_dato(celdas: list[str], activo: Optional[_Encabezado]) -> bool:
 
 
 def _sin_encabezado_falso(
-    tabla: _Tabla, inicio: _Inicio, en_texto: bool, activo: Optional[_Encabezado]
+    tabla: _Tabla, inicio: _Inicio, en_texto: bool, activo: Optional[_Encabezado],
+    descartadas: frozenset[int] = frozenset(),
 ) -> _Tabla:
     """On a continuation page pdfplumber's table has no header, so its first data row lands
     in the markdown header position. That row goes back to the data (its separator is
@@ -192,7 +199,7 @@ def _sin_encabezado_falso(
     como_dato = _Tabla(None, [fila, *tabla.filas])
     if _parece_dato(celdas, activo):
         return como_dato
-    if not en_texto and _corte(inicio, celdas, _columna_de_renglon(inicio, como_dato)):
+    if not en_texto and _corte(inicio, celdas, _columna_de_renglon(inicio, como_dato, descartadas)):
         return como_dato
     return tabla
 
@@ -257,20 +264,65 @@ def _inicio_en_linea(inicio: _Inicio, linea: str) -> Optional[str]:
     return inicio(limpia) if limpia else None
 
 
-def _columna_de_renglon(inicio: _Inicio, tabla: _Tabla) -> Optional[int]:
-    """Leftmost column where some row of the table matches."""
+def _columna_de_renglon(
+    inicio: _Inicio, tabla: _Tabla, descartadas: frozenset[int] = frozenset()
+) -> Optional[int]:
+    """Leftmost column, outside descartadas, where some row of the table matches."""
     filas = [_celdas(f) for f in tabla.filas]
     ancho = max((len(c) for c in filas), default=0)
     for columna in range(ancho):
-        if any(_corte(inicio, c, columna) for c in filas):
+        if columna not in descartadas and any(_corte(inicio, c, columna) for c in filas):
             return columna
     return None
+
+
+def _grupo_y_filas(tabla: _Tabla) -> tuple[Optional[tuple[str, ...]], list[list[str]]]:
+    """The header a table is counted under (None: no header, or a data row in its place, as
+    _sin_encabezado_falso reads it without an active header) and the rows counted."""
+    filas = [_celdas(f) for f in tabla.filas]
+    if tabla.encabezado is None:
+        return None, filas
+    celdas = _celdas(tabla.encabezado[0])
+    if _parece_dato(celdas, None):
+        return None, [celdas, *filas]
+    return _clave_encabezado(tabla.encabezado), filas
+
+
+def _columnas_repetidas(inicio: _Inicio, segmentos: list[str | _Tabla]) -> dict[int, frozenset[int]]:
+    """id of each table -> its columns that cannot be the renglon cell: a table with the same
+    header repeats a matching value there, other than in consecutive rows (module rules)."""
+    tablas = [s for s in segmentos if isinstance(s, _Tabla)]
+    por_grupo: dict[Optional[tuple[str, ...]], set[int]] = {}
+    grupos: list[Optional[tuple[str, ...]]] = []
+    for tabla in tablas:
+        grupo, filas = _grupo_y_filas(tabla)
+        grupos.append(grupo)
+        repetidas = por_grupo.setdefault(grupo, set())
+        ancho = max((len(c) for c in filas), default=0)
+        for columna in range(ancho):
+            vistas: set[str] = set()
+            anterior: Optional[str] = None
+            for celdas in filas:
+                corte = _corte(inicio, celdas, columna)
+                if corte is None:
+                    continue
+                clave = corte[1]
+                if clave != anterior and clave in vistas:
+                    repetidas.add(columna)
+                    break
+                vistas.add(clave)
+                anterior = clave
+    return {id(t): frozenset(por_grupo[g]) for t, g in zip(tablas, grupos)}
 
 
 def _hay_inicios(inicio: _Inicio, segmentos: list[str | _Tabla], en_texto: bool) -> bool:
     if en_texto:
         return any(isinstance(s, str) and _inicio_en_linea(inicio, s) for s in segmentos)
-    return any(isinstance(s, _Tabla) and _columna_de_renglon(inicio, s) is not None for s in segmentos)
+    descartadas = _columnas_repetidas(inicio, segmentos)
+    return any(
+        isinstance(s, _Tabla) and _columna_de_renglon(inicio, s, descartadas[id(s)]) is not None
+        for s in segmentos
+    )
 
 
 def _elegir_inicio(patron: str, segmentos: list[str | _Tabla]) -> tuple[_Inicio, bool]:
@@ -297,7 +349,9 @@ def _elegir_inicio(patron: str, segmentos: list[str | _Tabla]) -> tuple[_Inicio,
 
 def _recorrer(fragmentos: list[Fragmento], perfil: PerfilEstructura) -> list[_Seccion]:
     por_fragmento = [(f, _segmentos(f.texto)) for f in fragmentos]
-    inicio, en_texto = _elegir_inicio(perfil.patron_renglon, [s for _, segs in por_fragmento for s in segs])
+    todos = [s for _, segs in por_fragmento for s in segs]
+    inicio, en_texto = _elegir_inicio(perfil.patron_renglon, todos)
+    repetidas = {} if en_texto else _columnas_repetidas(inicio, todos)
 
     secciones: list[_Seccion] = []
     actual: Optional[_Renglon] = None
@@ -335,8 +389,9 @@ def _recorrer(fragmentos: list[Fragmento], perfil: PerfilEstructura) -> list[_Se
                 else:
                     agregar([segmento], paginas)
                 continue
-            segmento = _sin_encabezado_falso(segmento, inicio, en_texto, encabezado)
-            columna = None if en_texto else _columna_de_renglon(inicio, segmento)
+            descartadas = repetidas.get(id(segmento), frozenset())
+            segmento = _sin_encabezado_falso(segmento, inicio, en_texto, encabezado, descartadas)
+            columna = None if en_texto else _columna_de_renglon(inicio, segmento, descartadas)
             if segmento.encabezado is not None and not _repite_encabezado(segmento.encabezado, encabezado):
                 if columna is not None:
                     encabezado = segmento.encabezado

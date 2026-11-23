@@ -805,6 +805,29 @@
            Proveedor (filas de 6 celdas, los nombres quedan como texto suelto); en Descartables página 29
            (renglón 59) parte de las filas queda como texto.
          - Hasta corregir esto, 1.33f empeora la etapa en estos dos documentos.
+- [ ] 1.33g Clase "número de otra columna tomado como renglón" (ejemplos: Descartables y Medicamentos JUNIO
+       después de 1.33f, columna Embalaje "12", "1"). **Decisión del usuario: "Un número que se repite en la
+       columna no es renglón"**. La columna de renglón se elige entre las columnas cuyos valores que
+       coinciden con `patron_renglon` no se repiten; los valores se cuentan en todas las tablas del documento
+       con el mismo encabezado (así una sub-tabla de una sola fila con Embalaje "12" tampoco cuenta, porque
+       en las otras sub-tablas con ese encabezado el "12" se repite). Si ninguna columna cumple, la tabla no
+       abre renglones.
+       - Hecho (sin Gemini), con un ajuste: la repetición se cuenta dentro de cada tabla (sin contar filas
+         seguidas con el mismo número, que son proveedores del mismo renglón) y la columna excluida vale para
+         todas las tablas del documento con ese encabezado. Contar en todas las tablas juntas rompía la
+         numeración que vuelve a empezar por sección (`test_numbering_restarting_by_section_is_kept_as_written`).
+         Las tablas sin encabezado cuentan juntas. `bloques._columnas_repetidas`, `_grupo_y_filas`,
+         `_columna_de_renglon`, `_hay_inicios`, `_recorrer`; tests en
+         `tests/extraccion_agente/test_bloques_columna_renglon.py` (7); suites: 820 passed.
+       - Diferencial del corte (bloques de antes contra el nuevo, patrones `^\d+$`, `^\d{1,3}$` y descripción,
+         sobre los 25 archivos de referencia): cambian los dos Bionexo; ANULA Y REEMPLAZA pierde un renglón
+         falso ('60', de la columna Cant); Faltas Ocasa, solo con el patrón de descripción, pierde 120
+         renglones falsos de los encabezados de página; los otros 21 iguales. Con el parser de antes los
+         Bionexo salen iguales que antes.
+       - Inicios de renglón y filas de oferta huérfanas al principio de un bloque, parser nuevo: JUNIO 671 ->
+         306 (huérfanas 43 -> 5), Descartables 603 -> 195 (44 -> 2). Quedan: JUNIO '1'/'12' de la sub-tabla
+         de la página 3 que pierde la columna Proveedor (defecto de 1.33f); Descartables números únicos de
+         Comentario ('7300', '2009', ...).
 - [ ] 1.33c Clase "números con espacios internos" (`$ 4 .087,97`; ejemplos: OCTUBRE, LIC PRIV 12-26, Faltas
        Ocasa). Primero medir con Gemini si los lee bien en LIC PRIV y Faltas Ocasa; si no, normalizar solo
        los números que siguen a `$` (sacar todos los espacios entre dígitos rompe "8000 8000" en IPre).
