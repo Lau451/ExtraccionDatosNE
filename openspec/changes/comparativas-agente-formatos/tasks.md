@@ -788,7 +788,23 @@
          antes de 1.33f en los 14 PDFs: siguen cambiando solo Descartables (filas de tabla 1103 -> 2744) y
          JUNIO (1959 -> 3727); los otros 12 iguales y 0 precios perdidos. Filas armadas contra el esperado
          (emparejadas por proveedor y precio, sin Gemini): JUNIO 1516 de 1645 con marca contenida en 1479;
-         Descartables 1526 de 1666 con marca en 1389 (solo a: 1336/1291 y 1185/1075). Falta medir con Gemini.
+         Descartables 1526 de 1666 con marca en 1389 (solo a: 1336/1291 y 1185/1075).
+       - Medición con Gemini, dos corridas iguales (`20261122-213617` y `-214654`, medición v3) contra
+         `20261121-205642` / `-210647`:
+         - Ruido de marca entre las dos corridas: Descartables 88 -> 8 de 1592; JUNIO 73 -> 3 de 1609.
+         - Pero bajan las ofertas: Descartables 1661 / 1659 -> 1590 / 1590 de 1666 (marcas 1564 / 1563);
+           JUNIO 1642 / 1643 -> 1591 / 1589 de 1645 (marcas 1581 / 1578), errores críticos 2 -> 18 / 20.
+         - Causa (diagnóstico determinista, sin Gemini): `bloques._columna_de_renglon` toma la columna más a la
+           izquierda donde alguna fila coincide con `patron_renglon`; en la sub-tabla armada es Embalaje ("12",
+           "1"). Aparecen renglones falsos (JUNIO 304 -> 652 inicios), el encabezado de la sub-tabla pasa a ser
+           el activo y los cortes de bloque caen entre la fila del renglón y sus ofertas: las ofertas que
+           quedan al principio del bloque siguiente no tienen renglón. Coincide exacto con los renglones que
+           pierden ofertas (JUNIO 3, 5, 36, 108, 186, 225; Descartables 2, 59, 82, 111). Las 12 ofertas del
+           renglón 5 de JUNIO salen en el 6 y CO-3 marca `alt` las propias del 6.
+         - Defecto secundario del parser: en JUNIO página 3 (renglón 3) la sub-tabla armada pierde la columna
+           Proveedor (filas de 6 celdas, los nombres quedan como texto suelto); en Descartables página 29
+           (renglón 59) parte de las filas queda como texto.
+         - Hasta corregir esto, 1.33f empeora la etapa en estos dos documentos.
 - [ ] 1.33c Clase "números con espacios internos" (`$ 4 .087,97`; ejemplos: OCTUBRE, LIC PRIV 12-26, Faltas
        Ocasa). Primero medir con Gemini si los lee bien en LIC PRIV y Faltas Ocasa; si no, normalizar solo
        los números que siguen a `$` (sacar todos los espacios entre dígitos rompe "8000 8000" en IPre).
