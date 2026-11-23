@@ -15,9 +15,12 @@ Rules:
   Embalaje "12" / "1" of Bionexo's offer sub-tables): a column where a table repeats a matching
   value, other than in consecutive rows (provider rows repeating their renglon's number), is
   never the renglon cell of any table of the document with the same header (a one-row sub-table
-  with "12" does not count either); a table where no column qualifies opens no renglones. Tables
-  without a header, or with a data row in its place, share one header for this. Each table is
-  checked on its own, so numbering restarting by section still opens renglones. Text lines open renglones only when no table row does (documents
+  with "12" does not count either); a table where no column qualifies opens no renglones. A table
+  without a header, or with a data row in its place, is checked on its own (no shared header).
+  Each table is checked on its own, so numbering restarting by section still opens renglones,
+  and inside one table numbering that restarts in order ("1, 2, SECCION B, 1, 2": purely numeric,
+  each run of two or more values counting up by one from the first run's start) is not a
+  repetition; "12, 1, 12", "1, 12, 1" and "1, 2, 1" are. Text lines open renglones only when no table row does (documents
   without tables): in a document with tables, text is titles and notes.
 - A renglon's key is the profile regex's first group when it has one ("Item: - (\\d+) -" keys
   "Item: - 12 - ..." as "12"), else the matched text as written.
@@ -288,30 +291,49 @@ def _grupo_y_filas(tabla: _Tabla) -> tuple[Optional[tuple[str, ...]], list[list[
     return _clave_encabezado(tabla.encabezado), filas
 
 
+def _reinicia_en_orden(claves: list[str]) -> bool:
+    """The values (consecutive equal ones already merged) are numbering that restarts in order
+    ("1, 2, 1, 2", "1, 2, 3, 1, 2"): all purely numeric, every run starts at the first run's
+    start, counts up by one and has at least two values. "12, 1, 12", "1, 12, 1" and "1, 2, 1"
+    (a quantity column) do not."""
+    if not all(c.isdecimal() for c in claves):
+        return False
+    numeros = [int(c) for c in claves]
+    corridas: list[list[int]] = []
+    for numero in numeros:
+        if corridas and numero == corridas[-1][-1] + 1:
+            corridas[-1].append(numero)
+        elif numero == numeros[0]:
+            corridas.append([numero])
+        else:
+            return False
+    return all(len(c) >= 2 for c in corridas)
+
+
+def _repite(inicio: _Inicio, filas: list[list[str]], columna: int) -> bool:
+    """The table repeats a matching value in the column, other than in consecutive rows and
+    other than numbering that restarts in order (module rules)."""
+    claves: list[str] = []
+    for celdas in filas:
+        corte = _corte(inicio, celdas, columna)
+        if corte is not None and (not claves or claves[-1] != corte[1]):
+            claves.append(corte[1])
+    return len(set(claves)) < len(claves) and not _reinicia_en_orden(claves)
+
+
 def _columnas_repetidas(inicio: _Inicio, segmentos: list[str | _Tabla]) -> dict[int, frozenset[int]]:
     """id of each table -> its columns that cannot be the renglon cell: a table with the same
-    header repeats a matching value there, other than in consecutive rows (module rules)."""
+    header repeats a matching value there (_repite). A table without a header is its own group."""
     tablas = [s for s in segmentos if isinstance(s, _Tabla)]
-    por_grupo: dict[Optional[tuple[str, ...]], set[int]] = {}
-    grupos: list[Optional[tuple[str, ...]]] = []
+    por_grupo: dict[object, set[int]] = {}
+    grupos: list[object] = []
     for tabla in tablas:
         grupo, filas = _grupo_y_filas(tabla)
-        grupos.append(grupo)
-        repetidas = por_grupo.setdefault(grupo, set())
+        clave_grupo: object = grupo if grupo is not None else id(tabla)
+        grupos.append(clave_grupo)
+        repetidas = por_grupo.setdefault(clave_grupo, set())
         ancho = max((len(c) for c in filas), default=0)
-        for columna in range(ancho):
-            vistas: set[str] = set()
-            anterior: Optional[str] = None
-            for celdas in filas:
-                corte = _corte(inicio, celdas, columna)
-                if corte is None:
-                    continue
-                clave = corte[1]
-                if clave != anterior and clave in vistas:
-                    repetidas.add(columna)
-                    break
-                vistas.add(clave)
-                anterior = clave
+        repetidas.update(c for c in range(ancho) if _repite(inicio, filas, c))
     return {id(t): frozenset(por_grupo[g]) for t, g in zip(tablas, grupos)}
 
 

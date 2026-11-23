@@ -828,6 +828,22 @@
          306 (huérfanas 43 -> 5), Descartables 603 -> 195 (44 -> 2). Quedan: JUNIO '1'/'12' de la sub-tabla
          de la página 3 que pierde la columna Proveedor (defecto de 1.33f); Descartables números únicos de
          Comentario ('7300', '2009', ...).
+       - Verificación independiente: FAIL por dos casos sintéticos que pierden renglones reales: (P3) tablas sin
+         encabezado que se contagian la exclusión (un anexo "1, 2, 1" hace perder los renglones 3 y 4 de una
+         página de continuación) y (P1) una sola tabla cuya numeración vuelve a empezar ("1, 2, SECCIÓN B, 1,
+         2") ya no abre renglones. **Decisión del usuario sobre P1: "Sí, si vuelven a empezar en orden (1,
+         2... 1, 2)"**: una repetición que reinicia la secuencia desde 1 no cuenta como repetición; Embalaje
+         "12, 1, 12" se sigue descartando. P3 (decisión técnica): cada tabla sin encabezado se mira sola, sin
+         grupo; vuelven los 120 renglones falsos de los encabezados de página de Ocasa, como antes de 1.33g.
+         Queda como aviso (igual que antes de 1.33g): Embalaje con repeticiones solo en filas seguidas no se
+         distingue de proveedores que repiten el número de su renglón.
+       - Hecho P1 y P3 (`bloques._reinicia_en_orden`, `_repite`, `_columnas_repetidas`): reinicio en orden =
+         valores numéricos, cada tramo sube de a 1, empieza en el mismo valor que el primero y tiene al menos
+         dos valores ("1, 2, 1" sigue contando como repetido, lo piden dos tests anteriores; "1, 2, SECCIÓN B,
+         1" también). Cada tabla sin encabezado (o con una fila de datos en su lugar) se mira sola; esto
+         reemplaza el "cuentan juntas" de arriba. 4 tests más (11); suites: 824 passed. Diferencial contra
+         antes de 1.33g: cambian los dos Bionexo (inicios JUNIO 671 -> 306, Descartables 603 -> 195) y ANULA
+         (solo el '60' falso); Faltas Ocasa y los otros 21 iguales.
 - [ ] 1.33c Clase "números con espacios internos" (`$ 4 .087,97`; ejemplos: OCTUBRE, LIC PRIV 12-26, Faltas
        Ocasa). Primero medir con Gemini si los lee bien en LIC PRIV y Faltas Ocasa; si no, normalizar solo
        los números que siguen a `$` (sacar todos los espacios entre dígitos rompe "8000 8000" en IPre).

@@ -150,3 +150,51 @@ def test_unique_renglon_column_that_is_not_the_first_still_cuts():
     bloques = cortar_en_bloques([_pagina(1, tabla)], _perfil("proveedores_en_columnas"), max_ofertas_por_bloque=1)
 
     assert _renglones(bloques) == [("1", "1"), ("2", "2")]
+
+
+# ---------------------------------------------------------------------------
+# Numbering restarting in order, headerless tables (task 1.33g, independent verification)
+# ---------------------------------------------------------------------------
+
+
+def test_numbering_restarting_in_order_inside_one_table_still_opens_renglones():
+    tabla = _tabla(["Renglon", "Descripcion", "Precio"], ["1", "Gasa", "10,00"], ["2", "Venda", "5,00"],
+                   ["SECCION B", "", ""], ["1", "Algodon", "3,00"], ["2", "Cinta", "4,00"])
+    bloques = cortar_en_bloques([_pagina(1, tabla)], _perfil(), max_ofertas_por_bloque=1)
+
+    assert _renglones(bloques) == [("1", "1"), ("2", "2"), ("1", "1"), ("2", "2")]
+    assert "Algodon" in bloques[2].texto and "Cinta" in bloques[3].texto
+
+
+def test_numbering_restarting_after_three_still_opens_renglones():
+    tabla = _tabla(["Renglon", "Descripcion", "Precio"], ["1", "Gasa", "10,00"], ["2", "Venda", "5,00"],
+                   ["3", "Pinza", "8,00"], ["1", "Algodon", "3,00"], ["2", "Cinta", "4,00"])
+    bloques = cortar_en_bloques([_pagina(1, tabla)], _perfil(), max_ofertas_por_bloque=1)
+
+    assert _renglones(bloques) == [("1", "1"), ("2", "2"), ("3", "3"), ("1", "1"), ("2", "2")]
+
+
+def test_numbers_that_do_not_restart_in_order_are_still_repeated():
+    for valores in (("12", "1", "12"), ("1", "12", "1")):
+        tabla = _tabla(["Embalaje", "Descripcion", "Precio"],
+                       *[[v, f"Producto {i}", "1,00"] for i, v in enumerate(valores)])
+        bloques = cortar_en_bloques([_pagina(1, "Titulo\n" + tabla)], _perfil())
+
+        assert len(bloques) == 1, valores
+        assert bloques[0].renglon_desde is None, valores
+        assert "Producto 2" in bloques[0].texto
+
+
+def test_headerless_tables_do_not_share_the_repeated_column():
+    encabezado = ["Renglon", "Descripcion", "ALFA"]
+    pagina1 = _tabla(encabezado, ["1", "Paracetamol", "10,00"], ["2", "Ibuprofeno", "5,00"])
+    continuacion = "\n".join([_fila("3", "Amoxicilina", "7,00"), _fila("4", "Cefalexina", "8,00")])
+    anexo = "\n".join([_fila("1", "Nota uno", "x"), _fila("2", "Nota dos", "y"), _fila("1", "Nota tres", "z")])
+    pagina2 = continuacion + "\n\nANEXO I\n\n" + anexo
+    bloques = cortar_en_bloques([_pagina(1, pagina1), _pagina(2, pagina2)], _perfil("proveedores_en_columnas"),
+                                max_ofertas_por_bloque=1)
+
+    renglones = _renglones(bloques)
+    assert ("3", "3") in renglones and ("4", "4") in renglones
+    textos = {b.renglon_desde: b.texto for b in bloques}
+    assert "Amoxicilina" in textos["3"] and "Cefalexina" in textos["4"]
