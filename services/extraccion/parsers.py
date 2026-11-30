@@ -2078,9 +2078,35 @@ def _parse_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
                 logger.warning("Failed to clean up chunk %s: %s", temp_file.name, cleanup_exc)
 
 
+def _fila_compacta(linea: str) -> str:
+    """'|  a     |      | b |' -> '| a | | b |': only the padding around each cell goes."""
+    celdas = [celda.strip() for celda in linea.strip()[1:-1].split("|")]
+    return "|" + "|".join(f" {c} " if c else " " for c in celdas) + "|"
+
+
+def _tabla_de_hoja(df: pd.DataFrame) -> str:
+    """A sheet's Markdown for the agent (task 1.30, 34-26): the cells exactly as `to_markdown`
+    writes them for `_parse_excel` / `_parse_ods`, without pandas' column numbers
+    `| 0 | 1 | ... |` as header (a blank header row stays, so the text is still a Markdown
+    table and the analyzer's signals do not change) and without the padding (pandas pads every
+    cell to the widest one of its column). Every cell keeps its column: an empty one is '| |'.
+    Lines that are not whole rows (a cell with a line break) are kept as written."""
+    lineas = df.fillna("").to_markdown(index=False).split("\n")
+    ancho = df.shape[1]
+    numeros = [str(i) for i in range(ancho)]
+    if [c.strip() for c in lineas[0].strip()[1:-1].split("|")] != numeros:
+        return "\n".join(lineas)
+    filas = [
+        _fila_compacta(linea) if len(linea.strip()) > 1 and linea.strip()[0] == linea.strip()[-1] == "|" else linea
+        for linea in lineas[2:]
+    ]
+    return "\n".join(["|" + " |" * ancho, "|" + "---|" * ancho, *filas])
+
+
 def _parse_spreadsheet_fragmentos(filepath: Path) -> list[Fragmento]:
-    """One fragment per sheet, in workbook order, with the same Markdown as
-    `_parse_excel` / `_parse_ods` and the sheet name as provenance.
+    """One fragment per sheet, in workbook order, with the cells of
+    `_parse_excel` / `_parse_ods` (as `_tabla_de_hoja` writes them) and the sheet name
+    as provenance.
 
     Hidden sheets are included (a workbook may hide the first sheet and keep
     the prices in the next one). Empty sheets are skipped. Hidden, grouped
@@ -2099,7 +2125,7 @@ def _parse_spreadsheet_fragmentos(filepath: Path) -> list[Fragmento]:
                 logger.info("Parsed spreadsheet: %s sheet=%s (empty)", filepath.name, hoja)
                 continue
 
-            markdown = df.fillna("").to_markdown(index=False)
+            markdown = _tabla_de_hoja(df)
             logger.info(
                 "Parsed spreadsheet: %s sheet=%s (%d rows, %d columns)",
                 filepath.name, hoja, df.shape[0], df.shape[1],

@@ -545,6 +545,22 @@
            (cuidar el tope de 4000 caracteres: cada fila mide unos 953); (2) en el parser, escribir la planilla
            sin ese encabezado falso y con el relleno colapsado; (3) una línea determinística por bloque que
            diga qué columna es de qué proveedor y cuáles son 5%.
+       - Hecho, opciones 1 y 2 juntas (decisión del usuario: "Opciones 1 y 2 juntas"; sin medir con Gemini por
+         el tope de gasto mensual):
+         - Parser (`_parse_spreadsheet_fragmentos`, `_tabla_de_hoja`): cada hoja sale con encabezado en blanco
+           y sin relleno; cada celda, vacías incluidas, queda en su columna. `parse_document` y
+           `parse_document_orden_compra` no cambian.
+         - `bloques`, solo en planillas: un encabezado 0..n-1 o en blanco cuenta como ausente y nunca abre el
+           renglón "0". Las filas antes del primer renglón van en el `contexto` de todos los bloques de la hoja
+           (si no entran, por prioridad: fila de nombres de proveedor, títulos de columna, el resto) y
+           también abren el `texto` del primer bloque, porque pueden ser datos (c1449: la fila ALPRAZOLAM).
+           PDF y HTML igual que antes.
+         - Verificación independiente: un bloqueo (con ese perfil, las ofertas de c1449 quedaban solo en el
+           contexto), corregido. Comparación sin Gemini contra HEAD en los 26 documentos: PDF y HTML idénticos;
+           en las 10 planillas solo salen del `texto` los encabezados 0..n-1; señales y huella iguales; 34-26
+           repite la fila de nombres en los 4 bloques. El texto de las planillas baja de 3.059.131 a 620.566
+           caracteres (-80%) y los bloques de 54 a 39.
+         - Falta: medir con Gemini 34-26 y el resto del set cuando se suba el tope.
 - [x] 1.32 PEDIDO 2099 da 0/467 sin ser un problema del parser. La Hoja2 (la comparativa, 92 filas, decisión
        1.28: solo Hoja2) no tiene nombres de proveedor (encabezados en blanco), por eso el esperado usa
        "Proveedor N". La Hoja1 es otra planilla (17 ítems; 0 de 86 celdas coinciden con la Hoja2 por número de

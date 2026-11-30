@@ -284,13 +284,23 @@ class TestPdfEscaneado:
 
 
 class TestOtrosFormatos:
-    def test_excel_un_fragmento_por_hoja_y_la_primera_igual_que_parse_document(self, tmp_path):
+    def test_excel_un_fragmento_por_hoja_sin_encabezado_numerado_ni_relleno(self, tmp_path):
+        """Tarea 1.30 (34-26): las mismas celdas que `parse_document`, sin el encabezado falso
+        `| 0 | 1 | ... |` de pandas (queda un encabezado en blanco) y sin el relleno de espacios;
+        la celda vacía sigue en su lugar."""
         xlsx = tmp_path / "comparativa.xlsx"
         generar_xlsx(xlsx)
 
         fragmentos = parse_document_fragmentos(xlsx)
 
-        assert fragmentos[0] == Fragmento(paginas=None, hoja="Comparativa", texto=parse_document(xlsx))
+        assert fragmentos[0] == Fragmento(paginas=None, hoja="Comparativa", texto=(
+            "| | | | |\n"
+            "|---|---|---|---|\n"
+            "| Renglon | Descripcion | ALFA | BETA |\n"
+            "| 1 | PARACETAMOL 500MG | 100.5 | |\n"
+            "| 2 | IBUPROFENO 400MG | | 210 |"
+        ))
+        assert _filas(fragmentos[0].texto) == _filas(parse_document(xlsx))
         assert [f.hoja for f in fragmentos] == ["Comparativa", "Notas"]
         assert _filas(fragmentos[1].texto) == [["no se lee hoy"]]
 
@@ -306,7 +316,13 @@ class TestOtrosFormatos:
 
         fragmentos = parse_document_fragmentos(ods)
 
-        assert fragmentos[0] == Fragmento(paginas=None, hoja="Precios", texto=parse_document(ods))
+        assert fragmentos[0] == Fragmento(paginas=None, hoja="Precios", texto=(
+            "| | |\n"
+            "|---|---|\n"
+            "| Renglon | ALFA |\n"
+            "| 1 | 100 |"
+        ))
+        assert _filas(fragmentos[0].texto) == _filas(parse_document(ods))
         assert [f.hoja for f in fragmentos] == ["Precios", "Notas"]
         assert _filas(fragmentos[1].texto) == [["otra"]]
 

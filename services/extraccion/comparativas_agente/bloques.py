@@ -39,6 +39,25 @@ Rules:
   in texto. A header row that is really data (pdfplumber's continuation pages have no header,
   so their first row lands there) goes back to the rows and the table continues. Text before the first
   renglon of a sheet also goes in contexto. Text-only content is never dropped.
+- In an Excel sheet (a fragment with hoja; PDF and HTML pages keep them as before), a markdown
+  header made only of the column numbers 0..n-1 (two or more columns: pandas' header
+  of a sheet read with header=None, in text stored before task 1.30) or only of blank cells (the
+  parser's spreadsheet text since task 1.30) is absent: it and its separator are dropped, never
+  data, never a renglon (34-26: renglon "0" swallowed the numbering, the provider names and the
+  section title, so only the first block saw which columns were which provider). The sheet's
+  rows before its first renglon are then its preamble and go in the contexto of every block.
+- contexto keeps the active header and the "Proveedores:" line whole; the preamble gets the
+  rest of MAX_CARACTERES_CONTEXTO. A preamble that does not fit is cut keeping its start and
+  its end, unless that cut breaks a row naming providers of the list (two or more, or the only
+  one): then whole lines are kept by priority, in document order with "[...]" where lines were
+  left out: first the rows naming providers, then table rows that look like column titles
+  (two or more filled cells, fewer than half with digits), then the rest (numbering rows,
+  one-cell section titles, text), each group from the top while it fits.
+- No row of a sheet is lost: a sheet's preamble always also opens the texto of its first block,
+  before the first renglon (before task 1.30 renglon "0" kept it there; c1449 with "^\\d+$"
+  opens its first renglon at a price of its second product row, so the first product's offers
+  are preamble), besides being repeated in the contexto of every block. A PDF's preamble is
+  only contexto, as before.
 - Blocks are sized by expected offers (max_ofertas_por_bloque) and by the characters of their
   texto (max_caracteres_por_bloque, task 1.24), never mix Excel sheets nor tables with different
   headers, and a renglon larger than either limit is a block on its own (splitting it on
@@ -145,15 +164,24 @@ def _es_separador(linea: str) -> bool:
     return all(_SEPARADOR.match(c.replace(" ", "")) for c in _celdas(linea))
 
 
-def _segmentos(texto: str) -> list[str | _Tabla]:
-    """Text lines and tables (consecutive '|...|' lines) of a fragment, in order."""
+def _encabezado_ausente(celdas: list[str]) -> bool:
+    """A header row that is no header: blank, or pandas' column numbers 0..n-1 (module rules)."""
+    numeros = [str(i) for i in range(len(celdas))]
+    return not any(celdas) or (len(celdas) >= 2 and celdas == numeros)
+
+
+def _segmentos(texto: str, hoja: bool = False) -> list[str | _Tabla]:
+    """Text lines and tables (consecutive '|...|' lines) of a fragment, in order. In a sheet
+    (hoja) a header that is no header (_encabezado_ausente) is dropped."""
     segmentos: list[str | _Tabla] = []
     actual: list[str] = []
 
     def cerrar() -> None:
         if not actual:
             return
-        if len(actual) > 1 and _es_separador(actual[1]):
+        if hoja and len(actual) > 1 and _es_separador(actual[1]) and _encabezado_ausente(_celdas(actual[0])):
+            segmentos.append(_Tabla(None, actual[2:]))
+        elif len(actual) > 1 and _es_separador(actual[1]):
             segmentos.append(_Tabla((actual[0], actual[1]), actual[2:]))
         else:
             segmentos.append(_Tabla(None, list(actual)))
@@ -380,7 +408,7 @@ def _elegir_inicio(patron: str, segmentos: list[str | _Tabla]) -> tuple[_Inicio,
 
 
 def _recorrer(fragmentos: list[Fragmento], perfil: PerfilEstructura) -> list[_Seccion]:
-    por_fragmento = [(f, _segmentos(f.texto)) for f in fragmentos]
+    por_fragmento = [(f, _segmentos(f.texto, f.hoja is not None)) for f in fragmentos]
     todos = [s for _, segs in por_fragmento for s in segs]
     inicio, en_texto = _elegir_inicio(perfil.patron_renglon, todos)
     repetidas = {} if en_texto else _columnas_repetidas(inicio, todos)
@@ -484,14 +512,76 @@ def _recortar(texto: str, limite: int) -> str:
     return texto[:cabeza] + _OMITIDO + texto[len(texto) - (conservar - cabeza):]
 
 
-def _contexto(preambulo: list[str], encabezado: Optional[_Encabezado], perfil: PerfilEstructura) -> str:
+def _nombra_proveedores(linea: str, claves: list[str]) -> bool:
+    """The line names two or more providers of the list (the only one, for a one-name list)."""
+    from .extractor import _clave_proveedor  # noqa: PLC0415 - extractor imports this module
+
+    texto = f" {_clave_proveedor(linea)} "
+    return sum(1 for clave in claves if f" {clave} " in texto) >= min(2, len(claves))
+
+
+def _prioridad(linea: str, claves: list[str]) -> int:
+    """0: a row naming providers; 1: a table row that looks like column titles; 2: the rest."""
+    if _es_fila(linea) and _nombra_proveedores(linea, claves):
+        return 0
+    if _es_fila(linea):
+        llenas = [c for c in _celdas(linea) if c]
+        if len(llenas) >= 2 and sum(1 for c in llenas if any(ch.isdigit() for ch in c)) * 2 < len(llenas):
+            return 1
+    return 2
+
+
+def _por_prioridad(lineas: list[str], disponible: int, claves: list[str]) -> str:
+    """Whole lines by priority (module rules), in document order, "[...]" for each gap."""
+    def unir(elegidas: set[int]) -> str:
+        partes: list[str] = []
+        for i, linea in enumerate(lineas):
+            if i in elegidas:
+                partes.append(linea)
+            elif not partes or partes[-1] != "[...]":
+                partes.append("[...]")
+        return "\n".join(partes)
+
+    elegidas: set[int] = set()
+    for i in sorted(range(len(lineas)), key=lambda i: (_prioridad(lineas[i], claves), i)):
+        if len(unir(elegidas | {i})) <= disponible:
+            elegidas.add(i)
+    return unir(elegidas)
+
+
+def _texto_de_preambulo(preambulo: list[str], disponible: int, perfil: PerfilEstructura) -> str:
+    texto = "\n".join(preambulo)
+    recortado = _recortar(texto, disponible)
+    if recortado == texto:
+        return texto
+    from .extractor import _clave_proveedor  # noqa: PLC0415 - extractor imports this module
+
+    claves = [c for c in (_clave_proveedor(p) for p in perfil.proveedores) if c]
+    nombres = [linea for linea in preambulo if claves and _es_fila(linea) and _nombra_proveedores(linea, claves)]
+    if all(linea in recortado for linea in nombres):
+        return recortado
+    elegido = _por_prioridad(preambulo, disponible, claves)
+    return elegido if any(linea in elegido for linea in nombres) else recortado
+
+
+def _fijas(encabezado: Optional[_Encabezado], perfil: PerfilEstructura) -> list[str]:
     fijas = []
     if encabezado is not None:
         fijas.append("\n".join(encabezado))
     if perfil.proveedores:
         fijas.append("Proveedores: " + "; ".join(perfil.proveedores))
-    disponible = MAX_CARACTERES_CONTEXTO - sum(len(p) + 2 for p in fijas)
-    previo = _recortar("\n".join(preambulo), disponible) if preambulo and disponible > 0 else ""
+    return fijas
+
+
+def _disponible(fijas: list[str]) -> int:
+    """Characters of contexto left for the preamble."""
+    return MAX_CARACTERES_CONTEXTO - sum(len(p) + 2 for p in fijas)
+
+
+def _contexto(preambulo: list[str], encabezado: Optional[_Encabezado], perfil: PerfilEstructura) -> str:
+    fijas = _fijas(encabezado, perfil)
+    disponible = _disponible(fijas)
+    previo = _texto_de_preambulo(preambulo, disponible, perfil) if preambulo and disponible > 0 else ""
     return "\n\n".join(p for p in [previo, *fijas] if p)[:MAX_CARACTERES_CONTEXTO]
 
 
@@ -595,7 +685,12 @@ def cortar_en_bloques(
     bloques: list[Bloque] = []
     propios = _proveedores_por_hoja(fragmentos, perfil)
 
+    contextos: dict[object, str] = {}   # per sheet and header: the preamble is cut once
+
     def emitir(grupo: list[_Renglon], seccion: _Seccion) -> None:
+        clave = (id(seccion), _clave_encabezado(grupo[0].encabezado))
+        if clave not in contextos:
+            contextos[clave] = _contexto(seccion.preambulo, grupo[0].encabezado, perfil_hoja)
         bloques.append(Bloque(
             indice=len(bloques),
             paginas=_rango([p for r in grupo for p in r.paginas]),
@@ -603,7 +698,7 @@ def cortar_en_bloques(
             renglon_desde=grupo[0].clave,
             renglon_hasta=grupo[-1].clave,
             texto="\n".join(linea for r in grupo for linea in r.lineas),
-            contexto=_contexto(seccion.preambulo, grupo[0].encabezado, perfil_hoja),
+            contexto=contextos[clave],
             proveedores=propios.get(seccion.hoja),
         ))
 
@@ -621,6 +716,8 @@ def cortar_en_bloques(
                     proveedores=lista,
                 ))
             continue
+        if seccion.hoja is not None:
+            seccion.renglones[0].lineas[:0] = seccion.preambulo
         grupo: list[_Renglon] = []
         ofertas = caracteres = 0
         for renglon in seccion.renglones:

@@ -65,6 +65,20 @@ def generar_xlsx(destino: Path) -> None:
     libro.save(destino)
 
 
+def generar_ods(destino: Path) -> None:
+    """La misma planilla que `generar_xlsx` en .ods (tarea 1.30: el parser del agente cambia la
+    planilla; `parse_document` no)."""
+    import pandas as pd
+
+    with pd.ExcelWriter(destino, engine="odf") as escritor:
+        pd.DataFrame([
+            ["Renglon", "Descripcion", "ALFA", "BETA"],
+            [1, "PARACETAMOL 500MG", 100.5, None],
+            [2, "IBUPROFENO 400MG", None, 210],
+        ]).to_excel(escritor, sheet_name="Comparativa", header=False, index=False)
+        pd.DataFrame([["no se lee hoy"]]).to_excel(escritor, sheet_name="Notas", header=False, index=False)
+
+
 def generar_html(destino: Path) -> None:
     destino.write_text(
         "<html><head><style>p {color: red}</style><script>var x = 1;</script></head>\r\n"
@@ -145,6 +159,12 @@ class TestParseDocument:
 
         assert parse_document(xlsx) == ESPERADO_XLSX
 
+    def test_ods(self, tmp_path):
+        ods = tmp_path / "comparativa.ods"
+        generar_ods(ods)
+
+        assert parse_document(ods) == ESPERADO_XLSX
+
     def test_html(self, tmp_path):
         html = tmp_path / "lista.html"
         generar_html(html)
@@ -164,6 +184,12 @@ class TestParseDocumentOrdenCompra:
         generar_xlsx(xlsx)
 
         assert parse_document_orden_compra(xlsx) == ESPERADO_XLSX
+
+    def test_ods(self, tmp_path):
+        ods = tmp_path / "orden.ods"
+        generar_ods(ods)
+
+        assert parse_document_orden_compra(ods) == ESPERADO_XLSX
 
     def test_html(self, tmp_path):
         html = tmp_path / "orden.html"
