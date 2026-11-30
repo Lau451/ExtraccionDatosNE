@@ -634,6 +634,12 @@
          es la proporción de caracteres girados (33-87% en IPre, 0% en los demás).
        - Pendiente: llevar la marca a la traza del agente (`Traza` en `comparativas_agente/modelos.py`)
          cuando 1.33b defina la acción.
+       - Hecho (2026-11-30; 1.33b ya definió la acción, ubicar los caracteres en su celda):
+         `Traza.precios_perdidos` (primera página -> precios perdidos, solo las páginas con pérdida) lo
+         arma el orquestador desde `Fragmento.precios_perdidos`. Llega al JSON del resultado dentro de
+         `traza`; un resultado guardado antes no tiene la clave y vale `{}`. No genera advertencia ni
+         reproceso. Tests en `tests/extraccion_agente/test_orquestador.py` (3). Falta medir el control
+         sobre el set de control (1.28).
 - [x] 1.33b Clase "caracteres dentro del recuadro de la tabla y fuera de toda celda" (ejemplos: Faltas Ocasa,
        el encabezado de LIC PRIV 12-26). Con la señal de 1.33a, elegir la acción: ubicar esos caracteres en
        su fila y columna, usar el texto plano de la página o Docling solo para la página marcada. Explicar

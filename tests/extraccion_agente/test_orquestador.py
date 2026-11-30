@@ -139,6 +139,44 @@ def test_a_lost_block_is_a_warning_in_the_result_and_the_trace(pasos):
     assert [o.incluida for o in resultado.ofertas] == [True]
 
 
+def test_pages_that_lost_prices_in_the_parser_go_to_the_trace_only(pasos):
+    """Task 1.33a: the parser's control marks a page whose raw-text prices are missing from its
+    fragment; the trace keeps page -> lost prices. No warning (the extraction does not end in
+    partial for it) and no reprocessing."""
+    pasos.parsear.return_value = [
+        Fragmento(paginas=(1, 1), hoja=None, texto="| 1 | Producto | 10 |"),
+        Fragmento(paginas=(2, 2), hoja=None, texto="| 2 |", precios_perdidos=10),
+        Fragmento(paginas=(5, 5), hoja=None, texto="| 3 |", precios_perdidos=3),
+    ]
+
+    resultado = agente.ejecutar(RUTA)
+
+    assert resultado.traza.precios_perdidos == {2: 10, 5: 3}
+    assert resultado.advertencias == []
+    assert [o.incluida for o in resultado.ofertas] == [True]
+
+
+def test_no_lost_prices_leave_the_trace_empty(pasos):
+    pasos.parsear.return_value = [Fragmento(paginas=None, hoja="Hoja1", texto="| 1 | 10 |"),
+                                  Fragmento(paginas=(1, 1), hoja=None, texto="| 1 |")]
+
+    resultado = agente.ejecutar(RUTA)
+
+    assert resultado.traza.precios_perdidos == {}
+
+
+def test_lost_prices_survive_the_json_of_the_stored_result():
+    traza = Traza(prompt_base="PROMPT_BASE_V1", criterios=CRITERIOS_OFERTA_VERSION, precios_perdidos={2: 10})
+
+    guardada = json.loads(json.dumps(traza.model_dump(mode="json")))
+
+    assert guardada["precios_perdidos"] == {"2": 10}
+    assert Traza.model_validate(guardada) == traza
+    # A result stored before task 1.33a has no such key.
+    del guardada["precios_perdidos"]
+    assert Traza.model_validate(guardada).precios_perdidos == {}
+
+
 @pytest.mark.parametrize("ofertas", [
     [],
     [_o(precio="no cotiza")],

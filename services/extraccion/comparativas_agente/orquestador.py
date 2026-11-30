@@ -10,6 +10,8 @@ reprocessing (2.3), no format memory (3.x), and the trace is returned, not persi
   valid price in the document"): the extraction ends in failed (design 3.8).
 - The analyzer's errors (AnalisisEstructuraError, Gemini errors) propagate: there is no profile
   to cut or extract with.
+- Pages whose prices the parser lost (Fragmento.precios_perdidos, task 1.33a) go to the trace
+  only: no warning and no reprocessing.
 """
 
 from __future__ import annotations
@@ -66,6 +68,11 @@ def ejecutar(ruta_archivo: Path, instrucciones_cliente: Optional[str] = None) ->
     )
     if not incluidas:
         raise json.JSONDecodeError("No offer with a valid price in the document", "", 0)
+    precios_perdidos = {
+        fragmento.paginas[0]: fragmento.precios_perdidos
+        for fragmento in fragmentos
+        if fragmento.precios_perdidos and fragmento.paginas
+    }
 
     return ResultadoAgente(
         ofertas=ofertas,
@@ -77,6 +84,7 @@ def ejecutar(ruta_archivo: Path, instrucciones_cliente: Optional[str] = None) ->
             capas=list(extraccion.capas),
             problemas=list(extraccion.problemas),
             columna_de_marca=columna_de_marca,
+            precios_perdidos=precios_perdidos,
         ),
         huella=analisis.huella,
         marcas_tipeo=MARCAS_TIPEO_VERSION,

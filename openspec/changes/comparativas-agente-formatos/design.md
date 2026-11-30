@@ -366,7 +366,8 @@ Columnas nuevas en `processing_sessions` (ya tiene `formato_usado_id`, que apunt
 
 - `formato_documento_id UUID NULL`
 - `traza JSONB NULL`: versión del prompt base, capas usadas, ejes de estructura, ids y versiones de
-  lecciones y ejemplos recuperados, problemas por bloque, rondas de reproceso.
+  lecciones y ejemplos recuperados, problemas por bloque, rondas de reproceso, y las páginas donde el
+  parser perdió precios (`precios_perdidos`: página -> cantidad, tarea 1.33a).
 
 Resultado completo: nueva columna `extraction_results.resultado_path TEXT NULL`, que apunta a un
 JSON en disco junto al CSV, con todas las ofertas y las advertencias.

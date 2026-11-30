@@ -245,6 +245,7 @@ _JSON_AGENTE = {
                        "detalle": "No se pudo extraer (página 2): respuesta truncada"}],
         "rondas": {},
         "columna_de_marca": True,
+        "precios_perdidos": {},  # task 1.33a: pages whose prices the parser lost
     },
 }
 

@@ -131,6 +131,9 @@ class Traza(BaseModel):
     # cell (SenalesParser.columna_de_marca, tasks 1.21 and 1.29). Stored so re-applying the
     # post-process on the result decides the same; None in results stored before task 1.29.
     columna_de_marca: Optional[bool] = None
+    # Parser control (task 1.33a): first page -> `$` prices of its raw text missing from the fragment
+    # the model got. Only pages that lost some; trace only, no warning and no reprocessing.
+    precios_perdidos: dict[int, int] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _capas_validas(self) -> Traza:
