@@ -313,7 +313,7 @@
        `proveedor`) sin subir la versión: ninguna extracción guardó traza con ella. `unir_resultados`
        renumera los "Sin proveedor N" por renglón entre bloques y nunca los toma por el mismo proveedor;
        los demás siguen con nombre canónico y primer bloque gana. Sin medir contra el set de referencia.
-- [ ] 1.17b Medición completa después de 1.13 a 1.17 (corrida `linea_base/20261119-100631`, 50 min). Sobre
+- [x] 1.17b Medición completa después de 1.13 a 1.17 (corrida `linea_base/20261119-100631`, 50 min). Sobre
        los 19 documentos con salida en la etapa 0 y en esta: ofertas 8316 -> 7645 de 13598 (61.2% -> 56.2%),
        marcas 79.6% -> 55.9%, inventadas 1413 -> 4916. Mejoran respecto de la etapa 0: nov_26 638 -> 992/992,
        066 142 -> 141, PEDIDO 725 80 -> 132, Pliego 461 78 -> 79, FARMACIA 144 -> 670, c10150 311/311.
@@ -326,6 +326,7 @@
          una primera tabla que no es de ofertas ("1;Alquimia S.R.L.;sin marca;800000.00") abre una segunda
          sección. El analizador da `numeracion_reinicia_por_seccion` distinto en cada corrida (1.22).
        - Faltas Ocasa 123 -> 39, PlanillaPreAdj 429 -> 58, LIC PRIV 12-26 64 -> 5 (1.18).
+       - Cerrada (decisión del usuario, 2026-11-30): superada por la medición de `linea_base/20261130-094925`, gemini-3.8-flash, set completo de 26 documentos: ofertas 15252/16225 (94.0%), críticos 511, contra `20261120-085647` remedida con la versión 3: 13959 (86.0%), críticos 1116.
 - [x] 1.20 Test + `extractor.py`/`prompt_builder.py`: el modo abierto de 1.17 solo con la lista de proveedores
        del perfil vacía o hecha solo de códigos (todos números); con nombres en la lista, aunque el layout
        sea en filas, vuelve el índice de 0.6. Las reglas de nombres de 1.17 no cambian.
@@ -549,11 +550,12 @@
        Medición con Gemini (`20261120-144607`, `hojas_ignoradas.json` con la Hoja1 creado en el set de
        referencia): 0 -> 345/467, marcas 345/345, 43 ofertas de la Hoja1 fuera. Quedan 81 críticos (80
        columnas corridas) y 93 faltantes, sigue en 1.32b.
-- [ ] 1.32b PEDIDO 2099: la Hoja2 tiene 14 columnas de proveedor y el perfil trae 12 (los nombres de la Hoja1,
+- [x] 1.32b PEDIDO 2099: la Hoja2 tiene 14 columnas de proveedor y el perfil trae 12 (los nombres de la Hoja1,
        que 1.32 deja en blanco para la Hoja2). El modelo acomoda 14 columnas en 12 posiciones: columnas
        corridas hacia la derecha en los últimos proveedores (Proveedor 9 -> 10, 11 -> 13, 12 -> 14) y 33
        ofertas descartadas "con proveedor fuera de la lista (12 proveedores)". Propuesta: cuando a una hoja
        no le queda ningún nombre, la cantidad de columnas de proveedor sale de la propia hoja, no del perfil.
+       - Cerrada (decisión del usuario, 2026-11-30) con 1.33d. Medido con Gemini (`linea_base/20261130-094925`, gemini-3.8-flash, set completo de 26 documentos): PEDIDO 2099 0 -> 466/467, 1 crítico.
 - [ ] 1.33 pdfplumber pierde datos en algunos PDF nativos; usar Docling solo cuando su salida viene rota.
        Pregunta del usuario: "PUEDE SER QUE DOCLING DEFORME MUCHO EL ARCHIVO? POR ESO LE CUESTA A GEMINI
        EXTRAER?". Comparación local, sin Gemini (2026-11-21, script y salidas en la carpeta temporal, fuera del
@@ -632,7 +634,7 @@
          es la proporción de caracteres girados (33-87% en IPre, 0% en los demás).
        - Pendiente: llevar la marca a la traza del agente (`Traza` en `comparativas_agente/modelos.py`)
          cuando 1.33b defina la acción.
-- [ ] 1.33b Clase "caracteres dentro del recuadro de la tabla y fuera de toda celda" (ejemplos: Faltas Ocasa,
+- [x] 1.33b Clase "caracteres dentro del recuadro de la tabla y fuera de toda celda" (ejemplos: Faltas Ocasa,
        el encabezado de LIC PRIV 12-26). Con la señal de 1.33a, elegir la acción: ubicar esos caracteres en
        su fila y columna, usar el texto plano de la página o Docling solo para la página marcada. Explicar
        antes los 96 precios de Faltas Ocasa que siguen faltando.
@@ -690,7 +692,8 @@
        - Pendiente: palabras pegadas en el texto agregado; decidir la baja de marcas de Descartables y JUNIO
          (repetir esas corridas o medir la banda de ruido); revisar las 17 columnas corridas de Ocasa; tests sugeridos por el verificador (conservación de caracteres, celda ya
          llena, camino por defecto de `_split_merged_rows`); llevar la marca a la traza.
-- [ ] 1.33b2 Palabras pegadas en el texto agregado de 1.33b ("PharmasurS.A.", "DNMFarmaS.A.",
+       - Cerrada (decisión del usuario, 2026-11-30). Medido con Gemini (`linea_base/20261130-094925`, gemini-3.8-flash, set completo de 26 documentos): Faltas Ocasa 88 -> 279/313; faltan 34 y hay 17 columnas corridas, del modelo (diagnóstico de 1.33b2).
+- [x] 1.33b2 Palabras pegadas en el texto agregado de 1.33b ("PharmasurS.A.", "DNMFarmaS.A.",
        "ACEITEDE"): el texto suelto que va después de la tabla tiene que conservar los espacios entre palabras
        como el texto crudo de la página. Diagnóstico aparte, sin Gemini: las 17 columnas corridas de Faltas
        Ocasa en `20261121-191722` (qué páginas, qué oferente, si el precio rescatado quedó en la celda de
@@ -710,6 +713,7 @@
        modelo dice PHARMAKON). Cada página tiene su encabezado "OFERENTE Nº k"; el modelo usa los nombres
        de los oferentes 1 y 2 de las páginas 1-5, o sea que asigna por posición de columna. Va con 1.33d
        (los proveedores salen del encabezado de la propia página).
+       - Cerrada (decisión del usuario, 2026-11-30) con 1.33b, misma medición (`linea_base/20261130-094925`, gemini-3.8-flash, set completo de 26 documentos).
 - [ ] 1.33e Clase "celda de marca con descripción" (ejemplos: Descartables y Medicamentos JUNIO, formato
        Bionexo; VI FARMA "CATETER INTRAV TEFLON N 24 JELCO", Comarsa "ATROPINA 1 MG AMP. BIOL C:3938"). Con
        el mismo texto el modelo a veces saca la marca ("JELCO") y a veces copia la celda: la marca cambia
@@ -892,7 +896,7 @@
          puede pegarse.
        - Medido con Gemini (gemini-3.8-flash, `linea_base/20261123-122614`): LIC PRIV 12-26 83/114 -> 113/114,
          marcas 100%, críticos 31 -> 0; falta renglón 7 Drog Monumento (Abbott, 2132.14).
-- [ ] 1.33d Clase "encabezado de proveedores en celdas combinadas" (ejemplos: LIC PRIV 12-26, PEDIDO 2099
+- [x] 1.33d Clase "encabezado de proveedores en celdas combinadas" (ejemplos: LIC PRIV 12-26, PEDIDO 2099
        Hoja2). Reúne 1.18 y 1.32b: la cantidad y el orden de las columnas de proveedor salen de la propia
        página u hoja.
        - Alcance (decisión del usuario, 2026-11-24): "Solo PEDIDO 2099 (XLSX, la hoja cuenta sus columnas)".
@@ -908,6 +912,7 @@
          aplica a libros con varias hojas donde una hoja queda sin nombres (en el set: 2099, y las hojas
          auxiliares de 066-2026 MED y c10150_sept si el perfil las deja sin nombres). Tests en
          `tests/extraccion_agente/test_extractor.py` (3); `tests/extraccion_agente` 482 passed.
+       - Cerrada la parte XLSX (decisión del usuario, 2026-11-30; código en `da6e112`). Medido con Gemini (`linea_base/20261130-094925`, gemini-3.8-flash, set completo de 26 documentos): PEDIDO 2099 0 -> 466/467. La parte PDF (Faltas Ocasa, "OFERENTE Nº k") no se hizo.
 - [ ] 1.31 Marca de un bloque de adjudicación (diagnóstico de FARMACIA en 1.30). **Decisión del usuario:
        "Marca solo para la oferta ganadora"**: el original no se edita (el usuario propuso borrar la columna
        MONUMENTO, pero es un proveedor con 7 ofertas en el esperado, y en producción el archivo llega tal
@@ -921,13 +926,14 @@
          adjudicado (señal del parser, prompt o post-proceso; decidir con evidencia). Con el esperado nuevo,
          `20261120-085647` da marcas 523/981 en FARMACIA (antes 363): acierta la del adjudicado y sigue
          copiándola en los demás proveedores.
-- [ ] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
+- [x] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
        Criterios sugeridos para unir un fragmento con la tabla de la página anterior (referencia externa,
        damnlens-ai-agent; solo la idea, el código es AGPL): misma cantidad de columnas, encabezados
        parecidos (comparación aproximada sobre casi todas las columnas), encabezado repetido descartado y fila
        de descripción partida unida a su renglón. Cada unión queda marcada en la traza; si los criterios no se
        cumplen, no se une y se informa, en vez de pegar al último renglón abierto.
+       - Cerrada sin código propio (decisión del usuario, 2026-11-30): con los arreglos de 1.33 LIC PRIV 12-26 da 114/114 sin críticos (`linea_base/20261130-094925`, gemini-3.8-flash, set completo de 26 documentos; 113/114 en `20261123-122614`). Los criterios de unión de arriba no se implementaron; si la tabla partida vuelve a fallar se reabre. La variación entre corridas no está medida (2.0b).
 - [x] 1.19 F-LPR-034-26: el parser aplana las celdas por columna (ya fallaba en la etapa 0). PlanillaPreAdj
        tiene lo mismo: pdfplumber junta varias filas en una ("| 4 4 4 4 4 4 4 | | 2 3 4 5 6 7 8 | PILOÑA S.A. |").
        Hecho (sin medir; solo `parse_document_fragmentos`, PDF nativo). Eran dos causas distintas:
