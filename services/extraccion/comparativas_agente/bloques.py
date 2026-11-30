@@ -531,22 +531,44 @@ def _prioridad(linea: str, claves: list[str]) -> int:
     return 2
 
 
-def _por_prioridad(lineas: list[str], disponible: int, claves: list[str]) -> str:
-    """Whole lines by priority (module rules), in document order, "[...]" for each gap."""
-    def unir(elegidas: set[int]) -> str:
-        partes: list[str] = []
-        for i, linea in enumerate(lineas):
-            if i in elegidas:
-                partes.append(linea)
-            elif not partes or partes[-1] != "[...]":
-                partes.append("[...]")
-        return "\n".join(partes)
+_HUECO = "[...]"
 
-    elegidas: set[int] = set()
-    for i in sorted(range(len(lineas)), key=lambda i: (_prioridad(lineas[i], claves), i)):
-        if len(unir(elegidas | {i})) <= disponible:
-            elegidas.add(i)
-    return unir(elegidas)
+
+def _por_prioridad(lineas: list[str], disponible: int, claves: list[str]) -> str:
+    """Whole lines by priority (module rules), in document order, "[...]" for each gap.
+
+    A line is taken if the joined text with it still fits. The length of that text is kept
+    incrementally (chosen characters, gaps, newlines), so the cut is linear in the lines after the
+    sort instead of rebuilding the text for every candidate (native review R3-002 / R4-001).
+    """
+    n = len(lineas)
+    elegida = [False] * n
+    caracteres = 0          # characters of the chosen lines
+    elegidas = 0
+    huecos = 1 if n else 0  # runs of lines not chosen; each one is a "[...]"
+
+    def largo(caracteres: int, elegidas: int, huecos: int) -> int:
+        partes = elegidas + huecos
+        return caracteres + huecos * len(_HUECO) + max(partes - 1, 0)
+
+    for i in sorted(range(n), key=lambda i: (_prioridad(lineas[i], claves), i)):
+        # Out of range counts as chosen: a run of unchosen lines ends there.
+        antes = i == 0 or elegida[i - 1]
+        despues = i == n - 1 or elegida[i + 1]
+        cambio = -1 if antes and despues else (1 if not antes and not despues else 0)
+        if largo(caracteres + len(lineas[i]), elegidas + 1, huecos + cambio) <= disponible:
+            elegida[i] = True
+            caracteres += len(lineas[i])
+            elegidas += 1
+            huecos += cambio
+
+    partes: list[str] = []
+    for i, linea in enumerate(lineas):
+        if elegida[i]:
+            partes.append(linea)
+        elif not partes or partes[-1] != _HUECO:
+            partes.append(_HUECO)
+    return "\n".join(partes)
 
 
 def _texto_de_preambulo(preambulo: list[str], disponible: int, perfil: PerfilEstructura) -> str:

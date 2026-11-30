@@ -216,3 +216,53 @@ def test_contexto_of_a_sheet_is_built_once_for_all_its_blocks(monkeypatch):
 
     assert len(bloques) == 3
     assert len(llamadas) == 1
+
+
+# --- Native review findings R3-002 / R4-001: the priority cut was quadratic in preamble lines. ---
+
+def _por_prioridad_de_referencia(lineas, disponible, claves):
+    """The original quadratic algorithm, kept here as the specification of the result."""
+    from services.extraccion.comparativas_agente.bloques import _prioridad
+
+    def unir(elegidas):
+        partes = []
+        for i, linea in enumerate(lineas):
+            if i in elegidas:
+                partes.append(linea)
+            elif not partes or partes[-1] != "[...]":
+                partes.append("[...]")
+        return "\n".join(partes)
+
+    elegidas = set()
+    for i in sorted(range(len(lineas)), key=lambda i: (_prioridad(lineas[i], claves), i)):
+        if len(unir(elegidas | {i})) <= disponible:
+            elegidas.add(i)
+    return unir(elegidas)
+
+
+def test_priority_cut_gives_the_same_text_as_the_original_algorithm():
+    import random
+
+    from services.extraccion.comparativas_agente.bloques import _por_prioridad
+
+    claves = ["drogueria alfa", "drogueria beta"]
+    azar = random.Random(130)
+    candidatas = [_fila("DROGUERIA ALFA", "DROGUERIA BETA"), _fila("R", "INSUMOS", "CANT"),
+                  _fila("", "1", "2"), "MATERIAL DESCARTABLE", _fila("ALGO", "12,50", "3")]
+    for _ in range(300):
+        lineas = [azar.choice(candidatas) + "x" * azar.randrange(0, 40) for _ in range(azar.randrange(0, 25))]
+        disponible = azar.randrange(0, 400)
+        assert _por_prioridad(lineas, disponible, claves) == _por_prioridad_de_referencia(lineas, disponible, claves)
+
+
+def test_priority_cut_of_a_long_preamble_is_fast():
+    import time
+
+    from services.extraccion.comparativas_agente.bloques import _por_prioridad
+
+    lineas = [_fila(f"FILA {i}", "texto", "mas texto") for i in range(8000)]
+    lineas[4000] = _fila("R", "DROGUERIA ALFA", "DROGUERIA BETA")
+    inicio = time.perf_counter()
+    texto = _por_prioridad(lineas, MAX_CARACTERES_CONTEXTO, ["drogueria alfa", "drogueria beta"])
+    assert time.perf_counter() - inicio < 0.5  # the quadratic version took ~4 s on 8000 lines
+    assert lineas[4000] in texto and len(texto) <= MAX_CARACTERES_CONTEXTO
