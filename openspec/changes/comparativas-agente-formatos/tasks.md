@@ -950,6 +950,27 @@
        columna Proveedor (filas de 6 celdas; los nombres quedan como texto suelto) y las ofertas salen como
        "Sin proveedor N". En `linea_base/20261130-094925` da 7 de los 12 faltantes de JUNIO y 2 de sus 7
        columnas corridas. Diagnóstico sin Gemini primero (resto de 1.33f).
+       - Diagnóstico (2026-11-30, sin Gemini; `data/diag_133i/`): la página 3 dibuja la celda Proveedor del
+         encabezado igual que la 4 (x 146.37-204.03), pero tiene dos bordes verticales más (x 143.17 y 144.45,
+         de la fila "Producto | Respuestas" del renglón 1). `page.find_tables()` (`parsers.py:1951`, valores
+         por defecto) junta en cadena los bordes a menos de 3 pt (141.89 ... 146.37 -> 142.51); el encabezado
+         queda a 3.86 pt, fuera de la tolerancia, y pierde la celda Proveedor en los 3 encabezados de la página
+         (6 celdas en vez de 7). `_subtabla_sin_lineas` (`:1585`) descarta los nombres que quedan a la
+         izquierda; el encabezado de 6 columnas pasa a la página 4 y Capdevila (2210.50) queda como texto
+         suelto. En `bloques`, el Embalaje "1, 1, 12" de esa tabla abre un renglón falso "1" que corta el
+         renglón 3 entre dos bloques: de ahí "Sin proveedor 1/2".
+       - Los 10 precios perdidos de 1.33a en la página 3 son las 5 ofertas del renglón 1; ya vuelven como
+         texto desde 1.33b (0 perdidos hoy) y el renglón 1 sale bien.
+       - Errores sueltos de JUNIO, ninguno del parser: 105, 106, 107, 126 y 129 son ruido del modelo (escribe
+         "Droguer<á ... Soldini"); 32 y 229 son redondeo del esperado (`$ 40,6250` y `$ 4,5950`: el
+         post-proceso da 40.63 y 4.60 mitad hacia arriba, el esperado 40.62 y 4.59); 144 y 259 son ofertas
+         alternativas ("SE OFRECE ALT.") que el esperado deja afuera.
+       - Opciones: (1) volver a detectar cada encabezado de una fila con `find_tables()` sobre el recorte de
+         su propia franja y usarlo solo si tiene más celdas con los mismos bordes (simulado: renglón 3 sale
+         con los 7 proveedores; en los 14 PDF solo cambian los 3 encabezados de la página 3 de JUNIO;
+         Descartables y CP 30-26 iguales); (2) bajar `snap_x_tolerance` en toda la página (descartada: cambia
+         todos los documentos); (3) resguardo: si hay palabras sueltas a la izquierda del encabezado, no armar
+         la sub-tabla y dejar el texto como antes de 1.33f.
 - [x] 1.33d Clase "encabezado de proveedores en celdas combinadas" (ejemplos: LIC PRIV 12-26, PEDIDO 2099
        Hoja2). Reúne 1.18 y 1.32b: la cantidad y el orden de las columnas de proveedor salen de la propia
        página u hoja.
