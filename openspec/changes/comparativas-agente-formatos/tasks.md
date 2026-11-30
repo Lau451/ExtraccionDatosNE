@@ -913,7 +913,7 @@
          auxiliares de 066-2026 MED y c10150_sept si el perfil las deja sin nombres). Tests en
          `tests/extraccion_agente/test_extractor.py` (3); `tests/extraccion_agente` 482 passed.
        - Cerrada la parte XLSX (decisión del usuario, 2026-11-30; código en `da6e112`). Medido con Gemini (`linea_base/20261130-094925`, gemini-3.8-flash, set completo de 26 documentos): PEDIDO 2099 0 -> 466/467. La parte PDF (Faltas Ocasa, "OFERENTE Nº k") no se hizo.
-- [ ] 1.31 Marca de un bloque de adjudicación (diagnóstico de FARMACIA en 1.30). **Decisión del usuario:
+- [x] 1.31 Marca de un bloque de adjudicación (diagnóstico de FARMACIA en 1.30). **Decisión del usuario:
        "Marca solo para la oferta ganadora"**: el original no se edita (el usuario propuso borrar la columna
        MONUMENTO, pero es un proveedor con 7 ofertas en el esperado, y en producción el archivo llega tal
        cual). Requisito nuevo en la spec (marca de un bloque de adjudicación).
@@ -926,6 +926,7 @@
          adjudicado (señal del parser, prompt o post-proceso; decidir con evidencia). Con el esperado nuevo,
          `20261120-085647` da marcas 523/981 en FARMACIA (antes 363): acierta la del adjudicado y sigue
          copiándola en los demás proveedores.
+       - Cerrada sin código propio (decisión del usuario, 2026-11-30): en `linea_base/20261130-094925` FARMACIA da marcas 1015/1017; la salida trae marca en 162 ofertas, exactamente las 162 adjudicadas del esperado, y `sin marca` en las otras 973. Lo resolvió la regla de 1.33e (copiar la celda de marca tal cual). Queda un error: renglón 37, CELTYC en DROG DEL LITORAL en vez de BOSCH. Lo decide el modelo, así que lo protege la medición, no un test con Gemini simulado; se reabre si cae fuera de la banda de ruido (2.0b).
 - [x] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
        Criterios sugeridos para unir un fragmento con la tabla de la página anterior (referencia externa,
