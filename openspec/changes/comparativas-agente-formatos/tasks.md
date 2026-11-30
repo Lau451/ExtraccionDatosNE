@@ -1057,35 +1057,62 @@
       min a 2 h). Opción `--sin-cache` para las corridas de 2.0b, porque el caché congela una sola muestra
       del modelo.
 
+## Etapa 3a — Captura de correcciones (adelantada, DEC-8)
+
+> Va antes que la etapa 3: sin diferencias guardadas no hay nada de qué aprender, y capturarlas no
+> toca la extracción. Las tareas conservan su número de la etapa 4.
+
+- [ ] 4.1 Migración: `extraccion_correcciones` con RLS (incluye `clases_error`, design sección 4).
+- [ ] 4.2 Test + cambio en `presupuestacion/extraccion/service.py`: guardar la diferencia al validar,
+      también sin cambios.
+- [ ] 4.2b Test + clasificación de la diferencia en código, sin IA: precio distinto, proveedor distinto,
+      oferta faltante, oferta inventada, columna corrida, marca. Misma identidad renglón + proveedor que
+      `medir_comparativas.py`; se guarda en `clases_error`.
+
 ## Etapa 3 — Memoria de formatos
 
+- [ ] 3.0 Test + analizador: ejes cerrados `clase_documento`, `marca_en` y `hojas` (design 3.2, DEC-9),
+      con `otro` donde corresponde; `layout` no cambia y `ubicacion_marca` sigue como descripción libre.
+      Los ejes van en la traza (2.5). Medir que la clasificación del set de referencia sea estable entre
+      corridas.
 - [ ] 3.1 Migración: `formatos_documento`, `formato_lecciones`, `formato_ejemplos` con RLS por
-      droguería (sin la columna `embedding`).
-- [ ] 3.2 Test + `memoria.py`: guardar formato nuevo, recuperar por cliente y por huella.
+      droguería (sin la columna `embedding`). Incluye ejes, ámbito de la lección (`cliente`, `formato`,
+      `tipo`), versión, vigencia y `contenido_hash` (design sección 4).
+- [ ] 3.2 Test + `memoria.py`: guardar formato nuevo; recuperar por cliente, por huella y por tipo de
+      estructura, con cupos por nivel y solo lecciones `validada` y vigentes (design 3.3).
 - [ ] 3.3 Test + orquestador: omitir el análisis cuando la huella es conocida.
-- [ ] 3.4 Test + `prompt_builder.py`: capas 4 y 5; solo lecciones `validada`.
+- [ ] 3.4 Test + `prompt_builder.py`: capas 4 y 5; solo lecciones `validada`. La traza guarda id y
+      versión de cada lección y ejemplo recuperado.
 - [ ] 3.5 Test de aislamiento: una droguería no recupera formatos ni lecciones de otra.
 - [ ] 3.6 Verificar PA-2 y PA-5. Migración: `CREATE EXTENSION vector`, columna `embedding` e índice.
 - [ ] 3.7 Test + `memoria.py`: recuperación por similitud con umbral; vacío por debajo del umbral.
       Si la medición 3.8 muestra que la huella y la similitud no alcanzan, evaluar búsqueda híbrida
       (embedding + texto completo con configuración `spanish`, combinadas por posición); no antes.
 - [ ] 3.8 Medición: procesar dos veces el set y comparar la segunda pasada.
+- [ ] 3.9 Vista en `extraccion_ia` sobre `processing_sessions.traza` con los patrones que caen en `otro`
+      (misma huella, o mismos valores en los ejes que sí encajaron), por droguería (design 3.9).
+- [ ] 3.9b Test + aviso `formato_sin_clasificar` en `presupuestacion/notificaciones`: 3 documentos del
+      mismo patrón en 90 días, un aviso abierto por patrón con contador, al admin de la droguería y al
+      equipo de desarrollo (canal en PA-9, a definir antes). No bloquea la extracción.
 
 ## Etapa 4 — Aprendizaje
 
-- [ ] 4.1 Migración: `extraccion_correcciones` con RLS.
-- [ ] 4.2 Test + cambio en `presupuestacion/extraccion/service.py`: guardar la diferencia al validar,
-      también sin cambios.
+> 4.1, 4.2 y 4.2b se movieron a la etapa 3a (DEC-8).
+
 - [ ] 4.3 Capacidades `formatos.lecciones.ver` y `formatos.lecciones.aprobar` en
       `services/shared/permisos.py` (admin y líder comercial).
 - [ ] 4.4 Test + `aprendizaje.py`: tarea periódica que agrupa correcciones por formato y propone
-      lecciones `candidata`.
+      lecciones `candidata` con ámbito sugerido. Una clase de error que se repite en tipos distintos se
+      reporta como defecto del parser, no como lección (design sección 7).
+- [ ] 4.4b Test + prueba antes de aprobar, sobre fragmentos guardados: la lección de cliente o de formato
+      corrige el documento que la originó; la de tipo no empeora los documentos de control de ese tipo.
 - [ ] 4.5 Test + filtro de instrucciones: rechazar las que contengan precios o nombres de
       proveedores o clientes.
 - [ ] 4.6 Test + generación de ejemplos con valores sintéticos a partir de extracciones validadas.
 - [ ] 4.7 Endpoints para listar, aprobar y rechazar lecciones.
 - [ ] 4.8 Frontend: pantalla de aprobación con el antes y después de la re-ejecución.
-- [ ] 4.9 Test + retiro automático de lecciones que empeoran la tasa de corrección.
+- [ ] 4.9 Test + retiro automático de lecciones que empeoran la tasa de corrección. Se retiran
+      (`retirada_en`), nunca se borran; un cambio crea una versión nueva.
 - [ ] 4.10 Medición final y decisión de dejar `COMPARATIVAS_AGENTE=on` por defecto.
 
 ## Cierre

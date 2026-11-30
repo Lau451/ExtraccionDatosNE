@@ -59,13 +59,16 @@ El objetivo es que el módulo pase a tener una capa que, antes de extraer:
 
 | ID | Decisión | Origen |
 |---|---|---|
-| DEC-1 | La memoria de formatos es **por droguería**. No se comparte entre droguerías. Compartir patrones entre droguerías queda como decisión posterior. | Confirmado por el dueño del producto |
+| DEC-1 | La memoria de formatos es **por droguería**. No se comparte entre droguerías. Compartir patrones entre droguerías queda como decisión posterior. Dentro de una droguería, lo aprendido con un cliente se usa con sus otros clientes. | Confirmado por el dueño del producto; reconfirmado el 2026-11-30 ("por lo menos por ahora") |
 | DEC-2 | Las lecciones las aprueban **admin y líder comercial**, al menos al principio. | Confirmado |
 | DEC-3 | El **top 3 sale del extractor**. La extracción guarda todos los proveedores que cotizan en el resultado completo (JSON y CSV). `presupuestacion` aplica el top 3 por renglón: la pantalla de validación y `ofertas_items` llevan solo los 3 más baratos, agrupados por renglón y paginados si hace falta. | Confirmado (PA-1, opción B) |
 | DEC-7 | El set de referencia vive en una **carpeta local fuera del repo**, indicada por la variable `COMPARATIVAS_REFERENCIA_DIR`. No se versiona ni se sube a Supabase. | Confirmado (PA-3) |
 | DEC-4 | El "agente" es un **orquestador en Python con pasos fijos**. Gemini interviene en tres puntos: análisis de estructura, extracción y propuesta de lecciones. No se incorpora un framework de agentes. | Recomendación técnica |
 | DEC-5 | No se entrena un modelo propio. Solo memoria, recuperación y prompt dinámico. | Pedido original |
 | DEC-6 | Nada entra en la memoria sin validación humana. Las extracciones del propio sistema nunca se usan como conocimiento. | Pedido original |
+| DEC-8 | La **captura de correcciones** (tareas 4.1, 4.2 y 4.2b) se hace **antes** que la memoria de la etapa 3. Sin diferencias guardadas no hay nada de qué aprender, y capturarlas no toca la extracción. | Usuario, 2026-11-30 |
+| DEC-9 | El conocimiento general de estructuras se organiza en **ejes con valores cerrados** (`layout`, `clase_documento`, `marca_en`, `hojas`), no en categorías que invente el modelo. Lo que no encaja queda en `otro`; un valor nuevo lo agrega una persona, con código y documentos de control. | Usuario, 2026-11-30 (resuelve PA-8) |
+| DEC-10 | Cuando un mismo patrón cae en `otro` varias veces, se **avisa al admin de la droguería y al equipo de desarrollo**. | Usuario, 2026-11-30 |
 
 ## Scope
 
@@ -77,6 +80,8 @@ El objetivo es que el módulo pase a tener una capa que, antes de extraer:
   `extraccion_correcciones` y columnas de traza en `processing_sessions`.
 - Set de referencia de comparativas reales con resultado esperado y script de medición.
 - Pantalla de aprobación de lecciones y advertencias en la pantalla de validación.
+- Aviso de formatos sin clasificar (DEC-10): tipo de notificación `formato_sin_clasificar` en
+  `services/presupuestacion/notificaciones/`.
 
 ### Modificado
 
@@ -102,7 +107,7 @@ El objetivo es que el módulo pase a tener una capa que, antes de extraer:
 | Docling, pdfplumber, PyMuPDF, pypdf | En uso | Parseo y señales de estructura. Sin cambios de dependencia |
 | Python + FastAPI | En uso | Lógica del agente. No se crea un servicio nuevo |
 | Supabase (Postgres + RLS) | En uso | Tablas de memoria con `drogueria_id` |
-| pgvector | **No habilitado** (las migraciones solo activan `pgcrypto` y `pg_cron`) | Similitud entre formatos. Recién en la etapa 3 |
+| pgvector | **No habilitado** (las migraciones solo activan `pgcrypto` y `pg_cron`). Disponible sin instalar (`vector` 0.8.0, ver PA-5) | Similitud entre formatos. Recién en la etapa 3 y solo si la medición lo justifica |
 
 ## Etapas
 
@@ -111,8 +116,9 @@ El objetivo es que el módulo pase a tener una capa que, antes de extraer:
 | 0. Base | Set de referencia, fin de las pérdidas silenciosas, resultado completo persistido, top 3 fuera del extractor | Línea de base de precisión |
 | 1. Estructura | Analizador y prompt por capas, reutilizando el formato por cliente | Mejora en formatos complejos |
 | 2. Validación | Validadores, reproceso por bloque, advertencias en pantalla | Ningún CSV incompleto sin aviso |
-| 3. Memoria | Tablas, huella estructural, luego pgvector | Formatos repetidos sin análisis desde cero |
-| 4. Aprendizaje | Captura de correcciones, lecciones candidatas, aprobación | Menos correcciones por formato en el tiempo |
+| 3a. Captura de correcciones (DEC-8) | Diferencia guardada al validar y clasificada por clase de error | Dataset de correcciones desde el primer día |
+| 3. Memoria | Ejes de estructura, tablas, huella, aviso de `otro` repetido, luego pgvector | Formatos repetidos sin análisis desde cero |
+| 4. Aprendizaje | Lecciones candidatas, prueba antes de aprobar, aprobación, retiro | Menos correcciones por formato en el tiempo |
 
 La etapa 0 es condición del resto: sin el set de referencia no se puede medir si el agente mejora,
 y sin el resultado completo los validadores, la medición y el aprendizaje solo ven el top 3.

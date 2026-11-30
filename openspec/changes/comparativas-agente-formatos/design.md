@@ -114,17 +114,53 @@ ordenados) más `layout`. Sirve para reconocer un formato ya visto sin llamar al
 Si la huella coincide con un formato conocido con buena tasa de acierto, se usa el perfil guardado
 y se omite la llamada de análisis.
 
+**Ejes de estructura (catálogo cerrado, DEC-9; resuelve el nivel 2 de PA-8).** Además del perfil, el
+analizador clasifica el documento en unos pocos ejes con valores fijos. Gemini solo elige de la lista
+(enum en `response_schema`); no inventa categorías.
+
+| Eje | Valores | Hoy |
+|---|---|---|
+| `layout` | `proveedores_en_columnas`, `proveedores_en_filas`, `bloque_por_proveedor`, `mixto` | Ya existe (`modelos.py`, `Layout`) |
+| `clase_documento` | `comparativa`, `acta_adjudicacion`, `listado_pedido`, `otro` | Nuevo (ejemplo: F-LPR-034-26 es un acta) |
+| `marca_en` | `columna_propia`, `celda_del_precio`, `fila_aparte`, `no_informada`, `otro` | Nuevo; `ubicacion_marca` sigue como descripción libre para la capa 2 |
+| `hojas` | `una`, `varias_una_valida`, `varias_validas` | Nuevo (ejemplo: c10150_sept tiene los precios en la segunda hoja) |
+
+- La combinación de ejes es el **tipo de estructura** del documento. Las lecciones de ámbito `tipo`
+  cuelgan de esa combinación (sección 3.3) y cada tipo tiene sus documentos de control.
+- Un documento que no encaja en un eje queda en `otro` y se procesa igual, con su huella y las
+  instrucciones del cliente. `otro` nunca crea un valor nuevo: agregar un valor es un cambio de código
+  con sus documentos de control, decidido por una persona a partir del aviso de la sección 3.9.
+- Los ejes van en la traza de cada sesión (tarea 2.5) y en `formatos_documento`.
+
 ### 3.3 Memoria
+
+Toda la memoria es de una droguería (DEC-1, reconfirmada el 2026-11-30): cada fila lleva
+`drogueria_id NOT NULL` y RLS. Dentro de la droguería, lo aprendido con un cliente se usa con otros
+clientes que tengan la misma plantilla o el mismo tipo de estructura.
 
 Recuperación en cascada, de más específico a más general:
 
 1. **Formato del cliente**: `cliente_formato_documentos` por `cliente_id` + `doc_type` (lo que hoy
    hace `main.py:_buscar_formato`).
-2. **Huella exacta**: `formatos_documento.huella` dentro de la droguería.
-3. **Similitud** (etapa 3): pgvector sobre el embedding de la descripción del perfil, con umbral
-   mínimo. Si no supera el umbral, no se recupera nada.
+2. **Huella exacta**: `formatos_documento.huella` dentro de la droguería. El cliente es solo una pista
+   de prioridad, no un filtro: un cliente cambia de planilla y varios clientes comparten la misma.
+3. **Tipo de estructura**: lecciones de ámbito `tipo` cuya combinación de ejes (sección 3.2)
+   coincide con la del documento. Un eje en `otro` no recupera lecciones de tipo.
+4. **Similitud** (más adelante, tarea 3.7): pgvector sobre el embedding de la descripción del perfil,
+   con umbral mínimo. Si no supera el umbral, no se recupera nada.
 
-Devuelve: el formato, sus lecciones en estado `validada` y hasta 2 ejemplos.
+Reglas de selección:
+
+- Filtros duros en todos los niveles: droguería (RLS), `doc_type`, estado `validada` y vigente
+  (`retirada_en IS NULL`).
+- Cupos por nivel (lecciones de cliente, de formato y de tipo) y hasta 2 ejemplos. Es mejor no traer
+  nada que traer ruido.
+- Orden dentro de cada nivel, determinístico: coincide el cliente, `usos_sin_correccion`, recencia.
+- Si una lección más específica contradice a una más general, gana la más específica; la regla base
+  (capa 1) gana siempre.
+
+Devuelve: el formato, sus lecciones en estado `validada` y hasta 2 ejemplos. La traza guarda el id y
+la versión de cada lección y ejemplo recuperado.
 
 ### 3.4 Constructor de prompt
 
@@ -217,9 +253,32 @@ puro, sin IA, y aplica los criterios CO-1 a CO-11 y las normalizaciones de la sp
   normalizada (`"1"`, `1` y `1.0` son el mismo); con `numeracion_reinicia_por_seccion`, la clave
   incluye la sección.
 
+### 3.9 Aviso de formatos sin clasificar (DEC-10)
+
+Si un mismo patrón cae en `otro` varias veces, alguien tiene que enterarse; si no, los `otro` se
+acumulan sin que nadie decida si hace falta un valor nuevo en un eje.
+
+- **Patrón**: dos sesiones de la misma droguería son el mismo patrón si tienen la misma huella, o los
+  mismos valores en los ejes que sí encajaron.
+- **Regla**: 3 documentos del mismo patrón con algún eje en `otro` en 90 días, dentro de la droguería.
+  Valores iniciales, a ajustar con datos reales.
+- **Un aviso por patrón**, no por documento: si siguen llegando documentos, se actualiza el contador
+  del aviso abierto.
+- **Destinatarios**: el admin de la droguería, por el módulo de notificaciones existente
+  (`services/presupuestacion/notificaciones/`, tipo nuevo `formato_sin_clasificar`), y el equipo de
+  desarrollo, que decide si se agrega un valor (canal en PA-9).
+- **Dónde corre**: `extraccion_ia` expone una vista sobre `processing_sessions.traza`; la detección y
+  la notificación corren en `presupuestacion`, dueño de las notificaciones. Respeta la regla de
+  dependencias de la sección 2.
+- El aviso no bloquea la extracción. La confianza que declara el modelo no dispara avisos: no está
+  calibrada (sección 3.8).
+- Al revisar el aviso: si era un tipo existente mal clasificado, se corrige el analizador con un test;
+  si es un formato nuevo, se agrega el valor al eje con sus documentos de control.
+
 ## 4. Datos
 
-Todas las tablas llevan `drogueria_id`, RLS por droguería y `.down.sql` (DEC-1).
+Todas las tablas llevan `drogueria_id NOT NULL`, RLS por droguería y `.down.sql` (DEC-1). No hay
+filas compartidas entre droguerías.
 
 ```sql
 -- Dueño: extraccion_ia
@@ -229,9 +288,13 @@ CREATE TABLE formatos_documento (
     doc_type           TEXT NOT NULL,              -- 'comparativa' (deja lugar a otros tipos)
     nombre             TEXT NOT NULL,
     huella             TEXT NOT NULL,
+    clase_documento    TEXT NOT NULL,              -- ejes de la sección 3.2 (layout va en perfil)
+    marca_en           TEXT NOT NULL,
+    hojas              TEXT NOT NULL,
     perfil             JSONB NOT NULL,             -- PerfilEstructura sin la lista de proveedores
     descripcion        TEXT NOT NULL,              -- texto que se embebe
-    embedding          vector(768) NULL,           -- etapa 3; dimensión a confirmar según el modelo
+    embedding          vector(768) NULL,           -- tarea 3.6; dimensión a confirmar según el modelo
+    embedding_modelo   TEXT NULL,                  -- cambiar de modelo obliga a re-embeber todo
     usos               INTEGER NOT NULL DEFAULT 0,
     validadas_sin_cambios INTEGER NOT NULL DEFAULT 0,
     activo             BOOLEAN NOT NULL DEFAULT TRUE,
@@ -243,16 +306,31 @@ CREATE TABLE formatos_documento (
 CREATE TABLE formato_lecciones (
     id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     drogueria_id       UUID NOT NULL REFERENCES droguerias (id),
-    formato_id         UUID NOT NULL REFERENCES formatos_documento (id) ON DELETE CASCADE,
+    ambito             TEXT NOT NULL CHECK (ambito IN ('cliente', 'formato', 'tipo')),
+    cliente_id         UUID NULL REFERENCES clientes (id),            -- ámbito cliente
+    formato_id         UUID NULL REFERENCES formatos_documento (id),  -- ámbito formato
+    tipo_ejes          JSONB NULL,                 -- ámbito tipo: {layout, clase_documento, marca_en, hojas}
     instruccion        TEXT NOT NULL,              -- lo que se inyecta al prompt
     problema           TEXT NOT NULL,              -- qué error resuelve
+    clase_error        TEXT NULL,                  -- clase del diff que la originó (tarea 4.2b)
+    contenido_hash     TEXT NOT NULL,              -- instrucción normalizada; evita duplicados
+    version            INTEGER NOT NULL DEFAULT 1,
+    reemplaza_a        UUID NULL REFERENCES formato_lecciones (id),
     estado             TEXT NOT NULL DEFAULT 'candidata'
                        CHECK (estado IN ('candidata', 'validada', 'rechazada', 'retirada')),
     origen_correccion_id UUID NULL,
     aprobada_por       UUID NULL,
     aprobada_at        TIMESTAMPTZ NULL,
+    vigente_desde      TIMESTAMPTZ NULL,           -- al aprobarse
+    retirada_en        TIMESTAMPTZ NULL,           -- se retira, nunca se borra
     usos               INTEGER NOT NULL DEFAULT 0,
-    created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    usos_sin_correccion INTEGER NOT NULL DEFAULT 0,
+    usos_con_correccion INTEGER NOT NULL DEFAULT 0,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CHECK ((ambito = 'cliente' AND cliente_id IS NOT NULL)
+        OR (ambito = 'formato' AND formato_id IS NOT NULL)
+        OR (ambito = 'tipo' AND tipo_ejes IS NOT NULL)),
+    UNIQUE (drogueria_id, ambito, contenido_hash, version)
 );
 
 CREATE TABLE formato_ejemplos (
@@ -261,6 +339,7 @@ CREATE TABLE formato_ejemplos (
     formato_id         UUID NOT NULL REFERENCES formatos_documento (id) ON DELETE CASCADE,
     fragmento_entrada  TEXT NOT NULL,              -- con valores sintéticos
     salida_esperada    JSONB NOT NULL,             -- con valores sintéticos
+    version_reglas     TEXT NOT NULL,              -- PROMPT_BASE y CRITERIOS_OFERTA con que se validó
     aprobado_por       UUID NULL,
     created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -274,6 +353,7 @@ CREATE TABLE extraccion_correcciones (
     filas_agregadas    JSONB NOT NULL DEFAULT '[]',
     filas_eliminadas   JSONB NOT NULL DEFAULT '[]',
     filas_modificadas  JSONB NOT NULL DEFAULT '[]', -- [{clave, campo, antes, despues}]
+    clases_error       TEXT[] NOT NULL DEFAULT '{}', -- calculadas del diff, sin IA (tarea 4.2b)
     sin_cambios        BOOLEAN NOT NULL,
     procesada          BOOLEAN NOT NULL DEFAULT FALSE,
     validado_por       UUID NOT NULL,
@@ -285,8 +365,8 @@ Columnas nuevas en `processing_sessions` (ya tiene `formato_usado_id`, que apunt
 `cliente_formato_documentos`):
 
 - `formato_documento_id UUID NULL`
-- `traza JSONB NULL`: versión del prompt base, capas usadas, ids de lecciones, problemas por bloque,
-  rondas de reproceso.
+- `traza JSONB NULL`: versión del prompt base, capas usadas, ejes de estructura, ids y versiones de
+  lecciones y ejemplos recuperados, problemas por bloque, rondas de reproceso.
 
 Resultado completo: nueva columna `extraction_results.resultado_path TEXT NULL`, que apunta a un
 JSON en disco junto al CSV, con todas las ofertas y las advertencias.
@@ -335,9 +415,22 @@ flowchart LR
     R -->|rechaza| NO[rechazada]
 ```
 
+- La captura de correcciones (tareas 4.1, 4.2 y 4.2b) va antes que la memoria (DEC-8): sin
+  diferencias guardadas no hay nada de qué aprender, y capturarlas no toca la extracción.
+- Cada corrección se clasifica en código, sin IA, desde el diff: precio distinto, proveedor
+  distinto, oferta faltante, oferta inventada, columna corrida, marca. Usa la misma identidad
+  renglón + proveedor que `medir_comparativas.py`.
+- Una clase de error que se repite en tipos de estructura distintos es un defecto del parser: va a
+  una tarea de código con test (nivel 1 de PA-8), no a la memoria.
 - El proceso de aprendizaje corre fuera de línea (tarea periódica en el servicio de extracción,
   igual que `_sweep_periodico` en `main.py`). Toma correcciones no procesadas, agrupa por formato y
-  pide a Gemini una instrucción estructural que hubiera evitado el error.
+  pide a Gemini una instrucción estructural que hubiera evitado el error, con el ámbito sugerido
+  (`cliente`, `formato` o `tipo`). Quien aprueba confirma o cambia el ámbito.
+- Prueba antes de aprobar, sobre fragmentos guardados: una lección de cliente o de formato tiene que
+  corregir el documento que la originó; una lección de tipo no puede empeorar los documentos de
+  control de ese tipo.
+- Una lección nunca se edita ni se borra: un cambio crea una versión nueva (`reemplaza_a`) y retira
+  la anterior (`retirada_en`). Los ejemplos guardan la versión de reglas con que se validaron.
 - La instrucción se valida en código antes de guardarla: sin números que parezcan precios, sin
   nombres de proveedores ni de clientes.
 - Para ayudar a quien aprueba, se muestra el resultado de re-ejecutar la extracción con la lección
@@ -393,7 +486,8 @@ Se mantiene `_MAX_PARALLEL_CHUNKS = 3` y el semáforo global de `main.py`.
 | PA-2 | Modelo y dimensión de embeddings | Confirmar contra la documentación de Gemini al llegar a la etapa 3 |
 | PA-3 | Dónde guardar el set de referencia | **Resuelto:** carpeta local fuera del repo, `COMPARATIVAS_REFERENCIA_DIR` (DEC-7) |
 | PA-4 | Si el presupuesto de "thinking" de gemini-2.5-flash consume del límite de salida | **Resuelto:** sí, `max_output_tokens` incluye los tokens de thinking y al llegar al tope corta con `MAX_TOKENS` ([docs, generateContent](https://aistudio.google.com/docs/thinking.md?generate-content=true), "Token limits" y "Thinking budgets", consultado 2026-11-17). En 2.5 Flash el default es dinámico (`-1`, hasta 24576) y `thinking_budget=0` lo apaga; 2.5 no acepta `thinking_level` y mandar ambos da 400. Primario (gemini-2.5-flash): `temperature=0` y `thinking_budget=0` (extracción literal: todo el límite de salida queda para el JSON). Fallback (`gemini-3-flash-preview`) con config propio (`fallback_config` de `generate_with_fallback`): temperatura por defecto (1.0), porque en Gemini 3 bajarla puede generar bucles y degradar el resultado ([docs Gemini 3](https://ai.google.dev/gemini-api/docs/gemini-3)), y `thinking_level=MINIMAL`, el más bajo de Gemini 3 Flash, que no permite apagar el thinking ([Vertex thinking](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/thinking)). Ambos usan el mismo `response_schema` y `max_output_tokens`. Revisar con la medición de 0.12. **Actualizado en 1.27** (medición de 1.26, `linea_base/20261119-162906`): el agente usa sus propios modelos (`comparativas_agente/modelo_ia.py`, parámetros `primary_model`/`fallback_model` de `generate_with_fallback`): primario `gemini-3.8-flash` con `thinking_level=LOW` (rechaza MINIMAL con 400) y respaldo `gemini-3-flash-preview` con MINIMAL, sin `temperature=0` ni `thinking_budget=0`. Los demás extractores siguen con gemini-2.5-flash y la configuración de arriba |
-| PA-5 | pgvector disponible en el proyecto Supabase | Verificar contra la base real; no se pudo consultar al escribir este diseño |
+| PA-5 | pgvector disponible en el proyecto Supabase | Consultado el 2026-11-30 en el proyecto que ve el MCP de Supabase: `vector` 0.8.0, `pg_trgm` y `unaccent` disponibles, sin instalar. `pg_cron` tampoco figura instalado ahí, aunque la tabla de tecnologías del proposal dice que lo activan las migraciones. Confirmar que ese proyecto es la base de producción antes de la tarea 3.6 |
 | PA-6 | El mapa de errores de tipeo de marca es global o por droguería | Arranca como archivo versionado en el repo; pasarlo a la memoria por droguería en la etapa 3 si crece |
 | PA-7 | Los ejemplos reales viven bajo OneDrive y se sincronizan a la nube de Microsoft | Elegir otra ruta para `COMPARATIVAS_REFERENCIA_DIR` antes de pasar al servidor de la empresa |
-| PA-8 | La memoria de la etapa 3 guarda formatos y lecciones por cliente y huella, pero el cliente no define la estructura (un cliente cambia de planilla y muchos clientes comparten la que genera un mismo sistema, como las IPre de Santa Fe) | Propuesta (2026-11-21, a decidir al llegar a la etapa 3, con el set de control completo): tres niveles. (1) Clases de defecto del parser: código con tests, no memoria (1.33). (2) Tipos de estructura: catálogo chico y cerrado (5 a 8, por ejemplo matriz con proveedores en columnas, una oferta por fila, acta de preadjudicación, columna por oferente con marca, varias hojas con una válida); el analizador clasifica cada documento y las reglas, validadores y lecciones cuelgan del tipo; una lección de tipo se aprueba solo si no empeora los documentos de control de ese tipo; lo que no encaja no crea un tipo nuevo. (3) Particularidades de una plantilla (hoja a ignorar, columnas que no son ofertas): por huella, el cliente solo como pista, aisladas por droguería. Las reglas estructurales sin precios, nombres ni datos de una droguería pueden compartirse (filtro de 4.5). Afecta 3.1-3.8 y la sección 7 |
+| PA-8 | La memoria de la etapa 3 guarda formatos y lecciones por cliente y huella, pero el cliente no define la estructura (un cliente cambia de planilla y muchos clientes comparten la que genera un mismo sistema, como las IPre de Santa Fe) | **Resuelto (2026-11-30):** nivel 1 en la sección 7; nivel 2 como ejes cerrados (sección 3.2, DEC-9); nivel 3 por huella (sección 3.3). Nada se comparte entre droguerías por ahora (DEC-1). Propuesta original (2026-11-21): tres niveles. (1) Clases de defecto del parser: código con tests, no memoria (1.33). (2) Tipos de estructura: catálogo chico y cerrado (5 a 8, por ejemplo matriz con proveedores en columnas, una oferta por fila, acta de preadjudicación, columna por oferente con marca, varias hojas con una válida); el analizador clasifica cada documento y las reglas, validadores y lecciones cuelgan del tipo; una lección de tipo se aprueba solo si no empeora los documentos de control de ese tipo; lo que no encaja no crea un tipo nuevo. (3) Particularidades de una plantilla (hoja a ignorar, columnas que no son ofertas): por huella, el cliente solo como pista, aisladas por droguería. Las reglas estructurales sin precios, nombres ni datos de una droguería pueden compartirse (filtro de 4.5). Afecta 3.1-3.8 y la sección 7 |
+| PA-9 | Por qué canal le llega al equipo de desarrollo el aviso de formatos sin clasificar (sección 3.9) | A definir antes de la tarea 3.9b. Opciones: correo a una dirección configurada, log estructurado con reporte, o una vista de administración |
