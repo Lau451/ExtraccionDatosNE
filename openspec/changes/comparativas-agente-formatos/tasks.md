@@ -521,6 +521,30 @@
          post-proceso o advertencia "misma marca en todos los proveedores del renglón" en 2.2.
        - Decisión del usuario sobre las columnas "<PROVEEDOR> 5%" (precio del proveedor anterior + 5%, compre
          santafesino; FARMACIA, 34-26): "No son ofertas"; el esperado no cambia y el agente las tiene que ignorar.
+       - Diagnóstico de 34-26 (2026-11-30, sin Gemini; scripts y salidas en `data/diag_3426/`; corrida
+         `linea_base/20261130-094925`: 502/822, 312 críticos):
+         - Hoja: 24 proveedores más 8 columnas con el mismo título genérico "5% (NO ADHIERE LEY COMPRE
+           SANTAFESINO)" (H, K, T, W, AB, AE, AG, AJ), cada una después del proveedor al que le suma 5%.
+         - Las 312 son precios reales del renglón bajo otro proveedor (196 cuentan como inventadas y 116 como
+           precio distinto); ninguna sale de una columna 5%. Bloque 0 (renglones 1-24): 0 corridas. Bloques
+           1-3: corrimiento de +1/+2/-1..-3 en los proveedores del medio, distinto en cada bloque y estable
+           dentro de cada uno. Las primeras y últimas columnas quedan bien.
+         - Causa: `parsers.py` lee la hoja con `header=None` y `to_markdown` escribe un encabezado falso
+           `| 0 | 1 | ... | 36 |`. Con `patron_renglon` `^\d+$`, `bloques` abre el renglón "0" con esa fila y
+           guarda adentro la numeración, los nombres y el título de sección: no queda preámbulo ni encabezado
+           activo y `_contexto` lleva solo `Proveedores: ...` (408 caracteres). Solo el bloque 0 ve la fila
+           que dice qué columnas son 5%; en los demás el modelo adivina qué 8 de las 32 columnas saltear.
+         - Es general: el renglón "0" abre el primer bloque en las 10 planillas del set. Solo daña cuando la
+           cantidad de nombres no coincide con la de columnas de valores (en FARMACIA las 5% tienen nombre
+           propio y caen en la lista: son sus 118 inventadas, ya decididas).
+         - Aparte, 8 faltantes de NEW DROG y COMARSA en renglones con fila `ALT1` debajo (20-23, 83-84,
+           93-94): probablemente el modelo marca `alt` la oferta principal y CO-2 la excluye. Sin confirmar:
+           la corrida no guardó la salida cruda del modelo.
+         - Opciones de arreglo: (1) en `bloques`, un encabezado markdown 0..n-1 cuenta como ausente y la
+           primera fila de encabezado real queda como encabezado activo en el contexto de todos los bloques
+           (cuidar el tope de 4000 caracteres: cada fila mide unos 953); (2) en el parser, escribir la planilla
+           sin ese encabezado falso y con el relleno colapsado; (3) una línea determinística por bloque que
+           diga qué columna es de qué proveedor y cuáles son 5%.
 - [x] 1.32 PEDIDO 2099 da 0/467 sin ser un problema del parser. La Hoja2 (la comparativa, 92 filas, decisión
        1.28: solo Hoja2) no tiene nombres de proveedor (encabezados en blanco), por eso el esperado usa
        "Proveedor N". La Hoja1 es otra planilla (17 ítems; 0 de 86 celdas coinciden con la Hoja2 por número de
