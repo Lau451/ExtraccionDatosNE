@@ -895,6 +895,19 @@
 - [ ] 1.33d Clase "encabezado de proveedores en celdas combinadas" (ejemplos: LIC PRIV 12-26, PEDIDO 2099
        Hoja2). Reúne 1.18 y 1.32b: la cantidad y el orden de las columnas de proveedor salen de la propia
        página u hoja.
+       - Alcance (decisión del usuario, 2026-11-24): "Solo PEDIDO 2099 (XLSX, la hoja cuenta sus columnas)".
+         La parte PDF (encabezado "OFERENTE Nº k" por página de Faltas Ocasa, 1.18) queda para otra tarea.
+       - Diagnóstico: Hoja2 tiene `Nº | CANT. | ITEMS` y 28 columnas sin encabezado, precio unitario y total
+         (cantidad × unitario) por proveedor: 14 proveedores; el perfil trae los 12 nombres de Hoja1 y
+         `_proveedores_por_hoja` los blanqueaba conservando 12 posiciones.
+       - Hecho: `bloques._columnas_de_proveedor`. A una hoja que queda sin ningún nombre, su lista es tantos
+         blancos como columnas de proveedor propias: columnas con monto después de la descripción, menos los
+         totales (columna = la de su izquierda × la misma columna de la fila, en todas las filas) y menos esa
+         columna de cantidad; si no se puede contar, el largo del perfil. El tamaño de bloque de la hoja
+         (`_ofertas_esperadas`) usa la lista de la hoja. Cuenta en el set: 2099 Hoja2 14, Hoja1 12. Solo
+         aplica a libros con varias hojas donde una hoja queda sin nombres (en el set: 2099, y las hojas
+         auxiliares de 066-2026 MED y c10150_sept si el perfil las deja sin nombres). Tests en
+         `tests/extraccion_agente/test_extractor.py` (3); `tests/extraccion_agente` 482 passed.
 - [ ] 1.31 Marca de un bloque de adjudicación (diagnóstico de FARMACIA en 1.30). **Decisión del usuario:
        "Marca solo para la oferta ganadora"**: el original no se edita (el usuario propuso borrar la columna
        MONUMENTO, pero es un proveedor con 7 ofertas en el esperado, y en producción el archivo llega tal

@@ -55,7 +55,8 @@ class Bloque(BaseModel):
     texto: str                                  # markdown of the block
     contexto: str                               # headers and provider list, repeated in every block
     # This block's provider list when it is not the profile's: an Excel sheet blanks the names that
-    # appear only in another sheet (task 1.32). None: the profile's list.
+    # appear only in another sheet (task 1.32); a sheet left without names has as many blanks as
+    # its own provider columns (task 1.33d). None: the profile's list.
     proveedores: Optional[list[str]] = None
 
     @model_validator(mode="after")

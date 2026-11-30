@@ -49,16 +49,23 @@ Rules:
   column is "Proveedor N" as any unnamed one (task 1.17). Names are compared as the union does
   (extractor._clave_proveedor: case, accents, spacing and company suffixes ignored). A name found
   in no sheet is kept. Pages of a PDF are never filtered: names of page 1 apply to later pages.
+- A sheet left without any name counts its own provider columns (task 1.33d, PEDIDO 2099 Hoja2):
+  the columns after the description that hold an amount in some row, minus the totals (a column
+  that is always the column on its left times the same column of the row, the cantidad) and
+  minus that cantidad column. Its list is that many blank names; also the block sizes of that
+  sheet follow it. When nothing can be counted the profile's length is kept.
 """
 
 from __future__ import annotations
 
 import logging
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
 
 from .modelos import Bloque, PerfilEstructura
+from .postproceso import _precio_en_centavos
 
 if TYPE_CHECKING:
     from services.extraccion.parsers import Fragmento
@@ -488,6 +495,52 @@ def _contexto(preambulo: list[str], encabezado: Optional[_Encabezado], perfil: P
     return "\n\n".join(p for p in [previo, *fijas] if p)[:MAX_CARACTERES_CONTEXTO]
 
 
+def _monto(celda: str) -> Optional[int]:
+    """Cents of an amount cell, None for text or an empty cell."""
+    return _precio_en_centavos(celda) if celda and _MONTO.match(celda) else None
+
+
+def _es_producto(unitario: int, multiplicador: int, total: int) -> bool:
+    """total == unitario x multiplicador, all in cents, within rounding (1 peso or 0.1%)."""
+    return abs(unitario * multiplicador / 100 - total) <= max(100, total / 1000)
+
+
+def _columnas_de_proveedor(textos: list[str]) -> int:
+    """Provider columns of a sheet from its own rows (module doc, task 1.33d); 0 when unknown."""
+    filas: list[tuple[int, list[Optional[int]]]] = []
+    for texto in textos:
+        for linea in texto.splitlines():
+            if not _es_fila(linea) or _es_separador(linea):
+                continue
+            celdas = _celdas(linea)
+            textuales = [i for i, c in enumerate(celdas) if c and _monto(c) is None]
+            if textuales:
+                filas.append((textuales[0], [_monto(c) for c in celdas]))
+    if not filas:
+        return 0
+    descripcion = Counter(d for d, _ in filas).most_common(1)[0][0]
+    montos = [m for d, m in filas if d == descripcion]
+    columnas = sorted({i for m in montos for i, v in enumerate(m) if i > descripcion and v is not None})
+    totales: set[int] = set()
+    multiplicadores: set[int] = set()
+    for j in columnas:
+        if j - 1 not in columnas or j - 1 in totales:
+            continue
+        candidatos: Optional[set[int]] = None
+        distinto = False
+        for m in montos:
+            unitario, total = (m[j - 1], m[j]) if j < len(m) else (None, None)
+            if not unitario or not total:
+                continue
+            propios = {k for k, v in enumerate(m) if k not in (j - 1, j) and v and _es_producto(unitario, v, total)}
+            candidatos = propios if candidatos is None else candidatos & propios
+            distinto = distinto or unitario != total
+        if candidatos and distinto:
+            totales.add(j)
+            multiplicadores.add(min(candidatos))
+    return len([j for j in columnas if j not in totales and j not in multiplicadores])
+
+
 def _proveedores_por_hoja(fragmentos: list[Fragmento], perfil: PerfilEstructura) -> dict[str, list[str]]:
     """Sheet -> its provider list, only for the sheets where some name is blanked (module doc)."""
     from .extractor import _clave_proveedor  # noqa: PLC0415 - extractor imports this module
@@ -511,6 +564,12 @@ def _proveedores_por_hoja(fragmentos: list[Fragmento], perfil: PerfilEstructura)
         if lista != list(perfil.proveedores):
             logger.info("Hoja %r: proveedores de otra hoja sin usar: %s", hoja,
                         [n for n, propio in zip(perfil.proveedores, lista) if n != propio])
+        if lista and not any(lista):
+            cantidad = _columnas_de_proveedor(textos[hoja])
+            if cantidad and cantidad != len(lista):
+                logger.info("Hoja %r: %d columnas de proveedor propias (perfil: %d)", hoja, cantidad, len(lista))
+                lista = [""] * cantidad
+        if lista != list(perfil.proveedores):
             listas[hoja] = lista
     return listas
 
@@ -565,7 +624,7 @@ def cortar_en_bloques(
         grupo: list[_Renglon] = []
         ofertas = caracteres = 0
         for renglon in seccion.renglones:
-            esperadas = _ofertas_esperadas(renglon, perfil)
+            esperadas = _ofertas_esperadas(renglon, perfil_hoja)
             largo = len("\n".join(renglon.lineas))   # plus 1 for the "\n" joining it to the group
             otra_tabla = grupo and _clave_encabezado(renglon.encabezado) != _clave_encabezado(grupo[0].encabezado)
             excede = ofertas + esperadas > max_ofertas_por_bloque or caracteres + 1 + largo > max_caracteres_por_bloque

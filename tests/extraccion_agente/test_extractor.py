@@ -794,6 +794,66 @@ def test_a_name_found_in_no_sheet_is_kept_and_a_single_sheet_is_never_filtered()
     assert cortar_en_bloques([hoja2], perfil)[0].proveedores is None
 
 
+# --- A sheet left without names counts its own provider columns (task 1.33d) -------------------
+
+# PEDIDO 2099 Hoja2: blank provider headers, a unit price and a total (cantidad x unit) per provider.
+def _hoja_con_totales() -> Fragmento:
+    return _hoja(
+        "Hoja2", ["Nº", "CANT.", "ITEMS", *[""] * 10],
+        ["1", "20", "Algodon x 500 grs", "3655", "73100", "", "", "4067", "81340", "4096.82", "81936.4",
+         "3146", "62920"],
+        ["2", "100", "Adrenalina ampollas", "680", "68000", "433.2", "43320", "345", "34500", "", "",
+         "497.9", "49790"],
+        ["3", "25", "Agujas 25x8", "2575", "64375", "1838.25", "45956.2", "", "", "21.16", "529", "", ""],
+    )
+
+
+def _hoja_con_nombres() -> Fragmento:
+    return _hoja("Hoja1", ["Item", "Producto", "Bosch", "MILENIUM", "MECANICA SUR"],
+                 ["1", "Taladro", "5,00", "6,00", "7,00"])
+
+
+def test_a_sheet_left_without_names_counts_its_own_provider_columns(gemini):
+    def responder(cliente, prompt, **kw):
+        p, precio = (4, "3146") if "Algodon" in prompt else (1, "6,00")
+        return _respuesta({"renglones": [{"renglon": "1", "ofertas": [_oferta(p, precio)]}]})
+
+    gemini.side_effect = responder
+    perfil = _perfil(proveedores=NOMBRES_OTRA_HOJA)
+    bloques = cortar_en_bloques([_hoja_con_totales(), _hoja_con_nombres()], perfil)
+
+    resultado = ex.extraer_bloques(bloques, perfil)
+
+    # 10 amount columns after the description, 5 of them totals: 5 providers, not the profile's 3.
+    assert bloques[0].proveedores == [""] * 5
+    (prompt_hoja2,) = [p for p in _prompts(gemini) if "Algodon" in p]
+    assert "4: (no name, position 5)" in prompt_hoja2
+    assert [(o.renglon, o.proveedor, o.precio) for o in resultado.resultados[0].ofertas] == [
+        ("1", "Proveedor 5", "3146")]
+    # The named sheet keeps the profile's list.
+    assert bloques[1].proveedores is None
+
+
+def test_a_sheet_with_one_amount_per_provider_counts_every_amount_column():
+    hoja2 = _hoja("Hoja2", ["Renglon", "Descripcion", "", "", "", ""],
+                  ["1", "Tornillo", "10,00", "20,00", "3655,00", ""],
+                  ["2", "Tuerca", "1.234,50", "", "5,00", "7,50"])
+
+    bloques = cortar_en_bloques([hoja2, _hoja_con_nombres()], _perfil(proveedores=NOMBRES_OTRA_HOJA))
+
+    assert bloques[0].proveedores == [""] * 4
+
+
+def test_the_block_size_of_a_sheet_follows_its_own_provider_count():
+    perfil = _perfil(proveedores=NOMBRES_OTRA_HOJA)
+
+    bloques = cortar_en_bloques([_hoja_con_totales(), _hoja_con_nombres()], perfil, max_ofertas_por_bloque=8)
+
+    # Up to 5 offers per renglon in Hoja2 (not 3): renglones 1 and 2 no longer fit one block of 8.
+    assert [(b.hoja, b.renglon_desde, b.renglon_hasta) for b in bloques] == [
+        ("Hoja2", "1", "1"), ("Hoja2", "2", "2"), ("Hoja2", "3", "3"), ("Hoja1", "1", "1")]
+
+
 def test_every_offer_carries_the_sheet_of_its_block_also_after_a_split(gemini):
     def responder(cliente, prompt, **kw):
         if len(_renglones_del_prompt(prompt)) > 1:
