@@ -596,7 +596,7 @@
        ofertas descartadas "con proveedor fuera de la lista (12 proveedores)". Propuesta: cuando a una hoja
        no le queda ningún nombre, la cantidad de columnas de proveedor sale de la propia hoja, no del perfil.
        - Cerrada (decisión del usuario, 2026-11-30) con 1.33d. Medido con Gemini (`linea_base/20261130-094925`, gemini-3.8-flash, set completo de 26 documentos): PEDIDO 2099 0 -> 466/467, 1 crítico.
-- [ ] 1.33 pdfplumber pierde datos en algunos PDF nativos; usar Docling solo cuando su salida viene rota.
+- [x] 1.33 pdfplumber pierde datos en algunos PDF nativos; usar Docling solo cuando su salida viene rota.
        Pregunta del usuario: "PUEDE SER QUE DOCLING DEFORME MUCHO EL ARCHIVO? POR ESO LE CUESTA A GEMINI
        EXTRAER?". Comparación local, sin Gemini (2026-11-21, script y salidas en la carpeta temporal, fuera del
        repo): los 14 PDF del set de referencia por `_extract_native_pdf_fragmentos` (camino de producción) y
@@ -647,6 +647,7 @@
        regla tiene que ser general y se decide midiendo en el set de control (que nunca se usa para ajustar).
        Los pendientes por documento (1.18, 1.32b, el resto de Faltas Ocasa) se reubican en su clase o se
        posponen. Sub-tareas:
+       - Cerrada (decisión del usuario, 2026-11-30): sus clases 1.33a a 1.33h están cerradas o con su resto en otra tarea (1.33a espera el set de control, 1.33i). La parte PDF de 1.33d ("OFERENTE Nº k" de Faltas Ocasa) no se hizo.
 - [ ] 1.33a Control del parser y clase "texto girado o superpuesto". Solo en `_extract_native_pdf_fragmentos`
        (`parse_document` y `parse_document_orden_compra` sin cambios):
        - Antes de extraer, descartar los caracteres cuyo giro no es múltiplo de 90° (sellos de firma, marcas
@@ -760,7 +761,7 @@
        de los oferentes 1 y 2 de las páginas 1-5, o sea que asigna por posición de columna. Va con 1.33d
        (los proveedores salen del encabezado de la propia página).
        - Cerrada (decisión del usuario, 2026-11-30) con 1.33b, misma medición (`linea_base/20261130-094925`, gemini-3.8-flash, set completo de 26 documentos).
-- [ ] 1.33e Clase "celda de marca con descripción" (ejemplos: Descartables y Medicamentos JUNIO, formato
+- [x] 1.33e Clase "celda de marca con descripción" (ejemplos: Descartables y Medicamentos JUNIO, formato
        Bionexo; VI FARMA "CATETER INTRAV TEFLON N 24 JELCO", Comarsa "ATROPINA 1 MG AMP. BIOL C:3938"). Con
        el mismo texto el modelo a veces saca la marca ("JELCO") y a veces copia la celda: la marca cambia
        entre corridas (Descartables -52, JUNIO -37 en `20261121-191722`). **Decisión del usuario:
@@ -797,7 +798,8 @@
            resuelve porque el límite de la celda no está en el texto. Clase nueva para el parser: sub-tabla sin
            líneas leída como texto (armar las columnas con las posiciones del encabezado "Proveedor | Precio
            Unitario | Valor Total | Marca | Embalaje | Comentario | Estado").
-- [ ] 1.33f Clase "sub-tabla sin líneas leída como texto" (elección del usuario: "Nuevo tipo en el parser:
+       - Cerrada (decisión del usuario, 2026-11-30). Medido con Gemini (`linea_base/20261130-094925`, gemini-3.8-flash, set completo): marcas Descartables 1573 -> 1636 de 1663, ANAULA 772 -> 1343, FARMACIA 523 -> 1015 (resolvió también 1.31); JUNIO 1620 de 1631, parecido a las corridas anteriores.
+- [x] 1.33f Clase "sub-tabla sin líneas leída como texto" (elección del usuario: "Nuevo tipo en el parser:
        sub-tablas sin líneas"; ejemplos: Descartables y Medicamentos JUNIO, formato Bionexo). Se reconoce por
        la estructura, no por el cliente: una tabla con bordes de una sola fila, con 3 o más celdas llenas (el
        encabezado), y debajo texto sin bordes cuyas palabras empiezan dentro de las franjas de columna de ese
@@ -855,7 +857,8 @@
            Proveedor (filas de 6 celdas, los nombres quedan como texto suelto); en Descartables página 29
            (renglón 59) parte de las filas queda como texto.
          - Hasta corregir esto, 1.33f empeora la etapa en estos dos documentos.
-- [ ] 1.33g Clase "número de otra columna tomado como renglón" (ejemplos: Descartables y Medicamentos JUNIO
+       - Cerrada (decisión del usuario, 2026-11-30); lo que queda pasa a 1.33i. Medido con Gemini (`linea_base/20261130-094925`, gemini-3.8-flash, set completo), con 1.33g: Descartables 1663/1666, 0 críticos (Descartables página 29 ya no falla); JUNIO 1631/1645, 9 críticos: el renglón 3 (página 3, la sub-tabla pierde la columna Proveedor) da 7 de los 12 faltantes y 2 de las 7 corridas ("Sin proveedor 1", "Sin proveedor 2"); el resto son casos sueltos (105-107, 126, 129) que sin 2.0b no se separan del ruido.
+- [x] 1.33g Clase "número de otra columna tomado como renglón" (ejemplos: Descartables y Medicamentos JUNIO
        después de 1.33f, columna Embalaje "12", "1"). **Decisión del usuario: "Un número que se repite en la
        columna no es renglón"**. La columna de renglón se elige entre las columnas cuyos valores que
        coinciden con `patron_renglon` no se repiten; los valores se cuentan en todas las tablas del documento
@@ -907,6 +910,7 @@
          Diferencial del corte contra el commit anterior (patrones `^\d+$` y `^\d{1,3}$`, un renglón por
          bloque, 26 archivos de referencia): 26 iguales, 0 distintos; se conservan las mejoras de 1.33g en los
          dos Bionexo y en ANULA. Suite completa (`tests/`): 2826 passed.
+       - Cerrada (decisión del usuario, 2026-11-30). Medido con Gemini (`linea_base/20261130-094925`, gemini-3.8-flash, set completo): Descartables 1663/1666 sin críticos y JUNIO recupera lo que había perdido con 1.33f (1590 -> 1631).
 - [x] 1.33c Clase "números con espacios internos" (`$ 4 .087,97`; ejemplos: OCTUBRE, LIC PRIV 12-26, Faltas
        Ocasa). Primero medir con Gemini si los lee bien en LIC PRIV y Faltas Ocasa; si no, normalizar solo
        los números que siguen a `$` (sacar todos los espacios entre dígitos rompe "8000 8000" en IPre).
@@ -942,6 +946,10 @@
          puede pegarse.
        - Medido con Gemini (gemini-3.8-flash, `linea_base/20261123-122614`): LIC PRIV 12-26 83/114 -> 113/114,
          marcas 100%, críticos 31 -> 0; falta renglón 7 Drog Monumento (Abbott, 2132.14).
+- [ ] 1.33i Medicamentos JUNIO página 3 (renglón 3): la sub-tabla sin líneas armada por 1.33f pierde la
+       columna Proveedor (filas de 6 celdas; los nombres quedan como texto suelto) y las ofertas salen como
+       "Sin proveedor N". En `linea_base/20261130-094925` da 7 de los 12 faltantes de JUNIO y 2 de sus 7
+       columnas corridas. Diagnóstico sin Gemini primero (resto de 1.33f).
 - [x] 1.33d Clase "encabezado de proveedores en celdas combinadas" (ejemplos: LIC PRIV 12-26, PEDIDO 2099
        Hoja2). Reúne 1.18 y 1.32b: la cantidad y el orden de las columnas de proveedor salen de la propia
        página u hoja.
