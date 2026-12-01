@@ -1070,7 +1070,17 @@
          1015/1017). La regla de marca queda resuelta. Aparte, y no por esta regla: ofertas 987/1037 (50
          faltantes) contra 1017 el 30/11. Los renglones 5 (9), 6 (8) y 34 (4) faltan en las dos corridas
          posteriores al arreglo de 1.30 y no faltaban antes, así que no es ruido; 88 (11) y 91 (7) faltan en
-         las tres. Queda dentro de 1.30, sin diagnóstico.
+         las tres. Queda dentro de 1.30.
+       - Diagnóstico sin Gemini (`data/diag_farmacia/`, scripts d1-d4): no es el corte de 1.30. Los renglones 5,
+         6, 34, 88 y 91 son 5 de las 6 filas con "SE DESESTIMA POR PROVISION CENTRAL" en OBSERVACIONES (columna
+         F, a la izquierda de los proveedores; sin adjudicación en AC-AF). Con el código viejo y con el nuevo
+         entran enteros al `texto` de su bloque y se reconocen como renglón; las filas son idénticas. Sus precios
+         no aparecen corridos a otro renglón. En las 17 corridas guardadas de FARMACIA esos renglones aparecen y
+         desaparecen también con el código viejo (0/5, solo el 34, los 5, el 5-6-34): es variación del
+         modelo, no el arreglo. Causa más probable: el modelo lee la nota del renglón como `desestimada` para
+         todas sus ofertas (`prompt_builder.py:86`) y CO-4 las excluye (`postproceso.py:300`). No se puede
+         confirmar: `scripts/linea_base_comparativas.py` lee solo `ofertas` y el JSON con `excluidas` se borra
+         con el directorio temporal.
 - [x] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
        Criterios sugeridos para unir un fragmento con la tabla de la página anterior (referencia externa,
