@@ -1089,6 +1089,10 @@
          `<stem>.excluidas.csv` (renglon;proveedor;marca;precio;motivo) desde `excluidas` del JSON, sin las de
          una hoja ignorada, y `resumen.json` cuenta `excluidas`; `medir_comparativas` no mide ese archivo.
          Tests en `tests/scripts` (4 nuevos; 54 passed).
+       - Confirmado con Gemini (`linea_base/20261201-172929`, solo FARMACIA, 4 min, sin 429): 23 excluidas, 22
+         `desestimada`: renglones 88 (13) y 91 (7) enteros, que son filas con la nota del renglón, más 125 y
+         128 (1 cada una); 1 `vencimiento` (96). Esta vez 5, 6 y 34 salieron. Ofertas 1001/1037, marcas
+         1001/1001, faltantes 29, inventadas 125, críticos 14.
 - [x] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
        Criterios sugeridos para unir un fragmento con la tabla de la página anterior (referencia externa,
