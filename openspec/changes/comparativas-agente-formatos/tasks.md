@@ -601,6 +601,43 @@
                rowspan rellenado; (B) una línea por fila con celdas rotuladas, la representación ya medida;
                (C) A más una línea determinística por bloque columna -> proveedor. Alcance: los 2 HTML del set
                (Comparativa (2) es una fila por proveedor y hoy da 4/4).
+             - Decisión del usuario: "A: tablas HTML como tablas markdown" (todas las celdas, el nombre del
+               proveedor repetido en sus columnas combinadas; hay que medirlo con Gemini).
+             - Hecho (sin medir con Gemini): `parse_document_fragmentos` lee el HTML con
+               `parsers._parse_html_con_tablas`: cada tabla de datos es una tabla markdown con el formato del
+               camino PDF (`_rows_to_markdown`: la primera fila no vacía es el encabezado, después el
+               separador; filas todas vacías afuera). Todas las celdas quedan, también las vacías; colspan=n
+               repite la celda en sus n columnas, rowspan=n rellena las de abajo (0: hasta la última fila);
+               celdas fuera de un `<tr>` (`<thead><th>` de Comparativa (2)) son una fila. Texto de la celda en
+               una línea (espacios, saltos y `<br>` a un espacio) y `|` como `/`. El texto fuera de las tablas
+               queda como lo escribe `_parse_html`, en orden, con una línea en blanco entre partes; un HTML
+               sin tablas de datos da el mismo texto que antes. Tabla de diagramación (queda texto): menos de
+               2 columnas o menos de 2 filas con 2 o más celdas llenas (señales geométricas). Una tabla con
+               tablas adentro es diagramación y cada tabla de adentro se lee sola. Una grilla de más de
+               200.000 celdas (`_MAX_CELDAS_HTML`; spans que inflan unos pocos bytes) también queda texto.
+               `parse_document` y
+               `parse_document_orden_compra` no cambian. Encabezado de 624.26: la fila 0 (proveedores, cada
+               uno en sus 2 columnas) es el encabezado markdown; la fila 1 (`Item | Cant. | Artículo | Unidad |
+               Cant. | Precio, marca y comentario` x16) es una fila antes del primer renglón, así que `bloques`
+               la pone en el preámbulo y las dos llegan al `contexto` de cada bloque (la fila 1 queda antes del
+               encabezado). Pruebas: `tests/extraccion_agente/test_parsers_html_tabla.py` (13; rojo 9 fallas,
+               verde); `tests/extraccion_agente` 556 pasan. Chequeos sin Gemini (`data/diag_62426/`, perfil
+               sintético `^\d+$` y proveedores del esperado):
+               1. Diferencial HEAD contra el cambio en los 26 archivos de referencia (`d1_dump.py`,
+                  `d1_head.json`, `d1_nuevo.json`): solo cambian 624.26.html y Comparativa (2).html; los 24
+                  PDF y planillas dan fragmentos idénticos (sha1).
+               2. Ofertas legibles (`c2_recuperables.py`, `c2_salida.txt`): 624.26 416/416 con el precio (y
+                  la marca) bajo una columna cuyo encabezado es su proveedor, en una fila de su renglón (10 y
+                  15 tienen una segunda fila); Comparativa (2) 4/4 (proveedor y precio en la misma fila).
+               3. Señales (`c3_salida.txt`): 624.26 `columna_de_marca` False -> True, `columnas_por_tabla`
+                  {} -> {36: 1}, deja de ser fragmento sin tabla. Comparativa (2) `columna_de_marca` sigue False
+                  (encabezado Proveedor, Item, Cant, Descripción, PU, Importe), `columnas_por_tabla` {} -> {6: 1}.
+               4. Bloques de 624.26: antes 186 renglones (cantidades como renglones falsos) en 8 bloques, ahora
+                  62 (1..62, sin falsos) en 2 bloques, 1-49 (18.021 caracteres, 45% de
+                  MAX_CARACTERES_POR_BLOQUE) y 50-62 (4.624); los dos `contexto` (2.229) tienen la fila de
+                  proveedores y la de subcolumnas. Comparativa (2): 1 renglón (antes 3: "1", "500", "0").
+               Pendiente: medir con Gemini. Riesgo: el nombre "Compańia Farmaceutica SRL" sale con ń (la
+               lectura del archivo, igual que antes).
 - [x] 1.32 PEDIDO 2099 da 0/467 sin ser un problema del parser. La Hoja2 (la comparativa, 92 filas, decisión
        1.28: solo Hoja2) no tiene nombres de proveedor (encabezados en blanco), por eso el esperado usa
        "Proveedor N". La Hoja1 es otra planilla (17 ítems; 0 de 86 celdas coinciden con la Hoja2 por número de

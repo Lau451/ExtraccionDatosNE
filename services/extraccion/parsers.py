@@ -15,7 +15,8 @@ Supported formats:
   .xlsx / .xls  -> _parse_excel()  (pandas + openpyxl/xlrd)
   .ods          -> _parse_ods()    (pandas + odf engine)
   .pdf          -> _parse_pdf()    (pdfplumber native → Docling lightweight → Vision)
-  .html / .htm  -> _parse_html()   (BeautifulSoup4)
+  .html / .htm  -> _parse_html()   (BeautifulSoup4; parse_document_fragmentos uses
+                   _parse_html_con_tablas(): data tables as markdown tables)
   .jpg / .jpeg / .png / .tiff / .tif -> _parse_image() (Gemini Vision)
 
 Anything else raises UnsupportedFormatError.
@@ -30,7 +31,7 @@ from pathlib import Path
 from typing import Callable
 
 import pandas as pd
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, NavigableString
 
 from services.extraccion.config import CLIENT, generate_with_fallback
 
@@ -773,12 +774,16 @@ def _parse_html(filepath: Path) -> str:
     for tag in soup(["script", "style"]):
         tag.decompose()
 
-    text = soup.get_text(separator="\n")
-    lines = [line.strip() for line in text.splitlines()]
-    clean_text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    clean_text = _limpiar_texto_html(soup.get_text(separator="\n"))
 
     logger.info("pipeline=bs4_html file=%s chars=%d", filepath.name, len(clean_text))
     return clean_text
+
+
+def _limpiar_texto_html(text: str) -> str:
+    """`_parse_html`'s cleanup of the flattened text: lines stripped, at most one blank line."""
+    lines = [line.strip() for line in text.splitlines()]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
 def _parse_image(filepath: Path) -> str:
@@ -2183,8 +2188,149 @@ def _parse_spreadsheet_fragmentos(filepath: Path) -> list[Fragmento]:
     return fragmentos
 
 
+# HTML limits for colspan / rowspan (WHATWG): larger values are clamped.
+_MAX_COLSPAN_HTML = 1000
+_MAX_ROWSPAN_HTML = 65534
+# Cells of one HTML table grid: past this the spans are not a comparativa (624.26 has 66 x 36)
+# and the table stays as text, so a few bytes of colspan/rowspan cannot build a huge grid.
+_MAX_CELDAS_HTML = 200_000
+
+
+def _texto_de_celda_html(celda) -> str:
+    """A cell's text on one line: whitespace and line breaks (<br>, newlines) collapsed to one
+    space, and '|' written as '/' so it cannot split the markdown row."""
+    return " ".join(celda.get_text(separator=" ").split()).replace("|", "/")
+
+
+def _span_html(valor, maximo: int, cero: int) -> int:
+    """colspan / rowspan as a number: missing or invalid is 1, 0 is `cero`, clamped to maximo."""
+    try:
+        n = int(str(valor).strip())
+    except (TypeError, ValueError):
+        return 1
+    if n == 0:
+        return max(1, min(cero, maximo))
+    return max(1, min(n, maximo))
+
+
+def _filas_html(tabla) -> list[list]:
+    """Cells of each row of a table without tables inside, in document order. Cells outside any
+    <tr> (a header written as <thead><th>..</th></thead>, Comparativa (2)) are a row of their own,
+    one per run of consecutive cells with the same parent."""
+    filas: list[list] = []
+    suelta: list | None = None
+    for elemento in tabla.find_all(["tr", "td", "th"]):
+        if elemento.name == "tr":
+            filas.append(elemento.find_all(["td", "th"], recursive=False))
+            suelta = None
+            continue
+        if elemento.find_parent(["tr", "table"]).name == "tr":
+            continue
+        if suelta is None or suelta[-1].parent is not elemento.parent:
+            suelta = []
+            filas.append(suelta)
+        suelta.append(elemento)
+    return filas
+
+
+def _grilla_html(tabla) -> list[list[str]] | None:
+    """The table as a grid of cell texts: a cell with colspan=n is repeated in its n columns
+    (a provider's name over each of its sub-columns), one with rowspan=n fills the n-1 cells
+    below (rowspan=0: to the last row), and missing cells are empty. None when the grid would
+    pass _MAX_CELDAS_HTML cells."""
+    filas = _filas_html(tabla)
+    grilla: list[dict[int, str]] = []
+    celdas_escritas = 0
+    pendientes: dict[int, list] = {}   # column -> [text, rows still to fill]
+    for i, celdas in enumerate(filas):
+        fila: dict[int, str] = {}
+        for columna, pendiente in list(pendientes.items()):
+            fila[columna] = pendiente[0]
+            pendiente[1] -= 1
+            if pendiente[1] <= 0:
+                del pendientes[columna]
+        columna = 0
+        for celda in celdas:
+            while columna in fila:
+                columna += 1
+            texto = _texto_de_celda_html(celda)
+            ancho = _span_html(celda.get("colspan"), _MAX_COLSPAN_HTML, 1)
+            alto = _span_html(celda.get("rowspan"), _MAX_ROWSPAN_HTML, len(filas) - i)
+            if celdas_escritas + len(fila) + ancho > _MAX_CELDAS_HTML:
+                return None
+            for k in range(ancho):
+                fila[columna + k] = texto
+                if alto > 1:
+                    pendientes[columna + k] = [texto, alto - 1]
+            columna += ancho
+        celdas_escritas += len(fila)
+        if celdas_escritas > _MAX_CELDAS_HTML:
+            return None
+        grilla.append(fila)
+    ancho_total = max((max(f) + 1 for f in grilla if f), default=0)
+    if ancho_total * len(grilla) > _MAX_CELDAS_HTML:
+        return None
+    return [[f.get(c, "") for c in range(ancho_total)] for f in grilla]
+
+
+def _es_tabla_de_datos(grilla: list[list[str]]) -> bool:
+    """A grid, not a layout table: two or more columns and two or more rows with two or more
+    filled cells (a one-row strip "Tipo de Compra | Nro. Gestion | Apertura" or a one-column
+    box "Comentario general" stays text)."""
+    ancho = max((len(f) for f in grilla), default=0)
+    filas_llenas = sum(1 for f in grilla if sum(1 for c in f if c) >= 2)
+    return ancho >= 2 and filas_llenas >= 2
+
+
+def _parse_html_con_tablas(filepath: Path) -> str:
+    """HTML text for the agent (task 1.30, 624.26): `_parse_html`'s text, except that each data
+    table (`_es_tabla_de_datos`) is a markdown table as the PDF path writes it
+    (`_rows_to_markdown`: first non-empty row as header, then the separator, every cell kept,
+    all-empty rows dropped). Text outside those tables is flattened and cleaned as `_parse_html`
+    does, in document order, and parts are separated by a blank line; a document without data
+    tables gives exactly `_parse_html`'s text. A table holding other tables is layout: its own
+    text is flattened and each table inside is read on its own."""
+    soup = BeautifulSoup(filepath.read_bytes(), "html.parser")
+    for tag in soup(["script", "style"]):
+        tag.decompose()
+
+    tablas: dict[int, str] = {}
+    dentro: set[int] = set()
+    for tabla in soup.find_all("table"):
+        if tabla.find("table") is not None:
+            continue
+        grilla = _grilla_html(tabla)
+        if grilla is not None and _es_tabla_de_datos(grilla):
+            tablas[id(tabla)] = _rows_to_markdown(grilla)
+            dentro.update(id(d) for d in tabla.descendants)
+
+    tipos = soup.interesting_string_types
+    partes: list[str] = []
+    textos: list[str] = []
+
+    def cerrar_texto() -> None:
+        texto = _limpiar_texto_html("\n".join(textos))
+        if texto:
+            partes.append(texto)
+        textos.clear()
+
+    for elemento in soup.descendants:
+        if id(elemento) in dentro:
+            continue
+        if id(elemento) in tablas:
+            cerrar_texto()
+            partes.append(tablas[id(elemento)])
+        elif isinstance(elemento, NavigableString) and type(elemento) in tipos:
+            textos.append(str(elemento))
+    cerrar_texto()
+
+    texto = "\n\n".join(partes)
+    logger.info("pipeline=bs4_html_tablas file=%s tables=%d chars=%d", filepath.name, len(tablas), len(texto))
+    return texto
+
+
 def _parse_html_fragmentos(filepath: Path) -> list[Fragmento]:
-    return [Fragmento(paginas=None, hoja=None, texto=_parse_html(filepath))]
+    return [Fragmento(paginas=None, hoja=None, texto=_parse_html_con_tablas(filepath))]
 
 
 def _parse_image_fragmentos(filepath: Path) -> list[Fragmento]:
