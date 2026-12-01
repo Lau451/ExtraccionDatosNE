@@ -584,6 +584,23 @@
              363). El modelo copia la marca de adjudicación de forma no determinística; mostrar el encabezado a
              todos los bloques lo hace más probable. El arreglo es el pendiente de 1.31 (regla en el agente), no
              volver a ocultar el encabezado.
+           - 624.26, diagnóstico sin Gemini (`data/diag_62426/`, `NOTAS.md`): no es una regresión. El camino HTML
+             no cambió entre corridas (`_parse_html_fragmentos` desde e7717ad). Remedidas con v3 las 10 corridas
+             con 624.26 (416 ofertas): con el texto actual da entre 0 y 142 correctas; con el experimento
+             `excel-lineas` (`data/exp_representacion/`, cada celda rotulada "<proveedor> / <subcolumna>", no
+             registrado antes) da 399-401 con 0-2 críticos, mismo modelo y día.
+             - Causa (verificada): el parser HTML (`parsers.py:759-781`) hace `get_text(separator="\n")`; sin
+               colspan ni rowspan y sin las celdas vacías, cada celda queda en una línea suelta y con 1 a 16
+               ofertas por fila no se puede saber de qué proveedor es cada precio. Los 160 críticos de
+               `20261130-094925` son todos columnas corridas (el modelo lee bien los precios y su orden, pero no
+               sabe qué proveedores dejaron la celda vacía).
+             - También: faltan mitades enteras según la corrida (26-61 en una, 1-25 en otra); con `^\d+$` las
+               cantidades abren renglones falsos (sin verificar con el perfil real). Marcas 0/415 en todas las
+               corridas: sin tabla markdown no hay señal de marca (`analizador.py:323`).
+             - Opciones: (A) leer las tablas HTML como tablas markdown con todas las celdas, colspan repetido y
+               rowspan rellenado; (B) una línea por fila con celdas rotuladas, la representación ya medida;
+               (C) A más una línea determinística por bloque columna -> proveedor. Alcance: los 2 HTML del set
+               (Comparativa (2) es una fila por proveedor y hoy da 4/4).
 - [x] 1.32 PEDIDO 2099 da 0/467 sin ser un problema del parser. La Hoja2 (la comparativa, 92 filas, decisión
        1.28: solo Hoja2) no tiene nombres de proveedor (encabezados en blanco), por eso el esperado usa
        "Proveedor N". La Hoja1 es otra planilla (17 ítems; 0 de 86 celdas coinciden con la Hoja2 por número de
