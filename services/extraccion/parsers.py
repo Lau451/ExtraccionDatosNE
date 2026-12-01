@@ -1529,6 +1529,51 @@ def _encabezado_de_una_fila(table) -> list | None:
     return header
 
 
+# Re-detection of a one-row header in its own row band (task 1.33i).
+# Room left of the header in the crop, wide enough for a lost first cell (Bionexo Proveedor ~58 pt).
+_RECORTE_MARGEN_IZQ = 70.0
+# Margin above/below the header and past its right edge in the crop (pt).
+_RECORTE_MARGEN = 1.0
+# Max difference of top, bottom and right edge for the re-detected header to count as the same (pt).
+_RECORTE_TOL_BORDE = 1.0
+
+
+def _encabezado_recortado(page, table):
+    """`table`, or the same one-row header re-detected in its own row band when that finds more cells (task 1.33i).
+
+    `page.find_tables()` snaps vertical edges less than 3 pt apart in chains over
+    the whole page: two extra edges elsewhere (JUNIO page 3: 143.17 and 144.45)
+    join the left border of the header's first cell with the right border of the
+    table beside it, and the header loses that cell. The crop holds only the
+    header's row band (from `_RECORTE_MARGEN_IZQ` left of it to its right edge),
+    so the far edges do not take part. The re-detected table is used only when it
+    is a header (`_encabezado_de_una_fila`) with more cells and the same top,
+    bottom and right edge; a cropped page keeps the page's coordinates, so its
+    cells and bbox are used as they are. Any other table is returned unchanged.
+    """
+    header = _encabezado_de_una_fila(table)
+    if not header:
+        return table
+    x0, top, x1, bottom = table.bbox
+    px0, ptop, px1, pbottom = page.bbox
+    band = page.crop((
+        max(px0, x0 - _RECORTE_MARGEN_IZQ), max(ptop, top - _RECORTE_MARGEN),
+        min(px1, x1 + _RECORTE_MARGEN), min(pbottom, bottom + _RECORTE_MARGEN),
+    ))
+    for candidate in band.find_tables():
+        cx0, ctop, cx1, cbottom = candidate.bbox
+        if (
+            abs(ctop - top) <= _RECORTE_TOL_BORDE
+            and abs(cbottom - bottom) <= _RECORTE_TOL_BORDE
+            and abs(cx1 - x1) <= _RECORTE_TOL_BORDE
+            and len(candidate.rows) == 1
+            and len(candidate.rows[0].cells) > len(table.rows[0].cells)
+            and _encabezado_de_una_fila(candidate)
+        ):
+            return candidate
+    return table
+
+
 def _lineas_de_palabras(words: list[dict]) -> list[dict]:
     """Words grouped into lines by their top (task 1.33f): {text, x0, x1, top, bottom}, in top order."""
     lines: list[list[dict]] = []
@@ -1934,6 +1979,10 @@ def _extract_native_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
     dropped when the next page has no continuation; when the continuation does
     not fit, the page is read as without this rule.
 
+    Task 1.33i: each one-row header is re-detected in its own row band and
+    replaced when that finds more cells with the same edges (see
+    `_encabezado_recortado`).
+
     Raises RuntimeError if pdfplumber is not installed.
     """
     if not PDFPLUMBER_AVAILABLE:
@@ -1948,7 +1997,7 @@ def _extract_native_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
             if not all(_giro_recto(char) for char in page.chars):
                 page = page.filter(_giro_recto)
             found_tables = [
-                table for table in page.find_tables()
+                _encabezado_recortado(page, table) for table in page.find_tables()
                 if not _table_inside_text_lines(page, table)
             ]
             continuacion = None

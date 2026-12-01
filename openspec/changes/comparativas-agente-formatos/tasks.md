@@ -971,6 +971,18 @@
          Descartables y CP 30-26 iguales); (2) bajar `snap_x_tolerance` en toda la página (descartada: cambia
          todos los documentos); (3) resguardo: si hay palabras sueltas a la izquierda del encabezado, no armar
          la sub-tabla y dejar el texto como antes de 1.33f.
+       - Hecho, opción 1 (decisión del usuario: "Opción 1"; sin medir con Gemini por el tope de gasto mensual,
+         queda abierta hasta medir, decisión del usuario 2026-12-01): `parsers._encabezado_recortado` vuelve a
+         correr `find_tables()` sobre el recorte de la franja de cada encabezado de una fila (70 pt a su
+         izquierda, 1 pt de margen) y usa el resultado solo si es un encabezado de una fila con más celdas y el
+         mismo borde superior, inferior y derecho (tolerancia 1 pt); si no, la tabla queda igual. Solo en
+         `_extract_native_pdf_fragmentos`. Tests en `tests/extraccion_agente/test_parsers_encabezado_recortado.py`
+         (5; 2 fallan sin el cambio); `tests/extraccion_agente` + `tests/extraccion`: 871 passed.
+       - Diferencial sin Gemini contra HEAD en los 14 PDF del set: 13 dan fragmentos idénticos; solo cambia
+         Medicamentos JUNIO, fragmentos 2 y 3 (páginas 3 y 4): los 3 encabezados recuperan la celda Proveedor,
+         las ofertas del renglón 3 salen como tabla con su proveedor y Capdevila (2210.50) deja de quedar como
+         texto suelto. Precios perdidos 0 -> 0 en todos.
+       - Falta: medir JUNIO con Gemini (se espera bajar los 7 faltantes y las 2 corridas del renglón 3).
 - [x] 1.33d Clase "encabezado de proveedores en celdas combinadas" (ejemplos: LIC PRIV 12-26, PEDIDO 2099
        Hoja2). Reúne 1.18 y 1.32b: la cantidad y el orden de las columnas de proveedor salen de la propia
        página u hoja.
