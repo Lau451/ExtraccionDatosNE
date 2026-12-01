@@ -45,7 +45,7 @@ from typing import Optional, Sequence
 
 from .modelos import Adjudicacion, MotivoExclusion, OfertaExtraida, OfertaProcesada, PerfilEstructura, Traza
 
-CRITERIOS_OFERTA_VERSION = "CRITERIOS_OFERTA_V2"
+CRITERIOS_OFERTA_VERSION = "CRITERIOS_OFERTA_V3"
 MARCAS_TIPEO_VERSION = "MARCAS_TIPEO_V1"
 
 CRITERIOS_OFERTA_V1 = {
@@ -70,6 +70,15 @@ CRITERIOS_OFERTA_V2 = {
         "unitario, después de las columnas de proveedor): la marca del bloque va solo a la oferta del "
         "adjudicado (mismo nombre, nombre parecido o único precio igual) y las demás del renglón quedan "
         "sin marca; sin adjudicado único el renglón no cambia"
+    ),
+}
+
+# V3 (task 1.30, FARMACIA): V2 plus CO-4b.
+CRITERIOS_OFERTA_V3 = {
+    **CRITERIOS_OFERTA_V2,
+    "CO-4b": (
+        "Todas las ofertas de un renglón (de la misma hoja, de 2 o más proveedores) desestimadas: es una nota "
+        "del renglón que no rechaza a ningún proveedor, CO-4 no se aplica y valen las demás reglas"
     ),
 }
 
@@ -312,7 +321,7 @@ def aplicar_postproceso(
     ofertas: Sequence[OfertaExtraida], perfil: PerfilEstructura, *, columna_de_marca: bool,
     adjudicaciones: Sequence[Adjudicacion] = (),
 ) -> list[OfertaProcesada]:
-    """Apply CRITERIOS_OFERTA_V2 and the normalizations to the joined offers (module doc).
+    """Apply CRITERIOS_OFERTA_V3 and the normalizations to the joined offers (module doc).
 
     adjudicaciones: the sheet's adjudication block (SenalesParser.adjudicaciones, task 1.31); its
     brand goes only to the awarded offer of each renglon. Empty: no such rule.
@@ -329,11 +338,27 @@ def aplicar_postproceso(
     no_cotiza = _textos_no_cotiza(perfil)
 
     # CO-1: no price, price 0 or "no cotiza" is no offer.
-    validas: list[tuple[OfertaExtraida, str, Optional[MotivoExclusion]]] = []
+    leidas: list[tuple[OfertaExtraida, str, bool]] = []
     for oferta in ofertas:
         precio, asterisco = _leer_precio(oferta.precio, no_cotiza)
         if precio is not None:
-            validas.append((oferta, precio, _motivo_propio(oferta, asterisco)))
+            leidas.append((oferta, precio, asterisco))
+
+    # CO-4b: when every offer of a renglon (per sheet, from 2+ providers) is desestimada, the
+    # rejection is a note on the renglon ("SE DESESTIMA POR PROVISION CENTRAL"), not on an offer.
+    por_renglon: dict[tuple[Optional[str], str], list[OfertaExtraida]] = {}
+    for oferta, _, _ in leidas:
+        por_renglon.setdefault((oferta.hoja, oferta.renglon), []).append(oferta)
+    nota_de_renglon = {
+        clave for clave, del_renglon in por_renglon.items()
+        if all(o.desestimada for o in del_renglon) and len({o.proveedor for o in del_renglon}) >= 2
+    }
+    validas: list[tuple[OfertaExtraida, str, Optional[MotivoExclusion]]] = []
+    for oferta, precio, asterisco in leidas:
+        propia = oferta
+        if (oferta.hoja, oferta.renglon) in nota_de_renglon:
+            propia = oferta.model_copy(update={"desestimada": False})
+        validas.append((oferta, precio, _motivo_propio(propia, asterisco)))
 
     renglones: list[str] = list(dict.fromkeys(o.renglon for o, _, _ in validas))
     posicion = {renglon: i for i, renglon in enumerate(renglones)}

@@ -1093,6 +1093,17 @@
          `desestimada`: renglones 88 (13) y 91 (7) enteros, que son filas con la nota del renglón, más 125 y
          128 (1 cada una); 1 `vencimiento` (96). Esta vez 5, 6 y 34 salieron. Ofertas 1001/1037, marcas
          1001/1001, faltantes 29, inventadas 125, críticos 14.
+       - Hecho, post-proceso (decisión del usuario: "Post-proceso (recomendado)"): CO-4b en
+         `postproceso.aplicar_postproceso` y `CRITERIOS_OFERTA_V3`. Si todas las ofertas con precio de un
+         renglón de la misma hoja vienen `desestimada` y son de 2 o más proveedores, es una nota del renglón: CO-4
+         no se aplica y siguen valiendo las demás reglas (alt, vencimiento). Una desestimación de algunas
+         ofertas del renglón (066 MED R13) o de un solo proveedor sigue excluida. Contra: un renglón con todas
+         las ofertas rechazadas de verdad también sale. Tests en `test_postproceso.py` (6 nuevos; 134 passed).
+         Reaplicado sin Gemini a `20261201-172929`: vuelven los renglones 88 (13) y 91 (7); 125 y 128 (una
+         desestimada con otras ofertas incluidas) siguen excluidas; ofertas 1001 -> 1019/1037, inventadas 125
+         -> 127.
+         - Aparte, sin tocar: CO-3 agrupa por (renglón, proveedor) sin la hoja; el mismo proveedor en el mismo
+           número de renglón de dos hojas hace `alt` a la segunda oferta. Lo mostró un test de CO-4b.
 - [x] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
        Criterios sugeridos para unir un fragmento con la tabla de la página anterior (referencia externa,

@@ -15,6 +15,7 @@ from services.extraccion.comparativas_agente.modelos import (
 from services.extraccion.comparativas_agente.postproceso import (
     CRITERIOS_OFERTA_V1,
     CRITERIOS_OFERTA_V2,
+    CRITERIOS_OFERTA_V3,
     CRITERIOS_OFERTA_VERSION,
     MARCAS_TIPEO_VERSION,
     SIN_MARCA,
@@ -64,9 +65,12 @@ def test_criteria_and_typo_map_are_versioned_for_the_trace():
     # Task 1.31: V2 adds the adjudication-block brand rule to the V1 criteria.
     assert list(CRITERIOS_OFERTA_V2) == [*CRITERIOS_OFERTA_V1, "MARCA-ADJUDICACION"]
     assert {k: CRITERIOS_OFERTA_V2[k] for k in CRITERIOS_OFERTA_V1} == CRITERIOS_OFERTA_V1
-    assert CRITERIOS_OFERTA_VERSION == "CRITERIOS_OFERTA_V2"
+    # Task 1.30 (FARMACIA): V3 adds CO-4b, a renglon note that rejects every offer rejects none.
+    assert list(CRITERIOS_OFERTA_V3) == [*CRITERIOS_OFERTA_V2, "CO-4b"]
+    assert {k: CRITERIOS_OFERTA_V3[k] for k in CRITERIOS_OFERTA_V2} == CRITERIOS_OFERTA_V2
+    assert CRITERIOS_OFERTA_VERSION == "CRITERIOS_OFERTA_V3"
     assert MARCAS_TIPEO_VERSION == "MARCAS_TIPEO_V1"
-    assert Traza(prompt_base="PROMPT_BASE_V1", criterios=CRITERIOS_OFERTA_VERSION).criterios == "CRITERIOS_OFERTA_V2"
+    assert Traza(prompt_base="PROMPT_BASE_V1", criterios=CRITERIOS_OFERTA_VERSION).criterios == "CRITERIOS_OFERTA_V3"
 
 
 # ---------------------------------------------------------------------------
@@ -562,3 +566,87 @@ def test_the_input_offers_are_not_modified():
     copia = [o.model_copy(deep=True) for o in ofertas]
     aplicar_postproceso(ofertas, _perfil(), columna_de_marca=True)
     assert ofertas == copia
+
+
+# ---------------------------------------------------------------------------
+# CO-4b: a renglon note that "rejects" every offer rejects none (task 1.30, FARMACIA;
+# user decision "Sí, salen como ofertas normales", fix "Post-proceso")
+# ---------------------------------------------------------------------------
+
+def _decisiones(ofertas):
+    salida = aplicar_postproceso(ofertas, _perfil(), columna_de_marca=True)
+    return [(o.hoja, o.renglon, o.proveedor, o.incluida, o.motivo_exclusion) for o in salida]
+
+
+def test_co4b_every_offer_of_the_renglon_desestimada_means_a_renglon_note_and_they_are_included():
+    # FARMACIA renglon 88: "SE DESESTIMA POR PROVISION CENTRAL" in OBSERVACIONES, model marks all.
+    assert _decisiones([
+        _o(renglon="88", proveedor="ALFA", precio="254.10", desestimada=True),
+        _o(renglon="88", proveedor="BETA", precio="209", desestimada=True),
+        _o(renglon="88", proveedor="GAMA", precio="230", desestimada=True),
+        _o(renglon="89", proveedor="ALFA", precio="10"),
+    ]) == [
+        (None, "88", "ALFA", True, None),
+        (None, "88", "BETA", True, None),
+        (None, "88", "GAMA", True, None),
+        (None, "89", "ALFA", True, None),
+    ]
+
+
+def test_co4b_a_rejection_of_some_offers_of_the_renglon_stays_excluded():
+    # 066 MED: "R13 SE DESESTIMA PRECIO NUEVA ERA" rejects one provider's offer.
+    assert _decisiones([
+        _o(renglon="13", proveedor="ALFA", precio="10", desestimada=True),
+        _o(renglon="13", proveedor="BETA", precio="11"),
+    ]) == [
+        (None, "13", "ALFA", False, "desestimada"),
+        (None, "13", "BETA", True, None),
+    ]
+
+
+def test_co4b_a_renglon_with_a_single_provider_keeps_its_rejection():
+    assert _decisiones([
+        _o(renglon="5", proveedor="ALFA", precio="10", desestimada=True),
+        _o(renglon="5", proveedor="ALFA", precio="12", desestimada=True, alt=True),
+    ]) == [
+        (None, "5", "ALFA", False, "desestimada"),
+        (None, "5", "ALFA", False, "desestimada"),
+    ]
+
+
+def test_co4b_the_other_exclusions_still_apply_to_the_included_offers():
+    assert _decisiones([
+        _o(renglon="7", proveedor="ALFA", precio="10", desestimada=True),
+        _o(renglon="7", proveedor="BETA", precio="11", desestimada=True, alt=True),
+        _o(renglon="7", proveedor="GAMA", precio="12", desestimada=True, nota="Vto 4/27"),
+    ]) == [
+        (None, "7", "ALFA", True, None),
+        (None, "7", "BETA", False, "alt"),
+        (None, "7", "GAMA", False, "vencimiento"),
+    ]
+
+
+def test_co4b_the_renglon_is_counted_per_sheet():
+    assert _decisiones([
+        _o(renglon="1", proveedor="ALFA", precio="10", desestimada=True, hoja="Hoja1"),
+        _o(renglon="1", proveedor="BETA", precio="11", desestimada=True, hoja="Hoja1"),
+        _o(renglon="1", proveedor="GAMA", precio="20", desestimada=True, hoja="Hoja2"),
+        _o(renglon="1", proveedor="DELTA", precio="21", hoja="Hoja2"),
+    ]) == [
+        ("Hoja1", "1", "ALFA", True, None),
+        ("Hoja1", "1", "BETA", True, None),
+        ("Hoja2", "1", "GAMA", False, "desestimada"),
+        ("Hoja2", "1", "DELTA", True, None),
+    ]
+
+
+def test_co4b_offers_without_a_price_do_not_count_against_the_renglon():
+    # N/C is no offer (CO-1): the renglon's offers are the two priced ones, both desestimada.
+    assert _decisiones([
+        _o(renglon="3", proveedor="ALFA", precio="10", desestimada=True),
+        _o(renglon="3", proveedor="BETA", precio="N/C"),
+        _o(renglon="3", proveedor="GAMA", precio="12", desestimada=True),
+    ]) == [
+        (None, "3", "ALFA", True, None),
+        (None, "3", "GAMA", True, None),
+    ]
