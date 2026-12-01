@@ -575,6 +575,15 @@
              066 MED críticos 1 -> 4; PRECIOS LIC 05 1475 -> 1474. Sin la banda de ruido de 2.0b no se puede
              separar ruido de efecto en esas tres.
            - Queda abierta por FARMACIA (1.31 vuelve a fallar) y por 624.26 (HTML, su texto no cambió).
+           - Hipótesis de FARMACIA verificada sin Gemini (bloques con perfil sintético, código `d851627` contra
+             HEAD): antes solo el bloque 0 veía la fila `PROVEEDOR | MARCA | PRECIO UNITARIO` del bloque de
+             adjudicación (dentro del renglón falso "0") y los bloques 1-5 no; ahora los 5 bloques la tienen en el
+             `contexto`. Pero no alcanza como causa única: las 322 marcas distintas caen en los renglones 1-36
+             (160) y 69-103 (152), 10 en 37-68 y ninguna desde el 104; el viejo bloque 0 también veía el
+             encabezado y no copiaba, y en `20261120-085647`, con el código viejo, ya había pasado (marcas 844 ->
+             363). El modelo copia la marca de adjudicación de forma no determinística; mostrar el encabezado a
+             todos los bloques lo hace más probable. El arreglo es el pendiente de 1.31 (regla en el agente), no
+             volver a ocultar el encabezado.
 - [x] 1.32 PEDIDO 2099 da 0/467 sin ser un problema del parser. La Hoja2 (la comparativa, 92 filas, decisión
        1.28: solo Hoja2) no tiene nombres de proveedor (encabezados en blanco), por eso el esperado usa
        "Proveedor N". La Hoja1 es otra planilla (17 ítems; 0 de 86 celdas coinciden con la Hoja2 por número de
