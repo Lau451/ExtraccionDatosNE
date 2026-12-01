@@ -1039,6 +1039,32 @@
          `20261120-085647` da marcas 523/981 en FARMACIA (antes 363): acierta la del adjudicado y sigue
          copiándola en los demás proveedores.
        - Cerrada sin código propio (decisión del usuario, 2026-11-30): en `linea_base/20261130-094925` FARMACIA da marcas 1015/1017; la salida trae marca en 162 ofertas, exactamente las 162 adjudicadas del esperado, y `sin marca` en las otras 973. Lo resolvió la regla de 1.33e (copiar la celda de marca tal cual). Queda un error: renglón 37, CELTYC en DROG DEL LITORAL en vez de BOSCH. Lo decide el modelo, así que lo protege la medición, no un test con Gemini simulado; se reabre si cae fuera de la banda de ruido (2.0b).
+       - Hecho (sin medir con Gemini; decisión del usuario 2026-12-01: "Post-proceso determinístico"). Se reabrió
+         porque en `linea_base/20261201-115653` FARMACIA volvió a copiar la marca del bloque en todos los
+         proveedores (marcas 673/995). Ahora es una regla en código, después del modelo:
+         `analizador.bloque_de_adjudicacion` lee, solo en hojas de cálculo (`Fragmento.hoja`), una fila de
+         encabezado con celdas contiguas PROVEEDOR | MARCA | PRECIO UNITARIO y, debajo, una fila por renglón
+         (renglón = primera celda llena con dígito, `normalizar_renglon`) con proveedor, marca y precio. Es
+         bloque solo si los renglones no se repiten y los adjudicados nombran (igual o parecido) al menos 2
+         columnas de encabezado a su izquierda en al menos la mitad de las filas; si no, Proveedor | Marca |
+         Precio son la comparativa misma (05-26 PRE ADJUDICACIÓN). Viaja en `SenalesParser.adjudicaciones` y
+         en `Traza.adjudicaciones` (modelo `Adjudicacion`; vacío en resultados anteriores = regla no
+         aplicada). `postproceso.aplicar_postproceso(..., adjudicaciones=)`: en cada renglón de la hoja, la
+         oferta del adjudicado (misma `_clave_proveedor`, si no nombre parecido `claves_parecidas`: prefijo,
+         una letra o palabras contenidas, si no único precio igual; varias por nombre se separan por precio)
+         toma la marca del bloque (`normalizar_marca`) y las demás del renglón quedan `sin marca`; sin
+         adjudicado único el renglón no cambia. `reaplicar_postproceso` usa el bloque guardado. Criterios
+         `CRITERIOS_OFERTA_V2` (V1 + "MARCA-ADJUDICACION"). Archivos: `analizador.py`, `postproceso.py`,
+         `orquestador.py`, `modelos.py`; tests en `test_analizador.py` (6), `test_postproceso.py` (15) y
+         `test_orquestador.py` (3); `tests/extraccion_agente` 537 passed.
+         Detector sobre las 10 planillas del set: solo FARMACIA (162 filas, = las 162 adjudicadas del
+         esperado). Encabezado PROVEEDOR | MARCA | PRECIO UNITARIO aparece en FARMACIA y en 05-26 PRE
+         ADJUDICACIÓN (descartada: no hay columnas de proveedor antes); 0 en c10150_sept, Muni Rivadavia
+         c1449, 066-2026 MED, 11-26 Medicamentos, 34-26, PEDIDO 2099, PRECIOS LIC 05 2026 y
+         medicamentos_nov_26.xls. Reaplicada la regla, sin Gemini, a la salida de FARMACIA de
+         `20261201-115653` (`completo.csv`, con el bloque leído del documento; comparación de
+         `scripts/medir_comparativas`): marcas 673 -> 995 de 995 ofertas correctas (con marca 508 -> 162);
+         ofertas correctas, faltantes (42), inventadas (118) y críticos (1) no cambian.
 - [x] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
        Criterios sugeridos para unir un fragmento con la tabla de la página anterior (referencia externa,

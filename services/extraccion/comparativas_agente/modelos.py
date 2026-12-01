@@ -117,6 +117,19 @@ class ResultadoBloque(BaseModel):
     problemas: list[Problema] = Field(default_factory=list)
 
 
+class Adjudicacion(BaseModel):
+    """One row of an adjudication block (task 1.31): beside a comparativa with providers in columns,
+    one row per renglon with the awarded provider, its brand and its unit price, read by the parser
+    signals (analizador.bloque_de_adjudicacion). The post-process gives the brand only to the
+    awarded offer of the renglon."""
+
+    hoja: Optional[str] = None
+    renglon: str                      # normalized as the extractor's ("01" -> "1")
+    proveedor: str                    # as written in the block (may differ from its column header)
+    marca: str                        # raw cell text
+    precio: str                       # unit price, 2 decimals
+
+
 class Traza(BaseModel):
     """What one extraction used and found, stored in processing_sessions.traza (design 4)."""
 
@@ -134,6 +147,9 @@ class Traza(BaseModel):
     # Parser control (task 1.33a): first page -> `$` prices of its raw text missing from the fragment
     # the model got. Only pages that lost some; trace only, no warning and no reprocessing.
     precios_perdidos: dict[int, int] = Field(default_factory=dict)
+    # Adjudication block of the document (task 1.31), stored so re-applying the post-process gives
+    # the brand to the same awarded offers; empty when there is none and in results stored before.
+    adjudicaciones: list[Adjudicacion] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _capas_validas(self) -> Traza:

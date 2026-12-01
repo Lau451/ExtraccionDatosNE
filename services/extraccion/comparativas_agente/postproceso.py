@@ -20,6 +20,14 @@ With a brand column the brand is the cell as written, whitespace collapsed (task
 "Copiar la celda tal cual"): no first brand, no company suffix, no laboratory picked out of a
 product description. The typo map only rewrites a whole cell that is one of its entries.
 
+Adjudication block (task 1.31, decision "Post-proceso determinístico"): when the sheet has one
+(analizador.bloque_de_adjudicacion: one row per renglon with the awarded provider, its brand and
+its unit price), the block's brand goes only to the awarded offer of the renglon and the other
+offers of the renglon are sin marca, whatever brand the model copied onto them. The awarded offer
+is the one with the same provider name, else a similar one, else the only one with the same unit
+price; without a unique match the renglon is left as it is. The block is stored in
+Traza.adjudicaciones for reaplicar_postproceso.
+
 The rules mirror the ones the expected files of the reference set were built with (tasks 0.1b and
 0.1c): the expiry keywords and loose dates of the expiry audit, and the brand typo map, versioned
 in marcas_tipeo.json (MARCAS_TIPEO_V<n>). The trace records CRITERIOS_OFERTA_VERSION and
@@ -35,9 +43,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional, Sequence
 
-from .modelos import MotivoExclusion, OfertaExtraida, OfertaProcesada, PerfilEstructura, Traza
+from .modelos import Adjudicacion, MotivoExclusion, OfertaExtraida, OfertaProcesada, PerfilEstructura, Traza
 
-CRITERIOS_OFERTA_VERSION = "CRITERIOS_OFERTA_V1"
+CRITERIOS_OFERTA_VERSION = "CRITERIOS_OFERTA_V2"
 MARCAS_TIPEO_VERSION = "MARCAS_TIPEO_V1"
 
 CRITERIOS_OFERTA_V1 = {
@@ -52,6 +60,17 @@ CRITERIOS_OFERTA_V1 = {
     "CO-9": "Fila de proveedor repetida en un renglón que copia el precio de un renglón vecino: excluida (duplicada)",
     "CO-10": "Renglón con cantidad 0 o 'no se compra': sus ofertas se incluyen",
     "CO-11": "Precio muy lejos del resto del renglón: se incluye tal cual (advertencia de escala aparte)",
+}
+
+# V2 (task 1.31): V1 plus the brand of an adjudication block.
+CRITERIOS_OFERTA_V2 = {
+    **CRITERIOS_OFERTA_V1,
+    "MARCA-ADJUDICACION": (
+        "Hoja con bloque de adjudicación (una fila por renglón con proveedor adjudicado, marca y precio "
+        "unitario, después de las columnas de proveedor): la marca del bloque va solo a la oferta del "
+        "adjudicado (mismo nombre, nombre parecido o único precio igual) y las demás del renglón quedan "
+        "sin marca; sin adjudicado único el renglón no cambia"
+    ),
 }
 
 SIN_MARCA = "sin marca"
@@ -139,6 +158,85 @@ def columna_de_marca_guardada(traza: Traza, ofertas: Sequence[OfertaProcesada]) 
 
 
 # ---------------------------------------------------------------------------
+# Adjudication block (task 1.31)
+# ---------------------------------------------------------------------------
+
+def _distancia_maxima_uno(a: str, b: str) -> bool:
+    """Edit distance of a and b is at most 1."""
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) <= 1
+    corto, largo = (a, b) if len(a) < len(b) else (b, a)
+    return any(largo[:i] + largo[i + 1:] == corto for i in range(len(largo)))
+
+
+def claves_parecidas(a: str, b: str) -> bool:
+    """Two provider keys (extractor._clave_proveedor) name the same provider written differently:
+    one starts with the other (KELLERHOF/KELLERHOFF, COMPAÑIA FARMAC/COMPAÑIA FARMACEUTICA), one
+    letter apart, or the words of one are all in the other (RIGONI/RIGONI (LABELEC)). Equal keys
+    are not "similar": the caller checks them first."""
+    if not a or not b or a == b:
+        return False
+    corto, largo = sorted((a, b), key=len)
+    if len(corto) >= 4 and largo.startswith(corto):
+        return True
+    if len(corto) >= 5 and _distancia_maxima_uno(a, b):
+        return True
+    return set(corto.split()) <= set(largo.split())
+
+
+def _clave_proveedor(nombre: str) -> str:
+    from .extractor import _clave_proveedor as clave  # noqa: PLC0415 - extractor imports this module
+    return clave(nombre)
+
+
+def _clave_renglon(renglon: str) -> str:
+    from .extractor import normalizar_renglon  # noqa: PLC0415 - extractor imports this module
+    return normalizar_renglon(renglon)
+
+
+def _adjudicada(candidatas: list[int], ofertas: Sequence[OfertaProcesada], adjudicacion: Adjudicacion) -> Optional[int]:
+    """Index of the awarded offer among candidatas (one renglon of one sheet), or None when it is
+    not unique: same provider key, else a similar key, else the same unit price; several
+    by name are told apart by the price."""
+    precio = _precio_en_centavos(adjudicacion.precio)
+    clave = _clave_proveedor(adjudicacion.proveedor)
+    por_precio = [i for i in candidatas if _precio_en_centavos(ofertas[i].precio_normalizado) == precio]
+    for coincide in (
+        lambda otra: otra == clave,
+        lambda otra: claves_parecidas(otra, clave),
+    ):
+        por_nombre = [i for i in candidatas if coincide(_clave_proveedor(ofertas[i].proveedor))]
+        if len(por_nombre) == 1:
+            return por_nombre[0]
+        if por_nombre:
+            mismas = [i for i in por_nombre if i in por_precio]
+            return mismas[0] if len(mismas) == 1 else None
+    return por_precio[0] if len(por_precio) == 1 else None
+
+
+def _marca_de_adjudicacion(
+    ofertas: list[OfertaProcesada], adjudicaciones: Sequence[Adjudicacion],
+) -> list[OfertaProcesada]:
+    """The block's brand only on the awarded offer of each renglon, sin marca on the others; a
+    renglon without a unique awarded offer, or without a block row, is left as it is."""
+    por_renglon: dict[tuple[Optional[str], str], list[int]] = {}
+    for i, oferta in enumerate(ofertas):
+        por_renglon.setdefault((oferta.hoja, _clave_renglon(oferta.renglon)), []).append(i)
+    salida = list(ofertas)
+    for adjudicacion in adjudicaciones:
+        candidatas = por_renglon.get((adjudicacion.hoja, _clave_renglon(adjudicacion.renglon)), [])
+        elegida = _adjudicada(candidatas, ofertas, adjudicacion)
+        if elegida is None:
+            continue
+        for i in candidatas:
+            marca = normalizar_marca(adjudicacion.marca) if i == elegida else SIN_MARCA
+            salida[i] = salida[i].model_copy(update={"marca_normalizada": marca})
+    return salida
+
+
+# ---------------------------------------------------------------------------
 # Price
 # ---------------------------------------------------------------------------
 
@@ -212,8 +310,12 @@ def _motivo_propio(oferta: OfertaExtraida, asterisco: bool) -> Optional[MotivoEx
 
 def aplicar_postproceso(
     ofertas: Sequence[OfertaExtraida], perfil: PerfilEstructura, *, columna_de_marca: bool,
+    adjudicaciones: Sequence[Adjudicacion] = (),
 ) -> list[OfertaProcesada]:
-    """Apply CRITERIOS_OFERTA_V1 and the normalizations to the joined offers (module doc).
+    """Apply CRITERIOS_OFERTA_V2 and the normalizations to the joined offers (module doc).
+
+    adjudicaciones: the sheet's adjudication block (SenalesParser.adjudicaciones, task 1.31); its
+    brand goes only to the awarded offer of each renglon. Empty: no such rule.
 
     columna_de_marca: the parser saw a Marca/Laboratorio/Observaciones header cell in the
     document (SenalesParser, tasks 1.21 and 1.29). The brand is normalized when it is True and
@@ -259,7 +361,7 @@ def aplicar_postproceso(
             if i != elegida:
                 motivos[i] = "alt"
 
-    return [
+    procesadas = [
         OfertaProcesada(
             **oferta.model_dump(include=set(OfertaExtraida.model_fields)),
             precio_normalizado=precio,
@@ -269,11 +371,16 @@ def aplicar_postproceso(
         )
         for (oferta, precio, _), motivo in zip(validas, motivos)
     ]
+    return _marca_de_adjudicacion(procesadas, adjudicaciones) if adjudicaciones else procesadas
 
 
 def reaplicar_postproceso(
     ofertas: Sequence[OfertaProcesada], perfil: PerfilEstructura, traza: Traza,
 ) -> list[OfertaProcesada]:
     """Re-apply the post-process on a stored result (design 3.7) with its stored brand decision
-    (columna_de_marca_guardada), not the parser signal, which needs the document."""
-    return aplicar_postproceso(ofertas, perfil, columna_de_marca=columna_de_marca_guardada(traza, ofertas))
+    (columna_de_marca_guardada) and adjudication block (Traza.adjudicaciones, task 1.31), not the
+    parser signals, which need the document."""
+    return aplicar_postproceso(
+        ofertas, perfil, columna_de_marca=columna_de_marca_guardada(traza, ofertas),
+        adjudicaciones=traza.adjudicaciones,
+    )

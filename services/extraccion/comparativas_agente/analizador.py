@@ -14,6 +14,7 @@ import re
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import TYPE_CHECKING, get_args
 
 from google.genai import types
@@ -23,7 +24,8 @@ from services.extraccion.config import generate_with_fallback, get_next_client
 from services.extraccion.gemini_errors import GeminiTruncationError, handle_gemini_errors
 
 from .modelo_ia import MODELO_PRINCIPAL, MODELO_RESPALDO, config_json
-from .modelos import Layout, PerfilEstructura
+from .modelos import Adjudicacion, Layout, PerfilEstructura
+from .postproceso import _precio_en_centavos, claves_parecidas
 
 if TYPE_CHECKING:
     from services.extraccion.parsers import Fragmento
@@ -64,6 +66,7 @@ class SenalesParser:
     fragmentos_sin_tabla: list[str]         # provenance labels
     columna_de_marca: bool = False          # a table header cell names Marca/Laboratorio/Observaciones;
                                             # the post-process's only brand decision (task 1.29)
+    adjudicaciones: tuple[Adjudicacion, ...] = ()  # adjudication block rows of every sheet (task 1.31)
 
 
 @dataclass(frozen=True)
@@ -217,6 +220,101 @@ def _hay_encabezado_de_marca(texto: str) -> bool:
     return False
 
 
+# Adjudication block (task 1.31): PROVEEDOR | MARCA | PRECIO UNITARIO in adjacent header cells.
+_ROTULOS_DE_ADJUDICADO = frozenset({"proveedor", "proveedor adjudicado", "adjudicatario", "adjudicado"})
+_ROTULOS_DE_MARCA = frozenset({"marca", "marcas", "laboratorio"})
+
+
+def _filas_de_tablas(texto: str) -> list[list[list[str]]]:
+    """Every markdown pipe table in texto as its rows of cells, separator rows left out."""
+    tablas: list[list[list[str]]] = []
+    en_tabla = False
+    for linea in texto.splitlines():
+        limpia = linea.strip()
+        es_fila = len(limpia) > 1 and limpia.startswith("|") and limpia.endswith("|")
+        if es_fila:
+            if not en_tabla:
+                tablas.append([])
+            celdas = _celdas(limpia)
+            if not all(_SEPARADOR.match(c.replace(" ", "")) for c in celdas):
+                tablas[-1].append(celdas)
+        en_tabla = es_fila
+    return tablas
+
+
+def _columna_de_adjudicado(celdas: list[str]) -> int | None:
+    """Position of the PROVEEDOR cell of a PROVEEDOR | MARCA | PRECIO UNITARIO header, if any."""
+    for j in range(len(celdas) - 2):
+        precio = _normalizar(celdas[j + 2]).split()
+        if (_normalizar(celdas[j]) in _ROTULOS_DE_ADJUDICADO and _normalizar(celdas[j + 1]) in _ROTULOS_DE_MARCA
+                and "precio" in precio and any(p.startswith("unit") for p in precio)):
+            return j
+    return None
+
+
+def _renglon_de_fila(celdas: list[str]) -> str | None:
+    """The renglon of a data row: its first filled cell, when it is a short code with a digit."""
+    from .extractor import normalizar_renglon  # noqa: PLC0415 - extractor loads this package's heavy modules
+
+    primera = next((c for c in celdas if c), "")
+    if not primera or len(primera) > 10 or not any(ch.isdigit() for ch in primera):
+        return None
+    return normalizar_renglon(primera)
+
+
+def _bloque_de_una_tabla(filas: list[list[str]], hoja: str) -> list[Adjudicacion]:
+    from .extractor import _clave_proveedor  # noqa: PLC0415 - extractor loads this package's heavy modules
+
+    for h, encabezado in enumerate(filas):
+        j = _columna_de_adjudicado(encabezado)
+        if j is None:
+            continue
+        # Provider columns: the filled header cells before the block.
+        columnas = {k: _clave_proveedor(encabezado[k]) for k in range(j) if encabezado[k]}
+        filas_del_bloque: list[Adjudicacion] = []
+        nombradas: set[int] = set()
+        con_columna = 0
+        for celdas in filas[h + 1:]:
+            if len(celdas) != len(encabezado) or _columna_de_adjudicado(celdas) is not None:
+                continue
+            proveedor, marca, precio = celdas[j], celdas[j + 1], celdas[j + 2]
+            renglon = _renglon_de_fila(celdas[:j])
+            centavos = _precio_en_centavos(precio) if precio else None
+            if not proveedor or renglon is None or centavos is None or centavos <= 0:
+                continue
+            clave = _clave_proveedor(proveedor)
+            propias = {k for k, otra in columnas.items() if otra and (otra == clave or claves_parecidas(otra, clave))}
+            if propias:
+                con_columna += 1
+                nombradas |= propias
+            filas_del_bloque.append(Adjudicacion(
+                hoja=hoja, renglon=renglon, proveedor=proveedor, marca=marca, precio=f"{Decimal(centavos) / 100:.2f}",
+            ))
+        renglones = [a.renglon for a in filas_del_bloque]
+        # One row per renglon, after at least two provider columns its awarded providers name
+        # (most rows): otherwise Proveedor | Marca | Precio are the comparativa itself (one row per
+        # offer, a pre-adjudication sheet).
+        if (filas_del_bloque and len(set(renglones)) == len(renglones) and len(nombradas) >= 2
+                and con_columna * 2 >= len(filas_del_bloque)):
+            return filas_del_bloque
+        return []
+    return []
+
+
+def bloque_de_adjudicacion(fragmento: Fragmento) -> list[Adjudicacion]:
+    """Rows of the adjudication block of a sheet (task 1.31): a header row with adjacent
+    PROVEEDOR | MARCA | PRECIO UNITARIO cells after the provider columns, then one row per renglon
+    with the awarded provider (named as one of those columns, maybe written differently), its brand
+    and its unit price. Only spreadsheets (Fragmento.hoja); empty when there is no such block."""
+    if fragmento.hoja is None:
+        return []
+    adjudicaciones: list[Adjudicacion] = []
+    for filas in _filas_de_tablas(fragmento.texto):
+        adjudicaciones += _bloque_de_una_tabla(filas, fragmento.hoja)
+    renglones = Counter(a.renglon for a in adjudicaciones)
+    return [a for a in adjudicaciones if renglones[a.renglon] == 1]
+
+
 def calcular_senales(fragmentos: list[Fragmento]) -> SenalesParser:
     """Signals over all fragments (cheap: no model involved)."""
     columnas: Counter[int] = Counter()
@@ -237,6 +335,7 @@ def calcular_senales(fragmentos: list[Fragmento]) -> SenalesParser:
         encabezado_repetido=any(veces > 1 for veces in vistos.values()),
         fragmentos_sin_tabla=sin_tabla,
         columna_de_marca=columna_de_marca,
+        adjudicaciones=tuple(a for fragmento in fragmentos for a in bloque_de_adjudicacion(fragmento)),
     )
 
 

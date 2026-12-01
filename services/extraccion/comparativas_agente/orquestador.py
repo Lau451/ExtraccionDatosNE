@@ -59,7 +59,11 @@ def ejecutar(ruta_archivo: Path, instrucciones_cliente: Optional[str] = None) ->
     extraccion = extraer_bloques(bloques, perfil, instrucciones_cliente)
     # The brand decision comes from the document headers, not from the profile's roles (task 1.29).
     columna_de_marca = analisis.senales.columna_de_marca
-    ofertas = aplicar_postproceso(extraccion.ofertas, perfil, columna_de_marca=columna_de_marca)
+    # An adjudication block gives its brand only to the awarded offer (task 1.31).
+    adjudicaciones = list(analisis.senales.adjudicaciones)
+    ofertas = aplicar_postproceso(
+        extraccion.ofertas, perfil, columna_de_marca=columna_de_marca, adjudicaciones=adjudicaciones,
+    )
 
     incluidas = sum(oferta.incluida for oferta in ofertas)
     logger.info(
@@ -85,6 +89,7 @@ def ejecutar(ruta_archivo: Path, instrucciones_cliente: Optional[str] = None) ->
             problemas=list(extraccion.problemas),
             columna_de_marca=columna_de_marca,
             precios_perdidos=precios_perdidos,
+            adjudicaciones=adjudicaciones,
         ),
         huella=analisis.huella,
         marcas_tipeo=MARCAS_TIPEO_VERSION,

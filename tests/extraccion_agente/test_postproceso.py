@@ -1,11 +1,20 @@
 """Deterministic post-process: valid-offer criteria CO-1 to CO-11 and normalizations
 (openspec comparativas-agente-formatos, spec "criterios de oferta válida", design 3.7, task 1.10b)."""
 
+import json
+
 import pytest
 
-from services.extraccion.comparativas_agente.modelos import OfertaExtraida, OfertaProcesada, PerfilEstructura, Traza
+from services.extraccion.comparativas_agente.modelos import (
+    Adjudicacion,
+    OfertaExtraida,
+    OfertaProcesada,
+    PerfilEstructura,
+    Traza,
+)
 from services.extraccion.comparativas_agente.postproceso import (
     CRITERIOS_OFERTA_V1,
+    CRITERIOS_OFERTA_V2,
     CRITERIOS_OFERTA_VERSION,
     MARCAS_TIPEO_VERSION,
     SIN_MARCA,
@@ -52,9 +61,12 @@ def _decision(oferta, perfil=None):
 
 def test_criteria_and_typo_map_are_versioned_for_the_trace():
     assert list(CRITERIOS_OFERTA_V1) == [f"CO-{n}" for n in range(1, 12)]
-    assert CRITERIOS_OFERTA_VERSION == "CRITERIOS_OFERTA_V1"
+    # Task 1.31: V2 adds the adjudication-block brand rule to the V1 criteria.
+    assert list(CRITERIOS_OFERTA_V2) == [*CRITERIOS_OFERTA_V1, "MARCA-ADJUDICACION"]
+    assert {k: CRITERIOS_OFERTA_V2[k] for k in CRITERIOS_OFERTA_V1} == CRITERIOS_OFERTA_V1
+    assert CRITERIOS_OFERTA_VERSION == "CRITERIOS_OFERTA_V2"
     assert MARCAS_TIPEO_VERSION == "MARCAS_TIPEO_V1"
-    assert Traza(prompt_base="PROMPT_BASE_V1", criterios=CRITERIOS_OFERTA_VERSION).criterios == "CRITERIOS_OFERTA_V1"
+    assert Traza(prompt_base="PROMPT_BASE_V1", criterios=CRITERIOS_OFERTA_VERSION).criterios == "CRITERIOS_OFERTA_V2"
 
 
 # ---------------------------------------------------------------------------
@@ -392,6 +404,104 @@ def test_reapplying_an_old_result_without_the_decision_keeps_its_stored_brands(c
     for perfil in (_perfil(), _perfil(columnas=_SIN_ROL_DE_MARCA)):
         assert reaplicar_postproceso(guardadas, perfil, _traza()) == guardadas
     assert columna_de_marca_guardada(_traza(), guardadas) is columna_de_marca
+
+
+# ---------------------------------------------------------------------------
+# Brand of an adjudication block (task 1.31, decision "Post-proceso determinístico")
+# ---------------------------------------------------------------------------
+
+def _adj(renglon="1", proveedor="BETA", marca="LAFEDAR", precio="9.00", hoja="Hoja 1") -> Adjudicacion:
+    return Adjudicacion(hoja=hoja, renglon=renglon, proveedor=proveedor, marca=marca, precio=precio)
+
+
+def _renglon_copiado(renglon="1", hoja="Hoja 1", **precios):
+    """The model copied the block's brand onto every provider of the renglon."""
+    precios = precios or {"ALFA": "10", "BETA": "9", "GAMA": "11"}
+    return [_o(renglon=renglon, proveedor=p, precio=v, marca="ELEA", hoja=hoja) for p, v in precios.items()]
+
+
+def _marcas(ofertas, adjudicaciones):
+    salida = aplicar_postproceso(ofertas, _perfil(), columna_de_marca=True, adjudicaciones=adjudicaciones)
+    return [(o.renglon, o.proveedor, o.marca_normalizada) for o in salida]
+
+
+def test_the_brand_of_an_adjudication_block_goes_only_to_the_awarded_offer():
+    ofertas = _renglon_copiado() + _renglon_copiado("2")
+    assert _marcas(ofertas, [_adj("1", "BETA", "LAFEDAR "), _adj("2", "ALFA S.A.", "DENVAER", "10.00")]) == [
+        ("1", "ALFA", SIN_MARCA), ("1", "BETA", "LAFEDAR"), ("1", "GAMA", SIN_MARCA),
+        ("2", "ALFA", "DENVER"), ("2", "BETA", SIN_MARCA), ("2", "GAMA", SIN_MARCA),
+    ]
+
+
+@pytest.mark.parametrize("adjudicado, oferente", [
+    ("KELLERHOFF", "KELLERHOF"),                          # one letter more
+    ("COMPAÑÍA FARMAC", "COMPAÑIA FARMACEUTICA"),         # cut name
+    ("RIGONI", "RIGONI (LABELEC)"),                       # fewer words
+])
+def test_the_awarded_provider_is_found_with_its_name_written_differently(adjudicado, oferente):
+    ofertas = _renglon_copiado(**{"COMPAÑIA MEDICA": "10", oferente: "9", "GAMA": "11"})
+    assert _marcas(ofertas, [_adj(proveedor=adjudicado, precio="7.00")]) == [
+        ("1", "COMPAÑIA MEDICA", SIN_MARCA), ("1", oferente, "LAFEDAR"), ("1", "GAMA", SIN_MARCA)]
+
+
+def test_an_awarded_provider_with_another_name_is_found_by_its_unique_price():
+    """FARMACIA: FEDERAL PHARMA in the block is the REGIONAL MED column (same unit price)."""
+    ofertas = _renglon_copiado(**{"ALFA": "10", "REGIONAL MED": "538,35", "GAMA": "11"})
+    assert _marcas(ofertas, [_adj(proveedor="FEDERAL PHARMA", precio="538.35")]) == [
+        ("1", "ALFA", SIN_MARCA), ("1", "REGIONAL MED", "LAFEDAR"), ("1", "GAMA", SIN_MARCA)]
+
+
+@pytest.mark.parametrize("adjudicacion", [
+    _adj(proveedor="OMEGA", precio="10.00"),            # no similar name and the price is in two offers
+    _adj(proveedor="OMEGA", precio="5.00"),             # no similar name and no offer with the price
+    _adj(proveedor="COMPAÑIA", precio="5.00"),          # two similar names, neither with the price
+    _adj(renglon="9"),                                   # another renglon
+    _adj(hoja="Hoja 2"),                                 # another sheet
+])
+def test_without_a_unique_awarded_offer_the_renglon_is_left_unchanged(adjudicacion):
+    ofertas = _renglon_copiado(**{"COMPAÑIA MEDICA": "10", "COMPAÑIA FARMACEUTICA": "10", "GAMA": "11"})
+    assert _marcas(ofertas, [adjudicacion]) == _marcas(ofertas, [])
+    assert {marca for _, _, marca in _marcas(ofertas, [adjudicacion])} == {"ELEA"}
+
+
+def test_two_similar_names_are_told_apart_by_the_price():
+    ofertas = _renglon_copiado(**{"COMPAÑIA MEDICA": "10", "COMPAÑIA FARMACEUTICA": "9", "GAMA": "11"})
+    assert _marcas(ofertas, [_adj(proveedor="COMPAÑIA", precio="9.00")]) == [
+        ("1", "COMPAÑIA MEDICA", SIN_MARCA), ("1", "COMPAÑIA FARMACEUTICA", "LAFEDAR"), ("1", "GAMA", SIN_MARCA)]
+
+
+def test_without_adjudication_block_the_brands_are_as_before():
+    ofertas = _renglon_copiado()
+    sin_bloque = aplicar_postproceso(ofertas, _perfil(), columna_de_marca=True)
+    assert sin_bloque == aplicar_postproceso(ofertas, _perfil(), columna_de_marca=True, adjudicaciones=[])
+    assert [o.marca_normalizada for o in sin_bloque] == ["ELEA"] * 3
+
+
+def test_the_adjudication_rule_keeps_prices_and_exclusions():
+    ofertas = _renglon_copiado() + [_o(renglon="1", proveedor="BETA", precio="8", marca="ELEA", hoja="Hoja 1", alt=True)]
+    con = aplicar_postproceso(ofertas, _perfil(), columna_de_marca=True, adjudicaciones=[_adj(precio="9.00")])
+    sin = aplicar_postproceso(ofertas, _perfil(), columna_de_marca=True)
+    assert [o.model_dump(exclude={"marca_normalizada"}) for o in con] == [o.model_dump(exclude={"marca_normalizada"}) for o in sin]
+    assert [o.marca_normalizada for o in con] == [SIN_MARCA, "LAFEDAR", SIN_MARCA, SIN_MARCA]
+
+
+def test_the_trace_stores_the_adjudication_block():
+    traza = _traza(adjudicaciones=[_adj().model_dump()])
+    assert Traza.model_validate(json.loads(traza.model_dump_json())) == traza
+    assert traza.adjudicaciones == [_adj()]
+    assert _traza().adjudicaciones == []   # a result stored before task 1.31
+
+
+def test_reapplying_uses_the_adjudication_block_stored_in_the_trace():
+    procesadas = aplicar_postproceso(_renglon_copiado(), _perfil(), columna_de_marca=True)
+    guardadas = [OfertaProcesada.model_validate(o.model_dump(mode="json")) for o in procesadas]
+
+    con = reaplicar_postproceso(guardadas, _perfil(), _traza(columna_de_marca=True, adjudicaciones=[_adj().model_dump()]))
+    sin = reaplicar_postproceso(guardadas, _perfil(), _traza(columna_de_marca=True))
+
+    assert [o.marca_normalizada for o in con] == [SIN_MARCA, "LAFEDAR", SIN_MARCA]
+    assert sin == guardadas
+    assert reaplicar_postproceso(con, _perfil(), _traza(columna_de_marca=True, adjudicaciones=[_adj().model_dump()])) == con
 
 
 # ---------------------------------------------------------------------------

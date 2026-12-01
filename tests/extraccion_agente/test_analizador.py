@@ -11,7 +11,8 @@ import pytest
 from google.genai import types
 
 import services.extraccion.comparativas_agente.analizador as an
-from services.extraccion.comparativas_agente.modelos import PerfilEstructura
+from services.extraccion.comparativas_agente.analizador import SenalesParser
+from services.extraccion.comparativas_agente.modelos import Adjudicacion, PerfilEstructura
 from services.extraccion.gemini_errors import GeminiTruncationError
 from services.extraccion.parsers import Fragmento
 
@@ -234,6 +235,79 @@ def test_senales_fila_de_una_celda_que_empieza_por_laboratorio_sigue_contando():
 def test_senales_sin_celda_de_marca_no_hay_columna_de_marca():
     fragmentos = _paginas(_tabla(["Renglón", "Descripción", "Sin marca", "P.Unit"], ["1", "X", "", "10,00"]))
     assert an.calcular_senales(fragmentos).columna_de_marca is False
+
+
+# Task 1.31: an adjudication block beside a comparativa with providers in columns (FARMACIA: one
+# row per renglon with PROVEEDOR | MARCA | PRECIO UNITARIO | PRECIO TOTAL after the provider
+# price columns). Detected from the header cells and the rows, never from client or file names.
+
+_ENCABEZADO_FARMACIA = ["", "1ª entrega", "MEDICAMENTOS", "OBSERVACIONES", "ALFA", "KELLERHOF", "RIGONI (LABELEC)",
+                        "REGIONAL MED", "PROVEEDOR", "MARCA", "PRECIO UNITARIO", "PRECIO TOTAL"]
+
+
+def _hoja_farmacia(hoja="Hoja 1") -> Fragmento:
+    # A spreadsheet is parsed with header=None: the table opens with an empty row.
+    return Fragmento(paginas=None, hoja=hoja, texto=_tabla(
+        [""] * 12,
+        ["", "", "", "", "1", "2", "3", "4", "", "", "", ""],
+        _ENCABEZADO_FARMACIA,
+        ["1", "450", "Aciclovir 800 mg", "", "615.12", "454.43", "", "538.35", "ALFA S.A.", "ELEA", "615.12", "276804"],
+        ["2", "100", "Acido fusidico", "", "4918.49", "3699.94", "", "", "KELLERHOFF", "LAFEDAR", "3699.94", "369994"],
+        ["5", "0", "Agua destilada", "SE DESESTIMA", "333.12", "354", "", "", "", "", "", ""],
+        ["03", "30", "Acitretina", "", "8563.81", "", "29000", "", "RIGONI", "IVAX", "29.000,00", "870000"],
+    ))
+
+
+def test_bloque_de_adjudicacion_una_fila_por_renglon_despues_de_las_columnas_de_proveedor():
+    assert an.bloque_de_adjudicacion(_hoja_farmacia()) == [
+        Adjudicacion(hoja="Hoja 1", renglon="1", proveedor="ALFA S.A.", marca="ELEA", precio="615.12"),
+        Adjudicacion(hoja="Hoja 1", renglon="2", proveedor="KELLERHOFF", marca="LAFEDAR", precio="3699.94"),
+        Adjudicacion(hoja="Hoja 1", renglon="3", proveedor="RIGONI", marca="IVAX", precio="29000.00"),
+    ]
+
+
+def test_senales_llevan_el_bloque_de_adjudicacion_de_cada_hoja():
+    senales = an.calcular_senales([_hoja_farmacia("Hoja 1"), _hoja_farmacia("Hoja 2")])
+    assert [(a.hoja, a.renglon) for a in senales.adjudicaciones] == [
+        ("Hoja 1", "1"), ("Hoja 1", "2"), ("Hoja 1", "3"), ("Hoja 2", "1"), ("Hoja 2", "2"), ("Hoja 2", "3")]
+
+
+def test_senales_sin_bloque_de_adjudicacion_por_defecto():
+    assert SenalesParser(columnas_por_tabla={}, encabezado_repetido=False, fragmentos_sin_tabla=[]).adjudicaciones == ()
+    assert an.calcular_senales(_paginas(_tabla(["Renglón", "MARCA", "ALFA"], ["1", "ELEA", "10"]))).adjudicaciones == ()
+
+
+def test_bloque_de_adjudicacion_no_aplica_a_un_pdf():
+    """Only spreadsheets (Fragmento.hoja): the same rows in a PDF page are not read."""
+    pagina = Fragmento(paginas=(1, 1), hoja=None, texto=_hoja_farmacia().texto)
+    assert an.bloque_de_adjudicacion(pagina) == []
+    assert an.calcular_senales([pagina]).adjudicaciones == ()
+
+
+def test_planilla_de_preadjudicacion_con_una_fila_por_oferta_no_es_bloque_de_adjudicacion():
+    """LICITACION 05-26 PRE ADJUDICACION: Proveedor | Marca | Precio unitario are the comparativa
+    itself (no provider columns before them), one row per offer or per renglon."""
+    for filas in (
+        [["1", "5", "ACEITE", "", "CENTENARIO", "IVAX", "11125", "55625"],
+         ["1", "5", "ACEITE", "", "DROGUERIA LITORAL", "ELEA", "11000", "55000"],
+         ["2", "50", "ADHESIVO", "", "DROGUERIA LITORAL", "LA GOTITA", "2787.84", "139392"]],
+        [["1", "5", "ACEITE", "", "CENTENARIO", "IVAX", "11125", "55625"],
+         ["2", "50", "ADHESIVO", "", "DROGUERIA LITORAL", "LA GOTITA", "2787.84", "139392"]],
+    ):
+        hoja = Fragmento(paginas=None, hoja="Hoja 1", texto=_tabla(
+            [""] * 8,
+            ["R", "1ER ENTREGA", "INSUMOS", "", "", "", "", ""],
+            ["", "", "", "Observaciones", "Proveedor", "Marca", "Precio unitario", "Precio total"],
+            *filas,
+        ))
+        assert an.bloque_de_adjudicacion(hoja) == []
+
+
+def test_bloque_de_adjudicacion_con_un_renglon_repetido_no_se_lee():
+    """One row per renglon: a repeated renglon is a row per offer, not an adjudication block."""
+    fragmento = _hoja_farmacia()
+    texto = fragmento.texto + "\n| 1 | 450 | Aciclovir | | 615.12 | 454.43 | | | KELLERHOF | ELEA | 454.43 | 1 |"
+    assert an.bloque_de_adjudicacion(Fragmento(paginas=None, hoja="Hoja 1", texto=texto)) == []
 
 
 def test_analizar_estructura_devuelve_la_senal_de_marca(gemini):

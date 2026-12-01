@@ -246,6 +246,7 @@ _JSON_AGENTE = {
         "rondas": {},
         "columna_de_marca": True,
         "precios_perdidos": {},  # task 1.33a: pages whose prices the parser lost
+        "adjudicaciones": [],  # task 1.31: rows of the sheet's adjudication block
     },
 }
 
