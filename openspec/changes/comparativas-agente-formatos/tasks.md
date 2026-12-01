@@ -615,6 +615,14 @@
                2 columnas o menos de 2 filas con 2 o más celdas llenas (señales geométricas). Una tabla con
                tablas adentro es diagramación y cada tabla de adentro se lee sola. Una grilla de más de
                200.000 celdas (`_MAX_CELDAS_HTML`; spans que inflan unos pocos bytes) también queda texto.
+               Código en `61d0d48`.
+             - Medido con Gemini (`linea_base/20261201-201114`, gemini-3.8-flash, los 2 HTML, 6 min, sin 429):
+               624.26 393/416 ofertas (antes 0-142 según la corrida), marcas 392/393 (antes 0), críticos 8
+               (columnas corridas; antes 64-189), faltantes 23, inventadas 8; Comparativa (2) 4/4, marcas 4/4.
+               De los 23 faltantes, 14 están en `excluidas` como `vencimiento` ("VTO" dentro de la celda
+               "Precio, marca y comentario", p. ej. "ROSPAW C55760 *VTO 10/27*") y 1 como `alt`; el esperado
+               los cuenta (decisión de 1.28 sobre VTO en 624.26). Es una diferencia de criterio entre CO-5 y
+               ese esperado, no del parser: queda para decidir.
                `parse_document` y
                `parse_document_orden_compra` no cambian. Encabezado de 624.26: la fila 0 (proveedores, cada
                uno en sus 2 columnas) es el encabezado markdown; la fila 1 (`Item | Cant. | Artículo | Unidad |
