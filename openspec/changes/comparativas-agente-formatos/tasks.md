@@ -1065,6 +1065,12 @@
          `20261201-115653` (`completo.csv`, con el bloque leído del documento; comparación de
          `scripts/medir_comparativas`): marcas 673 -> 995 de 995 ofertas correctas (con marca 508 -> 162);
          ofertas correctas, faltantes (42), inventadas (118) y críticos (1) no cambian.
+       - Medido con Gemini (`linea_base/20261201-163107`, gemini-3.8-flash, solo FARMACIA, 3 min, sin 429):
+         marcas 987/987 ofertas correctas (0 marcas distintas; `20261201-115653` 673/995, `20261130-094925`
+         1015/1017). La regla de marca queda resuelta. Aparte, y no por esta regla: ofertas 987/1037 (50
+         faltantes) contra 1017 el 30/11. Los renglones 5 (9), 6 (8) y 34 (4) faltan en las dos corridas
+         posteriores al arreglo de 1.30 y no faltaban antes, así que no es ruido; 88 (11) y 91 (7) faltan en
+         las tres. Queda dentro de 1.30, sin diagnóstico.
 - [x] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
        Criterios sugeridos para unir un fragmento con la tabla de la página anterior (referencia externa,
