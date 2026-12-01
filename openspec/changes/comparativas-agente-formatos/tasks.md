@@ -561,6 +561,20 @@
            repite la fila de nombres en los 4 bloques. El texto de las planillas baja de 3.059.131 a 620.566
            caracteres (-80%) y los bloques de 54 a 39.
          - Falta: medir con Gemini 34-26 y el resto del set cuando se suba el tope.
+         - Medido con Gemini (`linea_base/20261201-115653`, gemini-3.8-flash, las 10 planillas y Medicamentos
+           JUNIO; 35 min; sin 429 ni modelo de respaldo; contra `20261130-094925`): en los 11, ofertas
+           7391 -> 7679 de 7757, críticos 324 -> 13, corridas 321 -> 11, faltantes 247 -> 76, inventadas
+           385 -> 265, marcas 7325 -> 7292.
+           - 34-26: 502 -> 811/822, críticos 312 -> 4, inventadas 196 -> 81.
+           - c10150 310 -> 311/311, críticos 1 -> 0; 11-26, nov_26, 05-26 PRE ADJ y c1449 iguales.
+           - Bajas: FARMACIA ofertas 1017 -> 995 y marcas 1015 -> 673 (322 ofertas `sin marca` en el esperado
+             salen con la marca del bloque de adjudicación, p. ej. renglón 1 ELEA en los 5 proveedores; 42
+             faltantes en los renglones 5, 6, 88 y 91). Es la clase de 1.31: hipótesis sin verificar, antes el
+             encabezado falso le ocultaba a los bloques 1..n el encabezado `MARCA` del bloque de adjudicación y
+             ahora todos lo ven. PEDIDO 2099 466 -> 454 (10 faltantes en el renglón 42, 2 corridas en el 53);
+             066 MED críticos 1 -> 4; PRECIOS LIC 05 1475 -> 1474. Sin la banda de ruido de 2.0b no se puede
+             separar ruido de efecto en esas tres.
+           - Queda abierta por FARMACIA (1.31 vuelve a fallar) y por 624.26 (HTML, su texto no cambió).
 - [x] 1.32 PEDIDO 2099 da 0/467 sin ser un problema del parser. La Hoja2 (la comparativa, 92 filas, decisión
        1.28: solo Hoja2) no tiene nombres de proveedor (encabezados en blanco), por eso el esperado usa
        "Proveedor N". La Hoja1 es otra planilla (17 ítems; 0 de 86 celdas coinciden con la Hoja2 por número de
@@ -946,7 +960,7 @@
          puede pegarse.
        - Medido con Gemini (gemini-3.8-flash, `linea_base/20261123-122614`): LIC PRIV 12-26 83/114 -> 113/114,
          marcas 100%, críticos 31 -> 0; falta renglón 7 Drog Monumento (Abbott, 2132.14).
-- [ ] 1.33i Medicamentos JUNIO página 3 (renglón 3): la sub-tabla sin líneas armada por 1.33f pierde la
+- [x] 1.33i Medicamentos JUNIO página 3 (renglón 3): la sub-tabla sin líneas armada por 1.33f pierde la
        columna Proveedor (filas de 6 celdas; los nombres quedan como texto suelto) y las ofertas salen como
        "Sin proveedor N". En `linea_base/20261130-094925` da 7 de los 12 faltantes de JUNIO y 2 de sus 7
        columnas corridas. Diagnóstico sin Gemini primero (resto de 1.33f).
@@ -982,7 +996,9 @@
          Medicamentos JUNIO, fragmentos 2 y 3 (páginas 3 y 4): los 3 encabezados recuperan la celda Proveedor,
          las ofertas del renglón 3 salen como tabla con su proveedor y Capdevila (2210.50) deja de quedar como
          texto suelto. Precios perdidos 0 -> 0 en todos.
-       - Falta: medir JUNIO con Gemini (se espera bajar los 7 faltantes y las 2 corridas del renglón 3).
+       - Medido con Gemini (`linea_base/20261201-115653`, gemini-3.8-flash, contra `20261130-094925`):
+         JUNIO 1631 -> 1645/1645 ofertas, marcas 1620 -> 1634, faltantes 12 -> 0, corridas 7 -> 0, críticos
+         9 -> 0, inventadas 9 -> 1 (renglón 144, oferta alternativa que el esperado deja afuera). Cerrada.
 - [x] 1.33d Clase "encabezado de proveedores en celdas combinadas" (ejemplos: LIC PRIV 12-26, PEDIDO 2099
        Hoja2). Reúne 1.18 y 1.32b: la cantidad y el orden de las columnas de proveedor salen de la propia
        página u hoja.
