@@ -623,6 +623,11 @@
                "Precio, marca y comentario", p. ej. "ROSPAW C55760 *VTO 10/27*") y 1 como `alt`; el esperado
                los cuenta (decisión de 1.28 sobre VTO en 624.26). Es una diferencia de criterio entre CO-5 y
                ese esperado, no del parser: queda para decidir.
+             - Decisión del usuario (2026-12-01): "El del agente: todo VTO excluye" (con o sin asterisco;
+               reemplaza lo de 1.28 para 624.26). Esperado corregido: el HTML tiene 18 celdas con VTO bajo un
+               proveedor; las 14 que estaban en el esperado salen (renglones 6, 10, 23, 27 x2, 32, 34, 38, 42
+               x2, 43, 50 x2, 62; copia en `revision/624.26.antes_vto.csv`), 416 -> 402 ofertas. Remedido
+               `20261201-201114`: 624.26 393/402 (97.8%), marcas 392/393, faltantes 9, críticos 8.
                `parse_document` y
                `parse_document_orden_compra` no cambian. Encabezado de 624.26: la fila 0 (proveedores, cada
                uno en sus 2 columnas) es el encabezado markdown; la fila 1 (`Item | Cant. | Artículo | Unidad |
