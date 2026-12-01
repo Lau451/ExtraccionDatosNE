@@ -466,3 +466,16 @@ def test_reporte_lleva_version_de_medicion(ref, salida, capsys):
 
     assert _reporte(salida)["version_medicion"] == mc.VERSION_MEDICION == 3
     assert "version de medicion: 3" in out
+
+
+def test_las_excluidas_de_la_linea_de_base_no_se_miden(ref, salida, capsys):
+    """<stem>.excluidas.csv (linea_base_comparativas, task 1.30) is evidence, not an output."""
+    _esperado(ref, "doc", ["1;Alfa;X;10.00"])
+    _escribir(salida / "doc.completo.csv", [CABECERA, "1;Alfa;X;10.00"])
+    _escribir(salida / "doc.excluidas.csv", ["renglon;proveedor;marca;precio;motivo", "2;Beta;X;5.00;desestimada"])
+
+    out, total = _medir(capsys, salida)
+
+    assert total[4] == "1/1"
+    assert "sin esperado" not in out
+    assert _reporte(salida)["sin_esperado"] == []

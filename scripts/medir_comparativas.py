@@ -9,7 +9,8 @@ Needs COMPARATIVAS_REFERENCIA_DIR pointing to the reference folder (DEC-7 of
 openspec/changes/comparativas-agente-formatos). Every CSV at the top level of
 SALIDA_DIR is matched by stem to <ref>/esperado/<stem>.csv. A baseline folder of
 scripts/linea_base_comparativas.py holds <stem>.completo.csv and <stem>.top3.csv;
---variante picks which one is measured (default completo). A stem cut by the
+--variante picks which one is measured (default completo); its <stem>.excluidas.csv
+is never measured. A stem cut by the
 pipeline's name limit matches the only expected file that starts with it.
 
 It does not run the pipeline or call Gemini. Per document and in total it reports:
@@ -60,6 +61,9 @@ from typing import Optional
 
 ENV_VAR = "COMPARATIVAS_REFERENCIA_DIR"
 VARIANTES = ("completo", "top3")
+# linea_base_comparativas also writes <stem>.excluidas.csv: evidence of what the post-process left
+# out, never an output to measure.
+NO_MEDIDOS = ("excluidas",)
 REPORTE = "medicion.json"
 # Bump when a rule of the measurement changes; reports of different versions are not comparable.
 VERSION_MEDICION = 3  # 3: brand contained as whole words is correct (task 1.33e)
@@ -297,6 +301,8 @@ def emparejar(salida_dir: Path, esperado_dir: Path,
     esperados = {p.stem: p for p in sorted(esperado_dir.glob("*.csv"))}
     salidas: dict[str, Path] = {}
     for p in sorted(salida_dir.glob("*.csv")):
+        if p.name[:-len(".csv")].endswith(tuple(f".{n}" for n in NO_MEDIDOS)):
+            continue
         stem, v = _stem_y_variante(p.name)
         if v is None:
             salidas.setdefault(stem, p)

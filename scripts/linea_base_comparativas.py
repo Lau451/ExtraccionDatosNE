@@ -13,6 +13,8 @@ level of that folder is processed one at a time with real Gemini calls. Output:
     <ref>/linea_base/<YYYYmmdd-HHMMSS>/
         <stem>.completo.csv   every offer the extractor read (renglon;proveedor;marca;precio),
                               from the full-result JSON, in reading order
+        <stem>.excluidas.csv  the offers the post-process left out, with their reason
+                              (renglon;proveedor;marca;precio;motivo); header only when none
         <stem>.top3.csv       the 3 cheapest offers per renglon of the pipeline CSV, the
                               cut the pipeline itself made before task 0.9
         markdown/<stem>.md    parser output, for debugging
@@ -56,6 +58,7 @@ ENV_VAR = "COMPARATIVAS_REFERENCIA_DIR"
 HOJAS_IGNORADAS = "hojas_ignoradas.json"
 EXTENSIONES = {".pdf", ".xlsx", ".xls", ".ods", ".html", ".htm"}
 CAMPOS = ["renglon", "proveedor", "marca", "precio"]
+CAMPOS_EXCLUIDAS = [*CAMPOS, "motivo"]
 # The pipeline nests the file name twice (client folder + file), which breaks the
 # Windows path limit for long names. Only the name handed to the pipeline is cut.
 MAX_STEM = 60
@@ -101,6 +104,18 @@ def _leer_ofertas(resultado_path: Path, ignorar: frozenset[str] = frozenset()) -
         fila = {campo: oferta[campo] for campo in CAMPOS}
         (fuera if oferta.get("hoja") in ignorar else quedan).append(fila)
     return quedan, fuera
+
+
+def _leer_excluidas(resultado_path: Path, ignorar: frozenset[str] = frozenset()) -> list[dict]:
+    """Offers of the full-result JSON the post-process left out ("excluidas", with their
+    motivo_exclusion), in reading order, without those of an ignored sheet; none when the result
+    has no "excluidas"."""
+    with open(resultado_path, encoding="utf-8") as f:
+        excluidas = json.load(f).get("excluidas") or []
+    return [
+        {**{campo: oferta[campo] for campo in CAMPOS}, "motivo": oferta.get("motivo_exclusion") or ""}
+        for oferta in excluidas if oferta.get("hoja") not in ignorar
+    ]
 
 
 def filas_de_resultado(resultado_path: Path) -> list[dict]:
@@ -210,6 +225,7 @@ def correr(ref_dir: Path, procesar: Optional[Procesar] = None,
             try:
                 resultado_path, csv_pipeline = procesar(copia, nombre_pipeline, trabajo)
                 filas, fuera = _leer_ofertas(resultado_path, frozenset(ignorar or ()))
+                excluidas = _leer_excluidas(resultado_path, frozenset(ignorar or ()))
                 with open(csv_pipeline, encoding="utf-8", newline="") as f:
                     lector = csv.DictReader(f, delimiter=";")
                     filas_top3 = top3_por_renglon(_sin_filas(list(lector), fuera))
@@ -230,6 +246,7 @@ def correr(ref_dir: Path, procesar: Optional[Procesar] = None,
 
         completo = run_dir / f"{stem}.completo.csv"
         _escribir_filas(completo, filas)
+        _escribir_filas(run_dir / f"{stem}.excluidas.csv", excluidas, CAMPOS_EXCLUIDAS)
         esperado = esperado_dir / f"{stem}.csv"
         if not esperado.exists():
             shutil.copy2(completo, esperado)
@@ -237,7 +254,7 @@ def correr(ref_dir: Path, procesar: Optional[Procesar] = None,
         resultados.append({
             "archivo": original.name, "estado": "ok",
             "renglones": len({f["renglon"] for f in filas}),
-            "ofertas": len(filas), "ofertas_top3": len(filas_top3),
+            "ofertas": len(filas), "ofertas_top3": len(filas_top3), "excluidas": len(excluidas),
             **({"hojas_ignoradas": ignorar, "ofertas_ignoradas": len(fuera)} if ignorar is not None else {}),
             "segundos": round(time.monotonic() - inicio, 1),
             **_anotar_nombre(original.name, nombre_pipeline),

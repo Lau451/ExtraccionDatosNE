@@ -353,3 +353,72 @@ def test_hojas_ignoradas_mal_formado_corta_con_mensaje_antes_de_procesar(monkeyp
     err = capsys.readouterr().err
     assert lb.HOJAS_IGNORADAS in err and str(tmp_path) in err
     assert not (tmp_path / "linea_base").exists()
+
+
+# ---------------------------------------------------------------------------
+# Excluded offers (task 1.30, FARMACIA diagnosis: keep the evidence of why an offer left)
+# ---------------------------------------------------------------------------
+
+def _con_excluidas(procesar, excluidas_por_archivo: dict):
+    """Wrap a fake extractor so its full-result JSON also carries "excluidas"."""
+    def envuelto(copia: Path, nombre_original: str, trabajo: Path):
+        resultado, salida = procesar(copia, nombre_original, trabajo)
+        if nombre_original in excluidas_por_archivo:
+            datos = json.loads(resultado.read_text(encoding="utf-8"))
+            datos["excluidas"] = excluidas_por_archivo[nombre_original]
+            resultado.write_text(json.dumps(datos), encoding="utf-8")
+        return resultado, salida
+
+    envuelto.llamadas = procesar.llamadas
+    return envuelto
+
+
+def test_las_excluidas_se_guardan_con_su_motivo_y_el_resumen_las_cuenta(tmp_path):
+    (tmp_path / "Comp A.PDF").write_bytes(b"pdf-a")
+    excluidas = [
+        {"renglon": "5", "proveedor": "COMARSA", "marca": "sin marca", "precio": "333.12",
+         "motivo_exclusion": "desestimada", "extraida": {"desestimada": True}},
+        {"renglon": "7", "proveedor": "VI FARMA", "marca": "ELEA", "precio": "10.00", "motivo_exclusion": "alt"},
+    ]
+    procesar = _con_excluidas(_fake_procesar({"Comp A.PDF": _ofertas(2)}), {"Comp A.PDF": excluidas})
+
+    run_dir = lb.correr(tmp_path, procesar=procesar, ahora=AHORA)
+
+    assert (run_dir / "Comp A.excluidas.csv").read_bytes() == (
+        b"renglon;proveedor;marca;precio;motivo\r\n"
+        b"5;COMARSA;sin marca;333.12;desestimada\r\n7;VI FARMA;ELEA;10.00;alt\r\n"
+    )
+    # The kept offers and the expected draft do not change.
+    assert len(_leer_csv(run_dir / "Comp A.completo.csv")) == 2
+    assert len(_leer_csv(tmp_path / "esperado" / "Comp A.csv")) == 2
+    resumen = json.loads((run_dir / "resumen.json").read_text(encoding="utf-8"))["archivos"][0]
+    assert resumen["ofertas"] == 2
+    assert resumen["excluidas"] == 2
+
+
+def test_un_resultado_sin_excluidas_deja_el_archivo_solo_con_encabezado(tmp_path):
+    (tmp_path / "Comp A.PDF").write_bytes(b"pdf-a")
+
+    run_dir = lb.correr(tmp_path, procesar=_fake_procesar({"Comp A.PDF": _ofertas(2)}), ahora=AHORA)
+
+    assert (run_dir / "Comp A.excluidas.csv").read_bytes() == b"renglon;proveedor;marca;precio;motivo\r\n"
+    resumen = json.loads((run_dir / "resumen.json").read_text(encoding="utf-8"))["archivos"][0]
+    assert resumen["excluidas"] == 0
+
+
+def test_las_excluidas_de_una_hoja_ignorada_quedan_fuera(tmp_path):
+    (tmp_path / "libro.xlsx").write_bytes(b"x")
+    _hojas_ignoradas(tmp_path, {"libro.xlsx": ["Hoja1"]})
+    excluidas = [
+        {"renglon": "1", "proveedor": "BOSCH", "marca": "sin marca", "precio": "4.00",
+         "motivo_exclusion": "desestimada", "hoja": "Hoja1"},
+        {"renglon": "1", "proveedor": "Proveedor 4", "marca": "sin marca", "precio": "9.00",
+         "motivo_exclusion": "alt", "hoja": "Hoja2"},
+    ]
+    procesar = _con_excluidas(_fake_procesar({"libro.xlsx": _ofertas_por_hoja()}), {"libro.xlsx": excluidas})
+
+    run_dir = lb.correr(tmp_path, procesar=procesar, ahora=AHORA)
+
+    assert (run_dir / "libro.excluidas.csv").read_bytes() == (
+        b"renglon;proveedor;marca;precio;motivo\r\n1;Proveedor 4;sin marca;9.00;alt\r\n"
+    )

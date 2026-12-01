@@ -1081,6 +1081,14 @@
          todas sus ofertas (`prompt_builder.py:86`) y CO-4 las excluye (`postproceso.py:300`). No se puede
          confirmar: `scripts/linea_base_comparativas.py` lee solo `ofertas` y el JSON con `excluidas` se borra
          con el directorio temporal.
+       - Criterio (decisión del usuario, 2026-12-01: "Sí, salen como ofertas normales"): una nota del renglón
+         fuera de las columnas de proveedor ("SE DESESTIMA POR PROVISION CENTRAL") no rechaza a ningún
+         proveedor; sus ofertas cuentan y el esperado de FARMACIA queda como está. Falta el cambio en el agente
+         (prompt o post-proceso), a decidir con la evidencia de la próxima corrida.
+       - Evidencia (decisión del usuario: "Sí, agregalo"): `linea_base_comparativas` escribe
+         `<stem>.excluidas.csv` (renglon;proveedor;marca;precio;motivo) desde `excluidas` del JSON, sin las de
+         una hoja ignorada, y `resumen.json` cuenta `excluidas`; `medir_comparativas` no mide ese archivo.
+         Tests en `tests/scripts` (4 nuevos; 54 passed).
 - [x] 1.18 LIC PRIV 12-26: tabla ancha partida por columnas entre páginas; las páginas de continuación
        no tienen número de renglón y `bloques` las pega al último renglón abierto.
        Criterios sugeridos para unir un fragmento con la tabla de la página anterior (referencia externa,
