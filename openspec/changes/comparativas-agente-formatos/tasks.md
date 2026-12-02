@@ -674,6 +674,13 @@
            - 624.26 393 -> 386/402, críticos 8 -> 15 (sueltos en 13 renglones, 4 en el 45).
            - PEDIDO 2099 454 -> 456/467, críticos 3 -> 11 (renglones 46 y 47, 7 cada uno).
            - 066 MED 138 -> 135/142, críticos 4 -> 7. c10150 311/311 igual.
+           - Diagnóstico de 167-170, sin Gemini (2026-12-02): desde LIDER cada precio cae un proveedor a la
+             izquierda (LIDER recibe el de NUEVA ERA, NUEVA ERA el de COMPAÑIA, ...); las marcas no se mueven y
+             las columnas hasta NUTRI CARE 5% están bien. No es el parser ni el corte: las filas 165-172 no tienen
+             saltos de línea ni celdas combinadas, las 8 tienen 33 `|` con los precios en las mismas columnas, y
+             167-172 caen en el mismo bloque (4, renglones 141-172, mismo `contexto`). 171 y 172, con la misma
+             forma, salen bien. Es lectura del modelo sobre texto alineado (tabla de 30 columnas con muchas
+             vacías), la misma clase que 34-26 antes de su arreglo, ahora en filas sueltas.
            - CO-3 por hoja: sin efecto visible (PEDIDO 2099 0 `alt`, 066 MED 1). Las demás variaciones caen en
              documentos donde el cambio no actúa (FARMACIA una hoja, 624.26 HTML): es variación entre corridas,
              que sin la banda de 2.0b no se puede separar de un efecto.
