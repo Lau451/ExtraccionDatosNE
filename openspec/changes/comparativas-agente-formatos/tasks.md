@@ -491,7 +491,7 @@
        4/4, Pliego 461 79/79, Lic. Acelerada 11-26 1/384 y PlanillaPreAdj 655/660 (ninguno tiene una celda
        Marca/Laboratorio/Observaciones); señal True con esperado todo `sin marca`: Comparativa (3), FARMACIA
        y PEDIDO 725. Sin medir con Gemini.
-- [ ] 1.30 Diagnóstico de "columnas corridas" (precio correcto bajo otro proveedor), solo con el set de
+- [x] 1.30 Diagnóstico de "columnas corridas" (precio correcto bajo otro proveedor), solo con el set de
        referencia (`20261119-162906`; evidencia en `data/diag_columnas/`, 2 llamadas a Gemini). Con 3.8 flash son
        pocas: LIC PRIV 12-26 29 (28 por un cruce de dos proveedores), PlanillaPreAdj 26 (1.19), Faltas Ocasa 2,
        c10150 1; FARMACIA 0 (sus 119 inventadas son las columnas "<PROVEEDOR> 5%", decisión de criterio),
@@ -681,6 +681,9 @@
              167-172 caen en el mismo bloque (4, renglones 141-172, mismo `contexto`). 171 y 172, con la misma
              forma, salen bien. Es lectura del modelo sobre texto alineado (tabla de 30 columnas con muchas
              vacías), la misma clase que 34-26 antes de su arreglo, ahora en filas sueltas.
+           - Cerrada (decisión del usuario, 2026-12-02: "Cerrar 1.30 y pasar lo que queda a Etapa 2"). Las
+             causas de parser y bloques están arregladas (34-26, 624.26, FARMACIA marcas y CO-4b, CO-3 por hoja).
+             Lo que queda es lectura del modelo y pasa a 2.2d y 2.2e.
            - CO-3 por hoja: sin efecto visible (PEDIDO 2099 0 `alt`, 066 MED 1). Las demás variaciones caen en
              documentos donde el cambio no actúa (FARMACIA una hoja, 624.26 HTML): es variación entre corridas,
              que sin la banda de 2.0b no se puede separar de un efecto.
@@ -1331,6 +1334,13 @@
       una vez por renglón. Si son pocos documentos, se descarta y queda la advertencia de escala. Si se
       adopta: la tolerancia crece con la cantidad de términos y no con el monto, y se suma al requisito de
       validación de la spec.
+- [ ] 2.2d Columnas corridas por lectura del modelo sobre texto alineado (de 1.30: FARMACIA 167-170 en dos
+      corridas seguidas, sueltas en 624.26, PEDIDO 2099 46-47 y 066 MED). Detectarlas con un validador (precio
+      bajo un proveedor cuya celda en el texto del bloque está vacía) y reprocesar el bloque (2.3); evaluar
+      también una línea determinística columna -> proveedor por bloque. Medir contra la banda de 2.0b.
+- [ ] 2.2e `desestimada` sin nota en el documento (de 1.30: FARMACIA renglones 18 y 133, 12 ofertas, sin ninguna
+      nota de desestimación en su fila). Validador de anclaje: una oferta `desestimada` necesita el texto de
+      la desestimación en su fila o su renglon; sin él, advertencia y reproceso.
 - [ ] 2.2c Test + script que corre los validadores sobre los JSON de una corrida guardada en
       `linea_base/`, sin llamar a Gemini (los bloques se regeneran desde el original con el parser, que no usa
       IA). Cruza cada problema con las diferencias de `medir_comparativas.py`: un problema sobre una oferta
