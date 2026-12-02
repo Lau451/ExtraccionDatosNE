@@ -663,6 +663,20 @@
            `tests/extraccion_agente` + `tests/extraccion` + `tests/scripts`: 971 pasan. Libros con varias hojas
            en los sets: 066 MED (7), c10150 (2), PEDIDO 2099 (2) y C1163 (2, control). Sin el JSON del resultado
            (no se guarda en la corrida) no hay diferencial sin Gemini: se mide en la corrida de cierre de 1.30.
+         - Corrida de cierre (`linea_base/20261202-094206`, gemini-3.8-flash, 5 documentos, 9 min, sin 429 ni
+           modelo de respaldo; commit `3d31ef7`). Ofertas correctas / esperadas, críticos, contra la última
+           corrida de cada uno:
+           - FARMACIA 1001 -> 997/1037, marcas 997/997, críticos 14 -> 27. CO-4b funciona: los renglones 88 y
+             91 ya no faltan y los 5, 6 y 34 tampoco. Faltan otros: 18 (5) y 133 (7) salen `desestimada` y su
+             fila no tiene ninguna nota de desestimación en la planilla (el modelo la inventa); 63 y 65 son
+             columnas corridas nuevas (12). Los renglones 167-170 tienen columnas corridas en las dos últimas
+             corridas (20 y 24): no es ruido, sin diagnosticar.
+           - 624.26 393 -> 386/402, críticos 8 -> 15 (sueltos en 13 renglones, 4 en el 45).
+           - PEDIDO 2099 454 -> 456/467, críticos 3 -> 11 (renglones 46 y 47, 7 cada uno).
+           - 066 MED 138 -> 135/142, críticos 4 -> 7. c10150 311/311 igual.
+           - CO-3 por hoja: sin efecto visible (PEDIDO 2099 0 `alt`, 066 MED 1). Las demás variaciones caen en
+             documentos donde el cambio no actúa (FARMACIA una hoja, 624.26 HTML): es variación entre corridas,
+             que sin la banda de 2.0b no se puede separar de un efecto.
 - [x] 1.32 PEDIDO 2099 da 0/467 sin ser un problema del parser. La Hoja2 (la comparativa, 92 filas, decisión
        1.28: solo Hoja2) no tiene nombres de proveedor (encabezados en blanco), por eso el esperado usa
        "Proveedor N". La Hoja1 es otra planilla (17 ítems; 0 de 86 celdas coinciden con la Hoja2 por número de
