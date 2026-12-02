@@ -120,6 +120,15 @@ def test_co3_the_same_provider_in_another_renglon_is_not_a_second_price():
     assert [o.incluida for o in salida] == [True, True]
 
 
+def test_co3_the_same_provider_and_renglon_in_another_sheet_is_not_a_second_price():
+    # Task 1.30: CO-3 groups by sheet too; renglon numbers restart in each sheet of a workbook.
+    salida = aplicar_postproceso(
+        [_o(precio="10", hoja="Hoja1"), _o(precio="20", marca="KLONAL", hoja="Hoja2")], _perfil(),
+        columna_de_marca=True)
+    assert [(o.hoja, o.incluida, o.motivo_exclusion) for o in salida] == [
+        ("Hoja1", True, None), ("Hoja2", True, None)]
+
+
 def test_co4_an_offer_rejected_in_the_document_is_excluded_as_desestimada():
     assert _decision(_o(desestimada=True)) == (False, "desestimada")
 
@@ -208,6 +217,21 @@ def test_co9_a_copy_from_the_next_renglon_is_duplicada_too():
         [_o(renglon="1", precio="30"), _o(renglon="1", precio="10"), _o(renglon="2", precio="30")], _perfil(),
         columna_de_marca=True)
     assert [(o.incluida, o.motivo_exclusion) for o in salida] == [(False, "duplicada"), (True, None), (True, None)]
+
+
+def test_co9_a_renglon_of_another_sheet_is_not_a_neighbor():
+    # Task 1.30: the last renglon of Hoja1 is not the neighbor of the first renglon of Hoja2.
+    salida = aplicar_postproceso(
+        [
+            _o(renglon="5", precio="10", hoja="Hoja1"),
+            _o(renglon="1", precio="20", hoja="Hoja2"),
+            _o(renglon="1", precio="10", marca="KLONAL", hoja="Hoja2"),
+        ],
+        _perfil(),
+        columna_de_marca=True,
+    )
+    assert [(o.hoja, o.renglon, o.incluida, o.motivo_exclusion) for o in salida] == [
+        ("Hoja1", "5", True, None), ("Hoja2", "1", True, None), ("Hoja2", "1", False, "alt")]
 
 
 def test_co9_the_same_price_in_a_neighbor_renglon_without_a_repeated_row_is_kept():

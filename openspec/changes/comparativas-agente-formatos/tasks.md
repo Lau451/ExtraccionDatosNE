@@ -466,6 +466,9 @@
        PEDIDO 2099; misma clase que PEDIDO 725/PRECIOS LIC 05/LIC PRIV 12-26 en referencia), renglones finales
        que no salen (624.26 50-61, PEDIDO 2099 2-39), y documentos que no son cuadro comparativo (IPre
        preadjudicación con proveedores y precios que no están en el documento, LA 48 cotizaciones sueltas).
+       Estado (2026-12-02): tras la rotación de 1.30 el control tiene 4 documentos (5.1, C1163, Pliego 1058,
+       LA 48). Decisión del usuario: "Traigo comparativas nuevas"; la medición de cierre espera a que estén en
+       `nuevas compas` con sus esperados corregidos contra el original.
 - [x] 1.29 Test + `postproceso.py` (y lo que haga falta para re-aplicarlo): la decisión de si un documento tiene
        marca deja de depender de cómo el modelo nombra los roles de `perfil.columnas`. Diagnóstico (2026-11-19):
        con 3.8 flash el extractor lee bien las marcas del CP 30-26 (CORONET, EUROMIX...), pero el analizador
@@ -651,6 +654,15 @@
                   proveedores y la de subcolumnas. Comparativa (2): 1 renglón (antes 3: "1", "500", "0").
                Pendiente: medir con Gemini. Riesgo: el nombre "Compańia Farmaceutica SRL" sale con ń (la
                lectura del archivo, igual que antes).
+         - CO-3 y CO-9 por hoja (encontrado en el diagnóstico de FARMACIA, 2026-12-02): CO-3 agrupaba por
+           `(renglón, proveedor)` sin la hoja, así que el mismo proveedor y número de renglón en dos hojas
+           dejaba la segunda oferta como `alt`; CO-9 tomaba como vecino el último renglón de la hoja anterior.
+           Hecho: el renglón es `(hoja, número)` para CO-3 y CO-9, y los vecinos de CO-9 son de la misma hoja.
+           PDF y HTML (hoja None) no cambian; el texto de los criterios tampoco (es un error, no un criterio
+           nuevo), sigue `CRITERIOS_OFERTA_V3`. Tests en `test_postproceso.py` (2, rojos antes del cambio);
+           `tests/extraccion_agente` + `tests/extraccion` + `tests/scripts`: 971 pasan. Libros con varias hojas
+           en los sets: 066 MED (7), c10150 (2), PEDIDO 2099 (2) y C1163 (2, control). Sin el JSON del resultado
+           (no se guarda en la corrida) no hay diferencial sin Gemini: se mide en la corrida de cierre de 1.30.
 - [x] 1.32 PEDIDO 2099 da 0/467 sin ser un problema del parser. La Hoja2 (la comparativa, 92 filas, decisión
        1.28: solo Hoja2) no tiene nombres de proveedor (encabezados en blanco), por eso el esperado usa
        "Proveedor N". La Hoja1 es otra planilla (17 ítems; 0 de 86 celdas coinciden con la Hoja2 por número de
@@ -771,6 +783,9 @@
          `traza`; un resultado guardado antes no tiene la clave y vale `{}`. No genera advertencia ni
          reproceso. Tests en `tests/extraccion_agente/test_orquestador.py` (3). Falta medir el control
          sobre el set de control (1.28).
+       - Medido sobre el set de control (2026-12-02, sin Gemini, los 3 PDF que quedan tras la rotación de
+         1.30): 5.1 Comparativa 2026-217 (5 fragmentos), Pliego LIC PRIV 1058 (4) y LA 48 (1, va por OCR y el
+         control no aplica) no marcan ninguna página. Se vuelve a medir con las comparativas nuevas de 1.28.
 - [x] 1.33b Clase "caracteres dentro del recuadro de la tabla y fuera de toda celda" (ejemplos: Faltas Ocasa,
        el encabezado de LIC PRIV 12-26). Con la señal de 1.33a, elegir la acción: ubicar esos caracteres en
        su fila y columna, usar el texto plano de la página o Docling solo para la página marcada. Explicar

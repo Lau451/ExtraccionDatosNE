@@ -360,20 +360,27 @@ def aplicar_postproceso(
             propia = oferta.model_copy(update={"desestimada": False})
         validas.append((oferta, precio, _motivo_propio(propia, asterisco)))
 
-    renglones: list[str] = list(dict.fromkeys(o.renglon for o, _, _ in validas))
+    # A renglon is (sheet, number): numbering restarts in each sheet of a workbook (task 1.30), so
+    # CO-3 groups and CO-9 neighbors stay inside one sheet. PDF and HTML offers have hoja None.
+    renglones: list[tuple[Optional[str], str]] = list(dict.fromkeys((o.hoja, o.renglon) for o, _, _ in validas))
     posicion = {renglon: i for i, renglon in enumerate(renglones)}
-    precios: dict[tuple[str, str], set[str]] = {}
-    filas: dict[tuple[str, str], list[int]] = {}
+    precios: dict[tuple[tuple[Optional[str], str], str], set[str]] = {}
+    filas: dict[tuple[tuple[Optional[str], str], str], list[int]] = {}
     for i, (oferta, precio, _) in enumerate(validas):
-        precios.setdefault((oferta.renglon, oferta.proveedor), set()).add(precio)
-        filas.setdefault((oferta.renglon, oferta.proveedor), []).append(i)
+        clave = ((oferta.hoja, oferta.renglon), oferta.proveedor)
+        precios.setdefault(clave, set()).add(precio)
+        filas.setdefault(clave, []).append(i)
 
     motivos = [motivo for _, _, motivo in validas]
     for (renglon, proveedor), indices in filas.items():
         if len(indices) < 2:
             continue
-        # CO-9: a repeated provider row whose price copies the provider's in a neighbor renglon.
-        vecinos = [renglones[j] for j in (posicion[renglon] - 1, posicion[renglon] + 1) if 0 <= j < len(renglones)]
+        # CO-9: a repeated provider row whose price copies the provider's in a neighbor renglon of
+        # the same sheet.
+        vecinos = [
+            renglones[j] for j in (posicion[renglon] - 1, posicion[renglon] + 1)
+            if 0 <= j < len(renglones) and renglones[j][0] == renglon[0]
+        ]
         copiados = set().union(*(precios.get((vecino, proveedor), set()) for vecino in vecinos))
         for i in indices:
             if motivos[i] is None and validas[i][1] in copiados:
