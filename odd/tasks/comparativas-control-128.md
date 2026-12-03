@@ -1,0 +1,33 @@
+# Comparativas: expected files for the new control set (task 1.28)
+
+Builds the expected CSVs for the comparativas the user added to `Escritorio\nuevas compas` on 2026-12-03, without using the agent's output, so stage 1 can be closed with the control-set measurement (openspec `comparativas-agente-formatos`, tasks 1.28 and 1.33a).
+
+## Specs
+
+- S1. Expected files are built by a deterministic reader per document, not from the agent. User choice (2026-12-03): "Lector propio + cruce con el agente (recomendado)" — "Armo un borrador por documento sin usar el agente y lo comparo con lo que sacó el agente. Vos revisás contra el original solo las diferencias y una muestra."
+- S2. Control-set rule (tasks.md 1.28, verbatim): "el set de control se mide al cerrar cada etapa y nunca se arregla mirando sus fallas; solo se corrigen fallas que respondan a una forma de documento esperable en otras comparativas." No product code (`services/`) changes in this feature.
+- S3. Each draft is `renglon;proveedor;marca;precio` (same format as `data/control_128/A/borrador/*.csv` and `nuevas compas\esperado\*.csv`), one row per valid offer, following the offer criteria already decided in tasks.md 1.28 and in `services/extraccion/comparativas_agente/postproceso.py` (CRITERIOS_OFERTA_V3): "todo VTO excluye" (user decision 2026-12-01), desestimada offers excluded except a whole-renglón note (CO-4b), alternatives as decided there. Every unclear case goes to `dudosos.txt` as `documento | renglon | proveedor | qué no está claro | elección tomada`.
+- S4. Cross with the agent: each draft is compared against `nuevas compas\revision\<stem>.agente.csv` (run `linea_base\20261203-104654`); the differences are listed for the user, who checks them and a sample against the original.
+- S5. PEDIDO 1924 (.docx): user choice "Convertirla a PDF y medirla" — the user saves it as PDF; it enters the control set as native PDF. `.docx` support is out of scope.
+- S7. User decisions 2026-12-03 (verbatim choices): C1644/Garay "Sacar C1644, dejar Garay"; Comparativa med "Dejarla con \"sin proveedor\"" ("Se mide solo renglón y precio"); CamScanner "Sacarlo"; VTO "Todo VTO excluye, sin excepción" (includes "vto 13 meses").
+- S6. Formats already seen are reported apart from new formats. Already seen: 5.1-222 (as 5.1-217), C1644 and Garay (as C1163), F-LPR-037-26 (as F-LPR-034-26 in the reference set). New: LIC. PUBLICA 03-26, COTI 2204, Comparativa med, CamScanner (scanned), PEDIDO 1924.
+
+## Tasks
+
+- [x] T1 (S1, S3) Group D readers: `data/control_128/D/` — 5.1-222, F-LPR-037-26, CamScanner (scanned: transcribe from page images). Route: worker. Commit: none (data/ is gitignored).
+- [x] T2 (S1, S3, S7) Group E readers: `data/control_128/E/` — C1644, Garay, Comparativa med. Route: worker. Commit: none. Measurement rule for "sin proveedor": d5e87b7.
+- [x] T3 (S1, S3) Group F readers: `data/control_128/F/` — LIC. PUBLICA 03-26, COTI 2204. Route: worker. Commit: none.
+- [x] T4 (S4) Cross drafts with agent output; copy drafts to `nuevas compas\revision\<stem>.borrador.csv` and differences list for the user. Route: inline.
+- [x] T5 (S5) PEDIDO 1924 PDF: run agent + reader (`data/control_128/G/`, worker) once the user provides the PDF.
+- [x] T6 (S2, S6) User corrects; expected files into `nuevas compas\esperado\`; closing measurement; record in tasks.md 1.28 and 1.33a. Route: inline. Commit: docs(comparativas), same commit as this file's last update.
+
+## Log
+
+- L1 (2026-12-03, user): "bien retomemos comparativas" … "LISTO YA AGREGUÉ EN NUEVAS COMPAS, LADO BUENO ES UE TENEMOS LA MAYORIA DE LAS ESTRUCTURAS"
+- L2: Agent run `nuevas compas\linea_base\20261203-104654` (12 docs, 30 min, 12 ok). linea_base copies missing expected files from the agent output; the 8 copies were moved to `revision\<stem>.agente.csv`. Old 4 control docs: offers 316/354 (89.3%), brands 100%, invented 25; LA 48 0/37 (renglones "1-k", OCR prices x100).
+- L3: User chose S1 approach and S5 for the .docx.
+- L4: Workers built drafts (data/control_128/D,E,F; copied to `nuevas compas\revision\<stem>.borrador.csv`). T1, T3 done. T2 drafts done, but C1644 and Garay are one-price-per-item summaries (Precios_minimos class) and Comparativa med has no provider names: user decision pending. CamScanner is two separate quotes from different procedures. Cross vs agent (drafts as expected, run 20261203-104654): LIC PUBLICA 707/707, COTI 2576/2578, Garay 60/60, F-LPR-037 55/60, 5.1-222 9/36, CamScanner 0/52 (agent renglones "1-k"), C1644 and Comparativa med 0 (agent "Sin proveedor N" vs draft "sin proveedor").
+- L5: User decisions recorded as S7. medir_comparativas matches expected plain "sin proveedor" by renglón + price (d5e87b7, 2 tests, tests/scripts 56 passed; no reference expected file uses plain "sin proveedor", so earlier measurements are unchanged). Cross after decisions (6 docs): 4175/4209. Points for the user against the original: 5.1-222 (reader 36 vs agent 11), F-LPR-037 renglones 25/37/39/51/61 (NUEVA ERA vs BIOMED), COTI 225 and 282 (agent missing), Comparativa med 31/52 (V6/27, V:7/28 excluded as VTO) and 12 brand cells kept whole vs short, Garay 21/174 brand "No informada" -> sin marca.
+- L6 (user, verbatim): "5.1 - 2026-222: SON 36 OFERTAS Y 12 PROVEEDORES INCLUYENDO A NUEVA ERA / F-LPR-037: SON DE NUEVA ERA / COTI 2204: EXISTEN / Comparativa med: CORRECTO SON VENCIMIENTO Y QUE EL AGENTE ACORTE ESTÁ OK / Garay: ESTÁ BIEN". Drafts of the 6 docs copied to `nuevas compas\esperado\`; Comparativa med's 12 whole brand cells replaced by the short brand the user accepted. PEDIDO 1924 PDF is in the folder.
+- L7: PEDIDO 1924: agent run `linea_base\20261203-114726` (8 min, 242 offers; auto-copied expected moved to `revision\<stem>.agente.csv`). Reader draft (data/control_128/G, worker): 242 offers, 42 renglones, 16 providers; self-checks 258 = 242 + 16 and 258/258 cells equal to the .docx. Cross: 111/242, 103 shifted columns, provider names differ (draft "DROGUERIA NUEVA ERA ROSARIO S.R.L." vs agent "DROGUERIA NUEVA ERA SA"), brand = LAB value. Waits on the user's check. Measurement of the 10 control docs with expected files (run 20261203-104654): offers 4491/4563 (98.4%), brands 100%; short docs 185/255 (72.5%); 5.1-222 9/36, F-LPR-037 55/60, LA 48 0/37.
+- L8 (user, verbatim): "1- los nombres son \"DROGUERIA NUEVA ERA ROSARIO S.R.L.\" y \"DROGUERIA MG\" 2- renglon 1 1040.73 y el 8 41.71"; brand "El laboratorio (LAB:), como está"; offers "Sí, todas cuentan, Dejar una sola de DEL LITORAL" (R21 KLONAL 198.00 dropped as the second offer; note the general comment awards R21 to DEL LITORAL "(MARCA KLONAL)"). PEDIDO 1924 expected: 241 offers. Closing measurement, 11 docs: 4602/4804 (95.8%); recorded in tasks.md 1.28 and 1.33a (both closed).

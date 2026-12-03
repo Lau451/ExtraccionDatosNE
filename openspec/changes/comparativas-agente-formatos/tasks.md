@@ -442,7 +442,7 @@
        Hecho: `comparativas_agente/modelo_ia.py` reúne los modelos y el config JSON (LOW / MINIMAL, sin
        `thinking_budget` ni temperatura) y `generate_with_fallback` suma `primary_model`/`fallback_model` opcionales
        (sin ellos, igual que antes); analizador y extractor los pasan.
-- [ ] 1.28 Set de control contra el sobreajuste. Los arreglos 1.13-1.27 se midieron siempre sobre los mismos 21
+- [x] 1.28 Set de control contra el sobreajuste. Los arreglos 1.13-1.27 se midieron siempre sobre los mismos 21
        documentos, así que el 93% de `20261119-162906` es optimista. El usuario junta comparativas nuevas, de
        clientes y sistemas distintos y que no estén en el set de referencia, en la carpeta "nuevas compas"
        (8 a 10 si se puede). Se corre el agente sobre ellas, el usuario corrige los esperados contra el
@@ -469,6 +469,24 @@
        Estado (2026-12-02): tras la rotación de 1.30 el control tiene 4 documentos (5.1, C1163, Pliego 1058,
        LA 48). Decisión del usuario: "Traigo comparativas nuevas"; la medición de cierre espera a que estén en
        `nuevas compas` con sus esperados corregidos contra el original.
+       Cierre (2026-12-03, detalle en `odd/tasks/comparativas-control-128.md`). El usuario agregó 9 archivos.
+       Esperados armados sin el agente (lectores en `data/control_128/D-G/`), cruzados con la salida del
+       agente y revisados por el usuario contra el original en cada diferencia. Decisiones del usuario: sale
+       C1644 (resumen de menor precio sin proveedores) y CamScanner (dos cotizaciones de trámites distintos);
+       queda Garay; Comparativa med queda con "sin proveedor" (la medición la empareja por renglón y precio,
+       d5e87b7) y marca corta; "Todo VTO excluye, sin excepción" (incluye "vto 13 meses"); PEDIDO 1924 se
+       convirtió a PDF (el sistema no acepta .docx), marca = valor de "LAB:", NOVARUM cuenta y en el renglón
+       21 la segunda oferta de DEL LITORAL es alternativa. `linea_base_comparativas` copia la salida del
+       agente a `esperado/` cuando no hay esperado: esas copias se movieron a `revision/<stem>.agente.csv`.
+       Medición de cierre, 11 documentos (corridas `nuevas compas\linea_base\20261203-104654` y
+       `20261203-114726`, 3.8 flash; reporte `20261203-114726\medicion.cierre11.json`): ofertas 4602/4804
+       (95.8%), marcas 99.9%, inventadas 146, críticos 116. Formatos del set de referencia (Pliego 1058,
+       F-LPR-037) 100/105; formatos que no están en referencia 4502/4699 (95.8%). Por documento: COTI 2204
+       2576/2578, LIC. PUBLICA 03-26 707/707, Comparativa med 768/768, C1163 255/255, Garay 60/60, Pliego 1058
+       45/45, 5.1-217 16/17, F-LPR-037 55/60 (5 adjudicaciones de NUEVA ERA salen como BIOMED), PEDIDO 1924
+       111/241 (102 columnas corridas, tabla ancha: clase de 2.2d), 5.1-222 9/36 (faltan 27), LA 48 0/37
+       (renglones "1-k" por numeración por sección falsa y precios OCR x100). Cortos (<=200) 185/255 (72.5%):
+       las fallas están en los documentos chicos. Por la regla de 1.28 no se arreglan mirando estas fallas.
 - [x] 1.29 Test + `postproceso.py` (y lo que haga falta para re-aplicarlo): la decisión de si un documento tiene
        marca deja de depender de cómo el modelo nombra los roles de `perfil.columnas`. Diagnóstico (2026-11-19):
        con 3.8 flash el extractor lee bien las marcas del CP 30-26 (CORONET, EUROMIX...), pero el analizador
@@ -774,7 +792,7 @@
        Los pendientes por documento (1.18, 1.32b, el resto de Faltas Ocasa) se reubican en su clase o se
        posponen. Sub-tareas:
        - Cerrada (decisión del usuario, 2026-11-30): sus clases 1.33a a 1.33h están cerradas o con su resto en otra tarea (1.33a espera el set de control, 1.33i). La parte PDF de 1.33d ("OFERENTE Nº k" de Faltas Ocasa) no se hizo.
-- [ ] 1.33a Control del parser y clase "texto girado o superpuesto". Solo en `_extract_native_pdf_fragmentos`
+- [x] 1.33a Control del parser y clase "texto girado o superpuesto". Solo en `_extract_native_pdf_fragmentos`
        (`parse_document` y `parse_document_orden_compra` sin cambios):
        - Antes de extraer, descartar los caracteres cuyo giro no es múltiplo de 90° (sellos de firma, marcas
          de agua). El texto girado 90° (encabezados verticales) se conserva. Ejemplo: IPre.
@@ -810,6 +828,9 @@
        - Medido sobre el set de control (2026-12-02, sin Gemini, los 3 PDF que quedan tras la rotación de
          1.30): 5.1 Comparativa 2026-217 (5 fragmentos), Pliego LIC PRIV 1058 (4) y LA 48 (1, va por OCR y el
          control no aplica) no marcan ninguna página. Se vuelve a medir con las comparativas nuevas de 1.28.
+       - Medido sobre los PDF nuevos de 1.28 (2026-12-03, sin Gemini, `parse_document_fragmentos`): 5.1-222
+         (1 fragmento), F-LPR-037-26 (4), LIC. PUBLICA 03-26 (30), COTI 2204 (304) y PEDIDO 1924 (5) no marcan
+         ninguna página. Cerrada.
 - [x] 1.33b Clase "caracteres dentro del recuadro de la tabla y fuera de toda celda" (ejemplos: Faltas Ocasa,
        el encabezado de LIC PRIV 12-26). Con la señal de 1.33a, elegir la acción: ubicar esos caracteres en
        su fila y columna, usar el texto plano de la página o Docling solo para la página marcada. Explicar
