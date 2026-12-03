@@ -479,3 +479,29 @@ def test_las_excluidas_de_la_linea_de_base_no_se_miden(ref, salida, capsys):
     assert total[4] == "1/1"
     assert "sin esperado" not in out
     assert _reporte(salida)["sin_esperado"] == []
+
+
+# ---------------------------------------------------------------------------
+# Expected offers with no provider name (control set 1.28, "Comparativa med")
+# ---------------------------------------------------------------------------
+
+def test_esperado_sin_proveedor_coincide_con_sin_proveedor_numerado_por_precio(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;sin proveedor;X;10.00", "1;Sin proveedor;Y;20.00", "2;sin proveedor;X;5.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Sin proveedor 1;Y;20.00", "1;Sin proveedor 2;X;10.00",
+                                   "2;Sin proveedor 3;X;5.00", "2;Sin proveedor 1;X;7.00"])
+
+    _, total = _medir(capsys, salida)
+
+    assert total == ["TOTAL", "2/2", "3/3", "100.0%", "3/3", "100.0%", "0", "1", "0", "0", "0"]
+    doc = _reporte(salida)["documentos"][0]
+    assert doc["inventadas"] == [{"renglon": "2", "proveedor": "Sin proveedor 1", "marca": "X",
+                                  "precio": "7.00"}]
+
+
+def test_esperado_con_proveedor_numerado_sigue_distinguiendo_columnas(ref, salida, capsys):
+    _esperado(ref, "doc", ["1;Sin proveedor 1;X;10.00", "1;Sin proveedor 2;X;20.00"])
+    _escribir(salida / "doc.csv", [CABECERA, "1;Sin proveedor 1;X;20.00", "1;Sin proveedor 2;X;10.00"])
+
+    _, total = _medir(capsys, salida)
+
+    assert total == ["TOTAL", "1/1", "0/2", "0.0%", "0/0", "-", "0", "0", "2", "2", "2"]

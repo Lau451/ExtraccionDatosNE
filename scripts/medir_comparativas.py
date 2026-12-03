@@ -34,7 +34,10 @@ It does not run the pipeline or call Gemini. Per document and in total it report
 
 Offers with the same renglon + proveedor are paired one to one, so expected =
 correct + precio + faltan, and output = correct + precio + invent; corrida and
-critic only classify offers already counted. A document without output (the
+critic only classify offers already counted. When the expected file of a document
+uses the plain proveedor "sin proveedor" (the document names no provider), output
+offers named "Sin proveedor N" count as "sin proveedor" and match by renglon +
+precio. A document without output (the
 pipeline failed on it) or whose output cannot be read is listed and counts in TOTAL
 as fully missing; an output without expected result, or whose expected result
 cannot be read, is listed and left out of TOTAL. After TOTAL come the totals by
@@ -186,8 +189,26 @@ def _publica(oferta: dict) -> dict:
 # Comparison
 # ---------------------------------------------------------------------------
 
+SIN_PROVEEDOR = "sin proveedor"
+_SIN_PROVEEDOR_NUMERADO = re.compile(r"sin proveedor \d+")
+
+
+def _sin_numero_de_columna(esperadas: list[dict], salidas: list[dict]) -> list[dict]:
+    """Output offers re-keyed to plain "sin proveedor" when the expected file uses it.
+
+    A document with no provider names (e.g. offers sorted by price) is expected as
+    "sin proveedor"; the agent numbers those columns ("Sin proveedor N"), which then
+    carries no identity, so they are matched by renglon and price only.
+    """
+    if not any(e["_clave"][1] == SIN_PROVEEDOR for e in esperadas):
+        return salidas
+    return [{**s, "_clave": (s["_clave"][0], SIN_PROVEEDOR)}
+            if _SIN_PROVEEDOR_NUMERADO.fullmatch(s["_clave"][1]) else s for s in salidas]
+
+
 def comparar(esperadas: list[dict], salidas: list[dict]) -> dict:
     """Metrics and offending offers of one document."""
+    salidas = _sin_numero_de_columna(esperadas, salidas)
     por_clave: dict = defaultdict(lambda: ([], []))
     for o in esperadas:
         por_clave[o["_clave"]][0].append(o)
