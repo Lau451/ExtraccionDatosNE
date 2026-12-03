@@ -1307,12 +1307,32 @@
       quedan en 99.4% y los medios en 43.8%. Los 5 documentos rotados en 1.30 no tienen salida en esa corrida
       y cuentan como faltantes. LIC PRIV 12-26 da 47 corridas contra las 29 del diagnóstico de 1.30, que
       clasificó de otra forma (`data/diag_columnas/`); queda para revisar a mano.
-- [ ] 2.0b Variación entre corridas. Correr 3 veces el agente sobre un subconjunto fijo del set de
+- [x] 2.0b Variación entre corridas. Correr 3 veces el agente sobre un subconjunto fijo del set de
       referencia (5 documentos, mezcla de tamaños y formatos) y reportar por documento mínimo, mediana y
       máximo de ofertas correctas, marcas e inventadas. Con eso se fija una banda de ruido por documento: la
       regla "sin empeorar ningún documento" aplica a caídas fuera de la banda. Motivo: las marcas ya variaron
       entre corridas (67-70/78 en Pliego 461 con temperatura 0) y 3.8 flash corre sin temperatura 0.
       Ninguna de las referencias revisadas mide esto. Costo: 3 corridas del subconjunto.
+      Hecho (2026-12-03, detalle en `odd/tasks/comparativas-2-0b-banda-ruido.md`). Subconjunto: Pliego 461
+      (corto, PDF), LIC PRIV 12-26 (corto, PDF), 624.26 (medio, HTML), PEDIDO 2099 (medio, planilla) y FARMACIA
+      (largo, planilla). Corridas `linea_base/20261203-131542`, `-132450` y `-133322` (3.8 flash, 27 min en
+      total, mismo código que `20261202-094206`). `scripts/banda_ruido_comparativas.py` (757f072) arma la banda
+      desde los `medicion.json`: `linea_base/banda_2_0b.json`. Mínimo/mediana/máximo:
+      | Documento | Esperadas | Ofertas | Marcas | Inventadas | Críticos |
+      |---|---|---|---|---|---|
+      | Pliego 461 | 79 | 79/79/79 | 79/79/79 | 0/0/0 | 0/0/0 |
+      | LIC PRIV 12-26 | 114 | 114/114/114 | 114/114/114 | 0/0/0 | 0/0/0 |
+      | 624.26 | 402 | 400/400/401 | 398/399/400 | 0/1/1 | 0/1/1 |
+      | PEDIDO 2099 | 467 | 380/444/455 | 380/444/455 | 4/5/44 | 12/13/77 |
+      | FARMACIA | 1037 | 997/1003/1031 | 994/1003/1030 | 123/130/134 | 2/25/30 |
+      - Tres corridas dan una banda angosta de más: `20261202-094206`, con el mismo código, dio 624.26 386 y
+        críticos 15, debajo del mínimo de 400. La banda se amplía con cada corrida nueva del mismo código; una
+        caída se juzga contra el mínimo de todas las corridas conocidas, no solo de estas tres.
+      - PEDIDO 2099 es el documento inestable: una de tres corridas cae a 380 con 44 inventadas y 77 críticos.
+        Es candidato directo a 2.2d y al reproceso de 2.3.
+      - FARMACIA tiene 123-134 inventadas en todas las corridas: no es ruido, es una diferencia sistemática
+        con el esperado; queda para revisar.
+      - Los cortos (Pliego 461, LIC PRIV 12-26) no varían.
 - [ ] 2.0c El set de control de 1.28 se mide al cerrar la etapa 2 con la misma regla (no se arregla
       mirando sus fallas) y se informa junto con el set de referencia.
 - [ ] 2.0d Estrategia multi-modelo (propuesta del usuario: 3.8 flash principal y Gemini 4 como especialista
