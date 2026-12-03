@@ -1331,7 +1331,12 @@
       - PEDIDO 2099 es el documento inestable: una de tres corridas cae a 380 con 44 inventadas y 77 críticos.
         Es candidato directo a 2.2d y al reproceso de 2.3.
       - FARMACIA tiene 123-134 inventadas en todas las corridas: no es ruido, es una diferencia sistemática
-        con el esperado; queda para revisar.
+        con el esperado. Diagnóstico sin Gemini (`data/diag_farmacia_inventadas/NOTAS.md`): de 145 inventadas
+        distintas en las 3 corridas, 114 salen en las tres y son todas columnas "<PROVEEDOR> 5%" (J, M, O, Q,
+        AA; las 120 celdas numéricas son exactamente el precio de la columna anterior x 1.05). Es la decisión
+        de 1.30 "No son ofertas", que nunca se implementó: ningún criterio de `postproceso.py` las excluye.
+        Las otras 31 (3-17 por corrida) son columnas corridas (2.2d), por ejemplo los renglones 63, 116 y 170.
+        El esperado no cambia.
       - Los cortos (Pliego 461, LIC PRIV 12-26) no varían.
 - [ ] 2.0c El set de control de 1.28 se mide al cerrar la etapa 2 con la misma regla (no se arregla
       mirando sus fallas) y se informa junto con el set de referencia.
