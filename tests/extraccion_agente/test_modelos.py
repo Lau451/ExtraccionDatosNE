@@ -118,6 +118,27 @@ def test_resultado_de_bloque_allows_the_first_pass_and_at_most_2_reprocessing_ro
             ResultadoBloque(bloque=0, ronda=ronda)
 
 
+def test_stored_bloque_and_resultado_without_the_validator_inputs_still_load():
+    """Task 2.1: the validator inputs are optional, so JSON stored before them still loads."""
+    bloque = Bloque.model_validate_json('{"indice": 1, "texto": "t", "contexto": "c"}')
+    resultado = ResultadoBloque.model_validate_json(
+        '{"bloque": 1, "ofertas": [{"renglon": "1", "proveedor": "A", "precio": "1", "marca": "X"}]}')
+
+    assert bloque.renglones is None
+    assert (resultado.renglones, resultado.precios_ilegibles) == (None, [])
+
+
+def test_validator_inputs_round_trip_through_json():
+    bloque = Bloque(indice=0, texto="t", contexto="c", renglones=["R1", "R2"])
+    resultado = ResultadoBloque(
+        bloque=0, renglones=["1", ""],
+        precios_ilegibles=[OfertaExtraida(renglon="1", proveedor="A", precio="abc", marca="X")],
+    )
+
+    assert Bloque.model_validate_json(bloque.model_dump_json()) == bloque
+    assert ResultadoBloque.model_validate_json(resultado.model_dump_json()) == resultado
+
+
 def test_traza_round_trips_through_json():
     """The trace is stored in processing_sessions.traza (JSONB)."""
     traza = Traza(

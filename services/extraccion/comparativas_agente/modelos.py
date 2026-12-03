@@ -58,6 +58,9 @@ class Bloque(BaseModel):
     # appear only in another sheet (task 1.32); a sheet left without names has as many blanks as
     # its own provider columns (task 1.33d). None: the profile's list.
     proveedores: Optional[list[str]] = None
+    # The parsed renglon keys of the block, in order and as written ("R1", "3.1"), for the
+    # validators (task 2.1). None: a block without renglones, or stored before task 2.1.
+    renglones: Optional[list[str]] = None
 
     @model_validator(mode="after")
     def _paginas_en_orden(self) -> Bloque:
@@ -115,6 +118,13 @@ class ResultadoBloque(BaseModel):
     ronda: int = Field(default=0, ge=0, le=MAX_RONDAS_REPROCESO)
     ofertas: list[OfertaExtraida] = Field(default_factory=list)
     problemas: list[Problema] = Field(default_factory=list)
+    # Validator inputs (task 2.1). renglones: the item numbers the model returned, in order, also
+    # renglones without offers, "" for one without number, before the positional numbering; None
+    # when no part was extracted, and in results stored before task 2.1.
+    renglones: Optional[list[str]] = None
+    # Offers dropped because their price is neither a price nor a "no cotiza"/empty/0 text; they
+    # never reach ofertas.
+    precios_ilegibles: list[OfertaExtraida] = Field(default_factory=list)
 
 
 class Adjudicacion(BaseModel):

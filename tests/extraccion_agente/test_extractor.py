@@ -259,7 +259,8 @@ def test_result_carries_layers_and_prompt_version(gemini):
 
     assert resultado.capas == (1, 2, 3)
     assert resultado.version_prompt == "PROMPT_BASE_V1"
-    assert resultado.resultados == [ResultadoBloque(bloque=0)]
+    # Task 2.1: a block the model answered with no renglones has an empty list, not None.
+    assert resultado.resultados == [ResultadoBloque(bloque=0, renglones=[])]
 
 
 # --- Truncation and failures -----------------------------------------------------------------
@@ -406,6 +407,72 @@ def test_empty_renglones_are_numbered_by_position_across_blocks(gemini):
 
     assert [(o.renglon, o.precio) for o in resultado.ofertas] == [
         ("1", "1"), ("3", "3"), ("4", "4"), ("4", "5")]
+    # Task 2.1: the validators see the numbers the model returned, before the positional numbering.
+    assert [r.renglones for r in resultado.resultados] == [["", "", ""], [""]]
+
+
+# --- Validator inputs (task 2.1) ----------------------------------------------------------------
+
+
+def test_result_records_every_renglon_number_the_model_returned_also_without_offers(gemini):
+    gemini.return_value = _respuesta({"renglones": [
+        {"renglon": "R1", "ofertas": [_oferta(0, "1")]},
+        {"renglon": "02", "ofertas": []},
+        {"renglon": "Paracetamol", "ofertas": [_oferta(1, "3")]},
+    ]})
+
+    resultado = ex.extraer_bloques([_bloque(0, 1, 2, 3)], _perfil())
+
+    (bloque,) = resultado.resultados
+    assert bloque.renglones == ["1", "02", ""]
+    assert [(o.renglon, o.precio) for o in bloque.ofertas] == [("1", "1"), ("3", "3")]
+    assert bloque.precios_ilegibles == []
+
+
+def test_unreadable_prices_are_kept_apart_and_still_dropped_from_the_offers(gemini, caplog):
+    gemini.return_value = _respuesta({"renglones": [{"renglon": "1", "ofertas": [
+        _oferta(0, "no cotiza"), _oferta(1, ""), _oferta(2, "abc", marca="KLONAL"), _oferta(3, "7,5"),
+        _oferta(0, "0"), _oferta(1, "NO COTIZA "), _oferta(2, "57*"), _oferta(3, "s/n"),
+    ]}]})
+
+    with caplog.at_level(logging.WARNING, logger=ex.logger.name):
+        resultado = ex.extraer_bloques([_bloque(0, 1, hoja="Precios")], _perfil())
+
+    (bloque,) = resultado.resultados
+    assert [(o.proveedor, o.precio) for o in resultado.ofertas] == [("Proveedor 9", "7,5"), ("Proveedor 3", "57*")]
+    # No cotiza, empty and 0 are no offer, not an unreadable price.
+    assert [(o.renglon, o.proveedor, o.precio, o.marca, o.hoja) for o in bloque.precios_ilegibles] == [
+        ("1", "Proveedor 3", "abc", "KLONAL", "Precios"), ("1", "Proveedor 9", "s/n", "ELEA", "Precios")]
+    assert "6 ofertas sin precio válido" in caplog.text
+    assert resultado.problemas == []
+
+
+def test_truncation_halves_join_their_renglones_and_unreadable_prices(gemini):
+    def responder(cliente, prompt, **kwargs):
+        renglones = _renglones_del_prompt(prompt)
+        if len(renglones) > 1:
+            return _respuesta("{", finish_reason="FinishReason.MAX_TOKENS")
+        (n,) = renglones
+        return _respuesta({"renglones": [{"renglon": n, "ofertas": [_oferta(0, f"{n},00"), _oferta(1, f"x{n}")]}]})
+
+    gemini.side_effect = responder
+
+    resultado = ex.extraer_bloques([_bloque(0, 1, 2, 3, hoja="Precios")], _perfil())
+
+    (bloque,) = resultado.resultados
+    assert bloque.renglones == ["1", "2", "3"]
+    assert [(o.renglon, o.precio, o.hoja) for o in bloque.precios_ilegibles] == [
+        ("1", "x1", "Precios"), ("2", "x2", "Precios"), ("3", "x3", "Precios")]
+    assert [o.renglon for o in bloque.ofertas] == ["1", "2", "3"]
+
+
+def test_a_block_without_any_extracted_part_has_no_result_renglones(gemini):
+    gemini.return_value = _respuesta("{", finish_reason="FinishReason.MAX_TOKENS")
+
+    resultado = ex.extraer_bloques([_bloque(0, 1, 2)], _perfil())
+
+    (bloque,) = resultado.resultados
+    assert (bloque.renglones, bloque.precios_ilegibles) == (None, [])
 
 
 # --- Union -------------------------------------------------------------------------------------

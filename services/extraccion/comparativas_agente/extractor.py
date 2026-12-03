@@ -5,7 +5,9 @@ from the layer 1 example (EJEMPLO_SALIDA), so prompt and schema cannot drift apa
 response is expanded right away: "p" indexes perfil.proveedores (the numbered list of layer 2)
 and renglon keeps only the item number. precio stays as written ("57*" keeps the short-expiry mark
 of CO-6): the post-process normalizes it. A cell that is no offer (CO-1: no price, price 0 or a
-"no cotiza" text, read as the post-process reads it) is dropped and counted in the log.
+"no cotiza" text, read as the post-process reads it) is dropped and counted in the log; one whose
+price is unreadable is also kept apart in ResultadoBloque.precios_ilegibles, and the item numbers
+the model returned in ResultadoBloque.renglones, for the validators (task 2.1).
 
 Open provider mode (prompt_builder.proveedor_abierto: an empty perfil.proveedores, or layout
 proveedores_en_filas with a list of vendor codes only; tasks 1.17 and 1.20): the call uses RESPONSE_SCHEMA_ABIERTO, with "proveedor" as written
@@ -59,7 +61,7 @@ import logging
 import re
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Iterable, Optional, Sequence
 
 from google.genai import types
@@ -70,7 +72,7 @@ from services.extraccion.gemini_errors import GeminiTruncationError, handle_gemi
 from .bloques import dividir_bloque
 from .modelo_ia import MODELO_PRINCIPAL, MODELO_RESPALDO, config_json
 from .modelos import Bloque, OfertaExtraida, PerfilEstructura, Problema, ResultadoBloque
-from .postproceso import es_oferta
+from .postproceso import es_oferta, precio_ilegible
 from .prompt_builder import (
     EJEMPLO_SALIDA,
     EJEMPLO_SALIDA_ABIERTO,
@@ -236,8 +238,11 @@ class _Renglon:
     ofertas: list[OfertaExtraida]
 
 
-def _renglones_de(texto: str, perfil: PerfilEstructura, indice: int) -> list[_Renglon]:
-    """Expanded renglones of one response.
+def _renglones_de(
+    texto: str, perfil: PerfilEstructura, indice: int,
+) -> tuple[list[_Renglon], list[OfertaExtraida]]:
+    """Expanded renglones of one response, and the offers dropped for an unreadable price (neither
+    a price nor a no-offer text, postproceso.precio_ilegible) for the esquema validator.
 
     Raises:
         GeminiTruncationError: invalid JSON (a cut response; splitting the block helps).
@@ -253,7 +258,7 @@ def _renglones_de(texto: str, perfil: PerfilEstructura, indice: int) -> list[_Re
 
     abierto = proveedor_abierto(perfil)
     proveedores = [_nombre_de_proveedor(crudo, i) for i, crudo in enumerate(perfil.proveedores)]
-    leidos, fuera_de_lista, sin_precio = [], 0, 0
+    leidos, ilegibles, fuera_de_lista, sin_precio = [], [], 0, 0
     for renglon in renglones:
         ofertas = renglon.get("ofertas") if isinstance(renglon, dict) else None
         if not isinstance(ofertas, list):
@@ -281,6 +286,12 @@ def _renglones_de(texto: str, perfil: PerfilEstructura, indice: int) -> list[_Re
             precio = _texto(oferta.get("precio"))
             if not es_oferta(precio, perfil):
                 sin_precio += 1
+                if precio_ilegible(precio, perfil):
+                    ilegibles.append(OfertaExtraida(
+                        renglon=numero, proveedor=proveedor, precio=precio,
+                        marca=_texto(oferta.get("marca")), nota=_texto(oferta.get("nota")),
+                        alt=oferta.get("alt") is True,
+                    ))
                 continue
             if not proveedor:
                 sin_nombre += 1
@@ -303,7 +314,7 @@ def _renglones_de(texto: str, perfil: PerfilEstructura, indice: int) -> list[_Re
         )
     if sin_precio:
         logger.warning("Bloque %d: %d ofertas sin precio válido descartadas", indice, sin_precio)
-    return leidos
+    return leidos, ilegibles
 
 
 # ---------------------------------------------------------------------------
@@ -343,6 +354,7 @@ class _Lectura:
     problemas: list[Problema]
     capas: tuple[int, ...]
     partes_ok: int
+    precios_ilegibles: list[OfertaExtraida] = field(default_factory=list)
 
 
 def _extraer_partes(bloque: Bloque, perfil: PerfilEstructura, instrucciones: Optional[str]) -> _Lectura:
@@ -351,11 +363,13 @@ def _extraer_partes(bloque: Bloque, perfil: PerfilEstructura, instrucciones: Opt
     prompt = construir_prompt(perfil, bloque, instrucciones)
     try:
         texto = _llamar_gemini(prompt.texto, abierto=proveedor_abierto(perfil))
-        renglones = _renglones_de(texto, perfil, bloque.indice)
+        renglones, ilegibles = _renglones_de(texto, perfil, bloque.indice)
         for renglon in renglones:   # provenance of every offer (task 1.32); halves keep the sheet
             for oferta in renglon.ofertas:
                 oferta.hoja = bloque.hoja
-        return _Lectura(renglones, [], prompt.capas, 1)
+        for oferta in ilegibles:
+            oferta.hoja = bloque.hoja
+        return _Lectura(renglones, [], prompt.capas, 1, ilegibles)
     except GeminiTruncationError as exc:
         mitades = dividir_bloque(bloque, perfil)
         if mitades is None:
@@ -368,6 +382,7 @@ def _extraer_partes(bloque: Bloque, perfil: PerfilEstructura, instrucciones: Opt
             primera.problemas + segunda.problemas,
             tuple(sorted(set(prompt.capas) | set(primera.capas) | set(segunda.capas))),
             primera.partes_ok + segunda.partes_ok,
+            primera.precios_ilegibles + segunda.precios_ilegibles,
         )
     except Exception as exc:   # API error after retries or a bad shape: this part is lost
         logger.error("Bloque %d (%s) falló: %s", bloque.indice, _rango(bloque), exc)
@@ -410,14 +425,18 @@ def extraer_bloques(
     if bloques:
         with ThreadPoolExecutor(max_workers=min(_MAX_BLOQUES_EN_PARALELO, len(bloques))) as pool:
             lecturas = list(pool.map(lambda b: _extraer_bloque(b, perfil, instrucciones_cliente), bloques))
+    # The numbers the model returned, before the positional numbering (validators, task 2.1).
+    numeros = [[r.numero for r in lectura.renglones] if lectura.partes_ok else None for lectura in lecturas]
     _numerar_por_posicion(lecturas)
     resultados = [
         ResultadoBloque(
             bloque=bloque.indice,
             ofertas=[o for r in lectura.renglones for o in r.ofertas],
             problemas=lectura.problemas,
+            renglones=renglones,
+            precios_ilegibles=lectura.precios_ilegibles,
         )
-        for bloque, lectura in zip(bloques, lecturas)
+        for bloque, lectura, renglones in zip(bloques, lecturas, numeros)
     ]
     return ResultadoExtraccion(
         resultados=resultados,

@@ -722,6 +722,7 @@ def cortar_en_bloques(
             texto="\n".join(linea for r in grupo for linea in r.lineas),
             contexto=contextos[clave],
             proveedores=propios.get(seccion.hoja),
+            renglones=[r.clave for r in grupo],
         ))
 
     for seccion in _recorrer(fragmentos, perfil):
@@ -785,6 +786,7 @@ def dividir_bloque(bloque: Bloque, perfil: PerfilEstructura) -> Optional[tuple[B
         return bloque.model_copy(update={
             "renglon_desde": grupo[0].clave,
             "renglon_hasta": grupo[-1].clave,
+            "renglones": [r.clave for r in grupo],
             "texto": "\n".join([*previas, *(linea for r in grupo for linea in r.lineas)]),
         })
 

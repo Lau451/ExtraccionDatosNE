@@ -415,6 +415,15 @@ def es_oferta(precio: str, perfil: PerfilEstructura) -> bool:
     return _leer_precio(precio, _textos_no_cotiza(perfil))[0] is not None
 
 
+def precio_ilegible(precio: str, perfil: PerfilEstructura) -> bool:
+    """A raw price that is neither a price nor a no-offer text (empty or "no cotiza"): the
+    esquema validator's "precio no numérico" (task 2.1). Price 0 or negative is readable."""
+    texto = precio.strip()
+    if not texto or texto.casefold() in _textos_no_cotiza(perfil):
+        return False
+    return _precio_en_centavos(texto.replace("*", "")) is None
+
+
 # ---------------------------------------------------------------------------
 # Criteria
 # ---------------------------------------------------------------------------

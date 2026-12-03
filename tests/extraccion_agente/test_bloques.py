@@ -361,6 +361,18 @@ def test_sheet_without_renglones_becomes_its_own_block():
 
     assert [(b.hoja, b.renglon_desde) for b in bloques] == [("Precios", "1"), ("Notas", None)]
     assert bloques[1].texto == "Condiciones de pago a 30 dias"
+    # Task 2.1: a block without renglones has no parsed keys for the validators.
+    assert [b.renglones for b in bloques] == [["1"], None]
+
+
+def test_every_block_carries_its_parsed_renglon_keys_in_order_as_written():
+    """Task 2.1: the validators' input (cobertura), the keys as the parser wrote them."""
+    filas = [[f"R{n}", f"Producto {n}", "1,00", "", ""] for n in range(1, 6)]
+    filas.insert(1, ["", "continuacion", "", "", ""])
+    bloques = cortar_en_bloques([_pagina(1, _tabla(ENCABEZADO, *filas))], _perfil(r"^R\d+"), max_ofertas_por_bloque=2)
+
+    assert [b.renglones for b in bloques] == [["R1", "R2"], ["R3", "R4"], ["R5"]]
+    assert [(b.renglones[0], b.renglones[-1]) for b in bloques] == _renglones(bloques)
 
 
 def test_indices_are_sequential():
@@ -531,6 +543,9 @@ def test_split_halves_the_renglones_keeping_contexto_and_provenance():
     assert (primera.indice, segunda.indice) == (4, 4)
     assert primera.paginas == segunda.paginas == (3, 3)
     assert primera.texto + "\n" + segunda.texto == bloque.texto
+    # Task 2.1: each half carries its own parsed keys, never the whole block's.
+    assert bloque.renglones == ["1", "2", "3", "4", "5"]
+    assert (primera.renglones, segunda.renglones) == (["1", "2"], ["3", "4", "5"])
 
 
 def test_split_never_cuts_a_renglon_between_its_rows():
@@ -560,7 +575,9 @@ def test_split_follows_the_profile_pattern():
     perfil = _perfil(patron=r"^R\d+$")
     bloque = _bloque_de(_pagina(1, _tabla(ENCABEZADO, *filas)), perfil=perfil)
 
-    assert _renglones(dividir_bloque(bloque, perfil)) == [("R1", "R1"), ("R2", "R2")]
+    mitades = dividir_bloque(bloque, perfil)
+    assert _renglones(mitades) == [("R1", "R1"), ("R2", "R2")]
+    assert [m.renglones for m in mitades] == [["R1"], ["R2"]]
 
 
 def test_a_single_renglon_or_a_text_only_block_cannot_be_split():
