@@ -1344,7 +1344,7 @@
       - Los cortos (Pliego 461, LIC PRIV 12-26) no varían.
 - [ ] 2.0c El set de control de 1.28 se mide al cerrar la etapa 2 con la misma regla (no se arregla
       mirando sus fallas) y se informa junto con el set de referencia.
-- [ ] 2.0e Columnas 5% (compre santafesino): la oferta de un proveedor con columna 5% es el precio de esa
+- [x] 2.0e Columnas 5% (compre santafesino): la oferta de un proveedor con columna 5% es el precio de esa
       columna (decisión del 2026-12-03 en 2.0b). Plan propuesto:
       - Inventario sin Gemini: qué documentos del set de referencia y de control tienen columnas 5% y cómo
         se titulan ("<PROVEEDOR> 5%" en FARMACIA, título genérico en 34-26).
@@ -1354,6 +1354,25 @@
         1.31) y regla de post-proceso que deja una sola oferta por proveedor con el precio 5%
         (CRITERIOS_OFERTA_V4). Test primero.
       - Medición: simulación sin Gemini sobre las corridas de 2.0b y una corrida de FARMACIA y 34-26.
+      Hecho (2026-12-03, detalle en `odd/tasks/comparativas-2-0e-columnas-5.md` y `data/diag_columnas_5/`):
+      - Inventario: solo FARMACIA (5 columnas "<PROVEEDOR> 5%", 120 celdas) y 34-26 (8 columnas de título
+        genérico, 175 celdas, 1 ALT); ningún documento del set de control. Decisiones del usuario: "El 5%
+        siempre" (también en los 10 renglones de FARMACIA adjudicados al precio base) y AB31 de 34-26 "Lo que
+        muestra la celda: 1696275".
+      - Esperados: 120 + 174 precios reemplazados por el de la columna 5% (cantidad de ofertas igual);
+        anteriores en `ejemplos-comparativas/revision/<stem>.antes_5pct.csv`. Las mediciones anteriores de
+        FARMACIA y 34-26 no se comparan con las nuevas.
+      - Agente (c7aea1c): `analizador.precios_de_columnas_5` detecta las columnas 5% de las planillas y guarda
+        el valor mostrado de cada celda (`SenalesParser.precios_5`, `Traza.precios_5`); CO-12
+        (CRITERIOS_OFERTA_V4) deja una oferta por proveedor con ese precio. Diferencial sin Gemini sobre las
+        15 planillas de los dos sets: solo FARMACIA y 34-26 tienen señales, igual al inventario celda por
+        celda. Suite extraccion_agente + extraccion + scripts: 1004 passed.
+      - Gemini (contra los esperados nuevos): FARMACIA `20261203-142728` 1020/1037, marcas 100%, inventadas 7
+        (antes 123-134). 34-26 con CO-12: 769, 695 y 691/822 (`20261203-142728`, `-143244`, `-143446`); A/B con el
+        código anterior (1a4a6a3, mismo esperado): 588 y 552/822 (`20261203-143801`, `-144000`) con 138-153
+        precios 5% como precio distinto. Las ofertas de proveedores sin columna 5% se pierden igual con los dos
+        códigos (faltan 35-88 con CO-12, 59-83 sin CO-12, por columnas corridas): es la variación del modelo en
+        34-26 (clase 2.2d), no CO-12.
 - [ ] 2.0d Estrategia multi-modelo (propuesta del usuario: 3.8 flash principal y Gemini 4 como especialista
       con escalamiento por indicadores objetivos). Experimento sin tocar el agente
       (`data/exp_multimodelo/correr.py` y `comparar.py`, fuera del repo por `.gitignore`): 11 documentos (los 6
