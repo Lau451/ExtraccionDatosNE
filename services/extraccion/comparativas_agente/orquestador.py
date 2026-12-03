@@ -61,8 +61,11 @@ def ejecutar(ruta_archivo: Path, instrucciones_cliente: Optional[str] = None) ->
     columna_de_marca = analisis.senales.columna_de_marca
     # An adjudication block gives its brand only to the awarded offer (task 1.31).
     adjudicaciones = list(analisis.senales.adjudicaciones)
+    # A provider with a 5% column has one offer, at the 5% price (CO-12, task 2.0e).
+    precios_5 = list(analisis.senales.precios_5)
     ofertas = aplicar_postproceso(
         extraccion.ofertas, perfil, columna_de_marca=columna_de_marca, adjudicaciones=adjudicaciones,
+        precios_5=precios_5,
     )
 
     incluidas = sum(oferta.incluida for oferta in ofertas)
@@ -90,6 +93,7 @@ def ejecutar(ruta_archivo: Path, instrucciones_cliente: Optional[str] = None) ->
             columna_de_marca=columna_de_marca,
             precios_perdidos=precios_perdidos,
             adjudicaciones=adjudicaciones,
+            precios_5=precios_5,
         ),
         huella=analisis.huella,
         marcas_tipeo=MARCAS_TIPEO_VERSION,

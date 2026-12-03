@@ -44,7 +44,7 @@ PROMPT_BASE_VERSION = "PROMPT_BASE_V1"
 # renglon, "sin marca", unit price as a number string, only quoting
 # providers, ALL renglones). Changes: "p" indexes the provider list of layer 2 instead of a
 # per-response "proveedores", and the model reports nota/alt/desestimada/adjudicada without
-# deciding on them (the post-process applies CO-1 to CO-11, design 3.7). Changing it means a new
+# deciding on them (the post-process applies CO-1 to CO-12, design 3.7). Changing it means a new
 # version once a trace with it is stored (task 2.5); adjudicada and the "*" of a price were added
 # in task 1.11, the open provider mode ("proveedor" instead of "p") in task 1.17 and a null "p"
 # with "proveedor" for a provider not in the list in task 1.25, before any extraction stored a

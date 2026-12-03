@@ -130,6 +130,19 @@ class Adjudicacion(BaseModel):
     precio: str                       # unit price, 2 decimals
 
 
+class Precio5(BaseModel):
+    """One cell of a provider's 5% column (compre santafesino, task 2.0e): in a spreadsheet, a header
+    cell with "5%" right after a provider column ("<PROVEEDOR> 5%" or a generic "5% ..." title), read by
+    the parser signals (analizador.precios_de_columnas_5). The post-process (CO-12) gives the provider
+    one offer at this price (user decision 2026-12-03)."""
+
+    hoja: Optional[str] = None
+    renglon: str                      # normalized as the extractor's ("01" -> "1")
+    proveedor: str                    # header of the provider column before the 5% column
+    precio: str                       # the cell as shown, 2 decimals half-up (never base x 1.05)
+    alt: bool = False                 # the cell is on an ALT row of the renglon
+
+
 class Traza(BaseModel):
     """What one extraction used and found, stored in processing_sessions.traza (design 4)."""
 
@@ -150,6 +163,9 @@ class Traza(BaseModel):
     # Adjudication block of the document (task 1.31), stored so re-applying the post-process gives
     # the brand to the same awarded offers; empty when there is none and in results stored before.
     adjudicaciones: list[Adjudicacion] = Field(default_factory=list)
+    # Cells of the providers' 5% columns (task 2.0e), stored so re-applying the post-process gives those
+    # providers the same 5% price (CO-12); empty when there is none and in results stored before.
+    precios_5: list[Precio5] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _capas_validas(self) -> Traza:

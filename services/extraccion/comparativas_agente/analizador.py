@@ -24,8 +24,8 @@ from services.extraccion.config import generate_with_fallback, get_next_client
 from services.extraccion.gemini_errors import GeminiTruncationError, handle_gemini_errors
 
 from .modelo_ia import MODELO_PRINCIPAL, MODELO_RESPALDO, config_json
-from .modelos import Adjudicacion, Layout, PerfilEstructura
-from .postproceso import _precio_en_centavos, claves_parecidas
+from .modelos import Adjudicacion, Layout, PerfilEstructura, Precio5
+from .postproceso import _precio_en_centavos, claves_parecidas, nombre_de_columna_5
 
 if TYPE_CHECKING:
     from services.extraccion.parsers import Fragmento
@@ -67,6 +67,7 @@ class SenalesParser:
     columna_de_marca: bool = False          # a table header cell names Marca/Laboratorio/Observaciones;
                                             # the post-process's only brand decision (task 1.29)
     adjudicaciones: tuple[Adjudicacion, ...] = ()  # adjudication block rows of every sheet (task 1.31)
+    precios_5: tuple[Precio5, ...] = ()   # cells of the providers' 5% columns of every sheet (task 2.0e)
 
 
 @dataclass(frozen=True)
@@ -315,6 +316,67 @@ def bloque_de_adjudicacion(fragmento: Fragmento) -> list[Adjudicacion]:
     return [a for a in adjudicaciones if renglones[a.renglon] == 1]
 
 
+# 5% columns (compre santafesino, task 2.0e): an ALT row of the renglon above ("ALT 1", "ALT2").
+_FILA_ALT = re.compile(r"ALT\s*\d*", re.IGNORECASE)
+
+
+def _columnas_5(celdas: list[str]) -> dict[int, int]:
+    """5% column -> its provider's column, in a header row: a cell titled "<PROVEEDOR> 5%" (naming the
+    provider of the column before it, maybe written differently) or "5% ..." (a generic title), right
+    after a filled provider cell that is not itself a 5% column."""
+    from .extractor import _clave_proveedor  # noqa: PLC0415 - extractor loads this package's heavy modules
+
+    if not _es_encabezado(celdas):
+        return {}
+    columnas: dict[int, int] = {}
+    for k in range(1, len(celdas)):
+        nombre, anterior = nombre_de_columna_5(celdas[k]), celdas[k - 1]
+        if nombre is None or not anterior or nombre_de_columna_5(anterior) is not None:
+            continue
+        clave = _clave_proveedor(anterior)
+        if not nombre or nombre == clave or claves_parecidas(nombre, clave):
+            columnas[k] = k - 1
+    return columnas
+
+
+def _precios_5_de_una_tabla(filas: list[list[str]], hoja: str) -> list[Precio5]:
+    precios: list[Precio5] = []
+    columnas: dict[int, int] = {}
+    encabezado: list[str] = []
+    renglon: str | None = None
+    for celdas in filas:
+        nuevas = _columnas_5(celdas)
+        if nuevas:
+            columnas, encabezado, renglon = nuevas, celdas, None
+            continue
+        if not columnas or len(celdas) != len(encabezado):
+            continue
+        izquierda = celdas[:min(columnas.values())]
+        alt = bool(_FILA_ALT.fullmatch(next((c for c in izquierda if c), "")))
+        if not alt:
+            renglon = _renglon_de_fila(izquierda)
+        if renglon is None:
+            continue
+        for k, base in columnas.items():
+            centavos = _precio_en_centavos(celdas[k]) if celdas[k] else None
+            if centavos is not None and centavos > 0:
+                precios.append(Precio5(hoja=hoja, renglon=renglon, proveedor=encabezado[base],
+                                       precio=f"{Decimal(centavos) / 100:.2f}", alt=alt))
+    return precios
+
+
+def precios_de_columnas_5(fragmento: Fragmento) -> list[Precio5]:
+    """Cells of the providers' 5% columns of a sheet (compre santafesino, task 2.0e): a header row with
+    a "<PROVEEDOR> 5%" or generic "5% ..." cell right after a provider column (_columnas_5), then one
+    price per data row (renglon = first filled cell with a digit, as the adjudication block; an ALT row
+    belongs to the renglon above and is marked alt). The price is the cell as shown (the cached value of
+    the formula), half-up to 2 decimals: never the base x 1.05 (34-26 AB31). Only spreadsheets
+    (Fragmento.hoja); empty when the sheet has no 5% column."""
+    if fragmento.hoja is None:
+        return []
+    return [p for filas in _filas_de_tablas(fragmento.texto) for p in _precios_5_de_una_tabla(filas, fragmento.hoja)]
+
+
 def calcular_senales(fragmentos: list[Fragmento]) -> SenalesParser:
     """Signals over all fragments (cheap: no model involved)."""
     columnas: Counter[int] = Counter()
@@ -336,6 +398,7 @@ def calcular_senales(fragmentos: list[Fragmento]) -> SenalesParser:
         fragmentos_sin_tabla=sin_tabla,
         columna_de_marca=columna_de_marca,
         adjudicaciones=tuple(a for fragmento in fragmentos for a in bloque_de_adjudicacion(fragmento)),
+        precios_5=tuple(p for fragmento in fragmentos for p in precios_de_columnas_5(fragmento)),
     )
 
 

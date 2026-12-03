@@ -28,6 +28,16 @@ is the one with the same provider name, else a similar one, else the only one wi
 price; without a unique match the renglon is left as it is. The block is stored in
 Traza.adjudicaciones for reaplicar_postproceso.
 
+5% columns (CO-12, task 2.0e, user decision 2026-12-03 "Solo el precio con 5%"): when a sheet has a
+provider's 5% column (compre santafesino; analizador.precios_de_columnas_5: "<PROVEEDOR> 5%" or a
+generic "5% ..." title right after the provider's column), that provider has one offer per renglon,
+at the 5% cell's price as shown (never base x 1.05). The provider's own offer keeps its brand and
+flags and takes the 5% price; an offer the model read from the 5% column (named "<PROVEEDOR> 5%",
+the generic title, or the provider's own name with the 5% price) is merged into it, or becomes it
+when the model read no other. The 5% cell of an ALT row is never an offer; ALT, desestimada and
+expiry exclusions apply as before. The raw price stays as the model read it, so re-applying gives
+the same; the 5% prices are stored in Traza.precios_5 for reaplicar_postproceso.
+
 The rules mirror the ones the expected files of the reference set were built with (tasks 0.1b and
 0.1c): the expiry keywords and loose dates of the expiry audit, and the brand typo map, versioned
 in marcas_tipeo.json (MARCAS_TIPEO_V<n>). The trace records CRITERIOS_OFERTA_VERSION and
@@ -43,9 +53,17 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional, Sequence
 
-from .modelos import Adjudicacion, MotivoExclusion, OfertaExtraida, OfertaProcesada, PerfilEstructura, Traza
+from .modelos import (
+    Adjudicacion,
+    MotivoExclusion,
+    OfertaExtraida,
+    OfertaProcesada,
+    PerfilEstructura,
+    Precio5,
+    Traza,
+)
 
-CRITERIOS_OFERTA_VERSION = "CRITERIOS_OFERTA_V3"
+CRITERIOS_OFERTA_VERSION = "CRITERIOS_OFERTA_V4"
 MARCAS_TIPEO_VERSION = "MARCAS_TIPEO_V1"
 
 CRITERIOS_OFERTA_V1 = {
@@ -79,6 +97,18 @@ CRITERIOS_OFERTA_V3 = {
     "CO-4b": (
         "Todas las ofertas de un renglón (de la misma hoja, de 2 o más proveedores) desestimadas: es una nota "
         "del renglón que no rechaza a ningún proveedor, CO-4 no se aplica y valen las demás reglas"
+    ),
+}
+
+# V4 (task 2.0e, FARMACIA and 34-26): V3 plus CO-12.
+CRITERIOS_OFERTA_V4 = {
+    **CRITERIOS_OFERTA_V3,
+    "CO-12": (
+        "Proveedor con columna 5% (compre santafesino: '<PROVEEDOR> 5%' o título genérico '5% ...' a "
+        "continuación de su columna, en una planilla): una sola oferta por renglón, con el precio de la celda 5% "
+        "tal como se ve (nunca base x 1,05), marca y demás datos de su oferta base; la oferta leída de la columna "
+        "5% se une a la del proveedor. La celda 5% de una fila ALT no es oferta; ALT, desestimada y vencimiento "
+        "como siempre"
     ),
 }
 
@@ -246,6 +276,104 @@ def _marca_de_adjudicacion(
 
 
 # ---------------------------------------------------------------------------
+# 5% columns (CO-12, task 2.0e)
+# ---------------------------------------------------------------------------
+
+_TITULO_5_GENERICO = re.compile(r"5\s*%")
+_TITULO_5_CON_NOMBRE = re.compile(r"(.*?\S)\s*(?<![\d.,])5\s*%", re.DOTALL)
+
+
+def nombre_de_columna_5(titulo: str) -> Optional[str]:
+    """Provider key a 5% column title names: '' for a generic title ('5% (NO ADHIERE LEY COMPRE
+    SANTAFESINO)'), the key of the rest for '<PROVEEDOR> 5%' ('VI FARMA 5%' -> 'vi farma'); None for
+    any other text ('DEXTROSA 5% x 500', '0,5%', 'VI FARMA')."""
+    texto = titulo.strip()
+    if _TITULO_5_GENERICO.match(texto):
+        return ""
+    con_nombre = _TITULO_5_CON_NOMBRE.fullmatch(texto)
+    if con_nombre is None:
+        return None
+    clave = _clave_proveedor(con_nombre.group(1))
+    return clave or None
+
+
+def _mismo_proveedor(a: str, b: str) -> bool:
+    return a == b or claves_parecidas(a, b)
+
+
+def _precio_5_del_proveedor(precios: Sequence[Precio5], clave: str, alt: bool) -> Optional[Precio5]:
+    """The unique 5% cell of the provider (same key, else a similar one) among one renglon's cells."""
+    for coincide in (lambda otra: otra == clave, lambda otra: claves_parecidas(otra, clave)):
+        propios = [p for p in precios if p.alt == alt and coincide(_clave_proveedor(p.proveedor))]
+        if propios:
+            return propios[0] if len(propios) == 1 else None
+    return None
+
+
+def _celda_5_leida(oferta: OfertaExtraida, nombre: str, precios: Sequence[Precio5]) -> Optional[Precio5]:
+    """The 5% cell an offer named after a 5% column was read from: by the provider it names (told
+    apart by the price when it has an ALT cell too), or by its unique price for a generic title."""
+    centavos = _precio_en_centavos(oferta.precio.replace("*", ""))
+    mismo_precio = [p for p in precios if _precio_en_centavos(p.precio) == centavos]
+    if nombre:
+        propios = [p for p in precios if _mismo_proveedor(_clave_proveedor(p.proveedor), nombre)]
+        por_precio = [p for p in propios if p in mismo_precio]
+        if len(por_precio) == 1:
+            return por_precio[0]
+        principales = [p for p in propios if not p.alt]
+        return principales[0] if len(principales) == 1 else None
+    return mismo_precio[0] if len(mismo_precio) == 1 else None
+
+
+def _precios_5(
+    ofertas: Sequence[OfertaExtraida], precios_5: Sequence[Precio5],
+) -> list[tuple[OfertaExtraida, Optional[str]]]:
+    """CO-12: each offer with the 5% price that replaces its own (None: as read); the offers read
+    from a 5% column are merged into their provider's (left out) or, when the provider has no other,
+    become its offer (renamed). Offers of renglones without 5% cells are left as they are."""
+    por_renglon: dict[tuple[Optional[str], str], list[Precio5]] = {}
+    for precio in precios_5:
+        por_renglon.setdefault((precio.hoja, _clave_renglon(precio.renglon)), []).append(precio)
+
+    def celdas(oferta: OfertaExtraida) -> list[Precio5]:
+        return por_renglon.get((oferta.hoja, _clave_renglon(oferta.renglon)), [])
+
+    # The 5% cells whose provider has an offer of its own (not read from a 5% column, not ALT).
+    con_oferta_propia = {
+        id(precio)
+        for oferta in ofertas
+        if not oferta.alt and celdas(oferta) and nombre_de_columna_5(oferta.proveedor) is None
+        for precio in [_precio_5_del_proveedor(celdas(oferta), _clave_proveedor(oferta.proveedor), alt=False)]
+        if precio is not None
+    }
+    con_precio_5: set[int] = set()
+    salida: list[tuple[OfertaExtraida, Optional[str]]] = []
+    for oferta in ofertas:
+        del_renglon = celdas(oferta)
+        nombre = nombre_de_columna_5(oferta.proveedor) if del_renglon else None
+        if not del_renglon or (nombre is None and oferta.alt):
+            salida.append((oferta, None))
+            continue
+        if nombre is None:
+            precio = _precio_5_del_proveedor(del_renglon, _clave_proveedor(oferta.proveedor), alt=False)
+            if precio is None:
+                salida.append((oferta, None))
+            elif id(precio) not in con_precio_5:
+                con_precio_5.add(id(precio))
+                salida.append((oferta, precio.precio))
+            elif _precio_en_centavos(oferta.precio.replace("*", "")) != _precio_en_centavos(precio.precio):
+                salida.append((oferta, None))   # another price of the provider: CO-3 as before
+            continue
+        precio = _celda_5_leida(oferta, nombre, del_renglon)
+        if precio is None:
+            salida.append((oferta, None))
+        elif not precio.alt and id(precio) not in con_oferta_propia and id(precio) not in con_precio_5:
+            con_precio_5.add(id(precio))
+            salida.append((oferta.model_copy(update={"proveedor": precio.proveedor}), precio.precio))
+    return salida
+
+
+# ---------------------------------------------------------------------------
 # Price
 # ---------------------------------------------------------------------------
 
@@ -319,12 +447,15 @@ def _motivo_propio(oferta: OfertaExtraida, asterisco: bool) -> Optional[MotivoEx
 
 def aplicar_postproceso(
     ofertas: Sequence[OfertaExtraida], perfil: PerfilEstructura, *, columna_de_marca: bool,
-    adjudicaciones: Sequence[Adjudicacion] = (),
+    adjudicaciones: Sequence[Adjudicacion] = (), precios_5: Sequence[Precio5] = (),
 ) -> list[OfertaProcesada]:
-    """Apply CRITERIOS_OFERTA_V3 and the normalizations to the joined offers (module doc).
+    """Apply CRITERIOS_OFERTA_V4 and the normalizations to the joined offers (module doc).
 
     adjudicaciones: the sheet's adjudication block (SenalesParser.adjudicaciones, task 1.31); its
     brand goes only to the awarded offer of each renglon. Empty: no such rule.
+
+    precios_5: the cells of the providers' 5% columns (SenalesParser.precios_5, task 2.0e); CO-12
+    leaves those providers one offer at the 5% price. Empty: no such rule, the output is as before.
 
     columna_de_marca: the parser saw a Marca/Laboratorio/Observaciones header cell in the
     document (SenalesParser, tasks 1.21 and 1.29). The brand is normalized when it is True and
@@ -337,12 +468,15 @@ def aplicar_postproceso(
     """
     no_cotiza = _textos_no_cotiza(perfil)
 
+    # CO-12: a provider with a 5% column has one offer, at the 5% price.
+    entrada = _precios_5(ofertas, precios_5) if precios_5 else [(oferta, None) for oferta in ofertas]
+
     # CO-1: no price, price 0 or "no cotiza" is no offer.
     leidas: list[tuple[OfertaExtraida, str, bool]] = []
-    for oferta in ofertas:
+    for oferta, precio_5 in entrada:
         precio, asterisco = _leer_precio(oferta.precio, no_cotiza)
         if precio is not None:
-            leidas.append((oferta, precio, asterisco))
+            leidas.append((oferta, precio_5 or precio, asterisco))
 
     # CO-4b: when every offer of a renglon (per sheet, from 2+ providers) is desestimada, the
     # rejection is a note on the renglon ("SE DESESTIMA POR PROVISION CENTRAL"), not on an offer.
@@ -410,9 +544,9 @@ def reaplicar_postproceso(
     ofertas: Sequence[OfertaProcesada], perfil: PerfilEstructura, traza: Traza,
 ) -> list[OfertaProcesada]:
     """Re-apply the post-process on a stored result (design 3.7) with its stored brand decision
-    (columna_de_marca_guardada) and adjudication block (Traza.adjudicaciones, task 1.31), not the
-    parser signals, which need the document."""
+    (columna_de_marca_guardada), adjudication block (Traza.adjudicaciones, task 1.31) and 5% prices
+    (Traza.precios_5, task 2.0e), not the parser signals, which need the document."""
     return aplicar_postproceso(
         ofertas, perfil, columna_de_marca=columna_de_marca_guardada(traza, ofertas),
-        adjudicaciones=traza.adjudicaciones,
+        adjudicaciones=traza.adjudicaciones, precios_5=traza.precios_5,
     )

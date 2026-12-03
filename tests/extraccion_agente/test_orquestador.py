@@ -21,6 +21,7 @@ from services.extraccion.comparativas_agente.modelos import (
     Bloque,
     OfertaExtraida,
     PerfilEstructura,
+    Precio5,
     Problema,
     ResultadoBloque,
     Traza,
@@ -99,7 +100,8 @@ def test_steps_run_in_order_each_with_the_previous_output(pasos):
     pasos.analizar.assert_called_once_with(FRAGMENTOS)
     pasos.cortar.assert_called_once_with(FRAGMENTOS, PERFIL)
     pasos.extraer.assert_called_once_with(BLOQUES, PERFIL, "Usar precio unitario")
-    pasos.postprocesar.assert_called_once_with(ofertas, PERFIL, columna_de_marca=False, adjudicaciones=[])
+    pasos.postprocesar.assert_called_once_with(ofertas, PERFIL, columna_de_marca=False, adjudicaciones=[],
+                                               precios_5=[])
 
 
 def test_instructions_default_to_none(pasos):
@@ -203,7 +205,7 @@ def test_the_parsers_brand_column_signal_reaches_the_post_process(pasos, columna
     resultado = agente.ejecutar(RUTA)
 
     pasos.postprocesar.assert_called_once_with([_o()], PERFIL_SIN_ROL_DE_MARCA, columna_de_marca=columna_de_marca,
-                                               adjudicaciones=[])
+                                               adjudicaciones=[], precios_5=[])
     assert [o.marca_normalizada for o in resultado.ofertas] == [marca]
     assert resultado.traza.columna_de_marca is columna_de_marca  # task 1.29: stored for re-applying
 
@@ -251,7 +253,8 @@ def test_the_adjudication_block_reaches_the_post_process_and_the_trace(pasos):
 
     resultado = agente.ejecutar(RUTA)
 
-    pasos.postprocesar.assert_called_once_with(ofertas, PERFIL, columna_de_marca=True, adjudicaciones=[ADJUDICACION])
+    pasos.postprocesar.assert_called_once_with(ofertas, PERFIL, columna_de_marca=True, adjudicaciones=[ADJUDICACION],
+                                               precios_5=[])
     assert [(o.proveedor, o.marca_normalizada) for o in resultado.ofertas] == [("ALFA", "sin marca"), ("BETA", "LAFEDAR")]
     assert resultado.traza.adjudicaciones == [ADJUDICACION]
 
@@ -284,6 +287,55 @@ def test_end_to_end_a_sheet_with_an_adjudication_block(pasos):
     assert [(o.renglon, o.proveedor, o.marca_normalizada) for o in resultado.ofertas] == [
         ("1", "ALFA", "sin marca"), ("1", "BETA", "LAFEDAR"), ("2", "ALFA", "ELEA"), ("2", "BETA", "sin marca")]
     assert [(a.renglon, a.proveedor) for a in resultado.traza.adjudicaciones] == [("1", "BETA"), ("2", "ALFA")]
+
+
+PRECIO_5 = Precio5(hoja="Hoja 1", renglon="1", proveedor="BETA", precio="9.45")
+
+
+def test_the_5_prices_reach_the_post_process_and_the_trace(pasos):
+    """Task 2.0e: a provider with a 5% column keeps one offer at its 5% price, and the trace keeps
+    the 5% prices so re-applying the post-process decides the same."""
+    ofertas = [_o(hoja="Hoja 1"), _o(proveedor="BETA", precio="9", hoja="Hoja 1"),
+               _o(proveedor="BETA 5%", precio="9.45", hoja="Hoja 1")]
+    pasos.extraer.return_value = _extraccion(ofertas)
+    senales = SenalesParser(columnas_por_tabla={}, encabezado_repetido=False, fragmentos_sin_tabla=[],
+                            precios_5=(PRECIO_5,))
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=PERFIL, huella="abc123", senales=senales)
+
+    resultado = agente.ejecutar(RUTA)
+
+    pasos.postprocesar.assert_called_once_with(ofertas, PERFIL, columna_de_marca=False, adjudicaciones=[],
+                                               precios_5=[PRECIO_5])
+    assert [(o.proveedor, o.precio_normalizado) for o in resultado.ofertas] == [("ALFA", "10.00"), ("BETA", "9.45")]
+    assert resultado.traza.precios_5 == [PRECIO_5]
+    assert agente.ejecutar(RUTA).traza.precios_5 == [PRECIO_5]
+
+
+def test_without_5_columns_the_trace_has_no_5_prices(pasos):
+    assert agente.ejecutar(RUTA).traza.precios_5 == []
+
+
+def test_end_to_end_a_sheet_with_a_generic_5_column(pasos):
+    """Real analyzer signals (only Gemini mocked): 34-26-like sheet, the model read the 5% column
+    as one more provider."""
+    texto = "\n".join([
+        "| | | | | |", "|---|---|---|---|---|",
+        "| R | DESCRIPCION | ALFA | BETA | 5% (NO ADHIERE LEY COMPRE SANTAFESINO) |",
+        "| 1 | Aguja | 10 | 9 | 9.450000000000001 |",
+    ])
+    pasos.parsear.return_value = [Fragmento(paginas=None, hoja="Hoja 1", texto=texto)]
+    pasos.extraer.return_value = _extraccion([
+        _o(hoja="Hoja 1"), _o(proveedor="BETA", precio="9", hoja="Hoja 1"),
+        _o(proveedor="5% (NO ADHIERE LEY COMPRE SANTAFESINO)", precio="9.45", hoja="Hoja 1"),
+    ])
+    respuesta = MagicMock(text=json.dumps({**PERFIL.model_dump(), "columnas": []}),
+                          candidates=[MagicMock(finish_reason="STOP")])
+    with patch("services.extraccion.comparativas_agente.analizador.get_next_client", return_value=MagicMock()),          patch("services.extraccion.comparativas_agente.analizador.generate_with_fallback", return_value=respuesta):
+        pasos.analizar.side_effect = analizador.analizar_estructura
+        resultado = agente.ejecutar(RUTA)
+
+    assert [(o.proveedor, o.precio_normalizado) for o in resultado.ofertas] == [("ALFA", "10.00"), ("BETA", "9.45")]
+    assert resultado.traza.precios_5 == [PRECIO_5]
 
 
 def test_an_analysis_failure_propagates(pasos):

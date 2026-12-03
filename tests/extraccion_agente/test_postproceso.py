@@ -1,4 +1,4 @@
-"""Deterministic post-process: valid-offer criteria CO-1 to CO-11 and normalizations
+"""Deterministic post-process: valid-offer criteria CO-1 to CO-12 and normalizations
 (openspec comparativas-agente-formatos, spec "criterios de oferta válida", design 3.7, task 1.10b)."""
 
 import json
@@ -10,12 +10,14 @@ from services.extraccion.comparativas_agente.modelos import (
     OfertaExtraida,
     OfertaProcesada,
     PerfilEstructura,
+    Precio5,
     Traza,
 )
 from services.extraccion.comparativas_agente.postproceso import (
     CRITERIOS_OFERTA_V1,
     CRITERIOS_OFERTA_V2,
     CRITERIOS_OFERTA_V3,
+    CRITERIOS_OFERTA_V4,
     CRITERIOS_OFERTA_VERSION,
     MARCAS_TIPEO_VERSION,
     SIN_MARCA,
@@ -68,9 +70,12 @@ def test_criteria_and_typo_map_are_versioned_for_the_trace():
     # Task 1.30 (FARMACIA): V3 adds CO-4b, a renglon note that rejects every offer rejects none.
     assert list(CRITERIOS_OFERTA_V3) == [*CRITERIOS_OFERTA_V2, "CO-4b"]
     assert {k: CRITERIOS_OFERTA_V3[k] for k in CRITERIOS_OFERTA_V2} == CRITERIOS_OFERTA_V2
-    assert CRITERIOS_OFERTA_VERSION == "CRITERIOS_OFERTA_V3"
+    # Task 2.0e: V4 adds CO-12, a provider with a 5% column has one offer at its 5% price.
+    assert list(CRITERIOS_OFERTA_V4) == [*CRITERIOS_OFERTA_V3, "CO-12"]
+    assert {k: CRITERIOS_OFERTA_V4[k] for k in CRITERIOS_OFERTA_V3} == CRITERIOS_OFERTA_V3
+    assert CRITERIOS_OFERTA_VERSION == "CRITERIOS_OFERTA_V4"
     assert MARCAS_TIPEO_VERSION == "MARCAS_TIPEO_V1"
-    assert Traza(prompt_base="PROMPT_BASE_V1", criterios=CRITERIOS_OFERTA_VERSION).criterios == "CRITERIOS_OFERTA_V3"
+    assert Traza(prompt_base="PROMPT_BASE_V1", criterios=CRITERIOS_OFERTA_VERSION).criterios == "CRITERIOS_OFERTA_V4"
 
 
 # ---------------------------------------------------------------------------
@@ -530,6 +535,124 @@ def test_reapplying_uses_the_adjudication_block_stored_in_the_trace():
     assert [o.marca_normalizada for o in con] == [SIN_MARCA, "LAFEDAR", SIN_MARCA]
     assert sin == guardadas
     assert reaplicar_postproceso(con, _perfil(), _traza(columna_de_marca=True, adjudicaciones=[_adj().model_dump()])) == con
+
+
+# ---------------------------------------------------------------------------
+# CO-12: 5% columns (compre santafesino, task 2.0e, user decision 2026-12-03)
+# ---------------------------------------------------------------------------
+
+_GENERICO = "5% (NO ADHIERE LEY COMPRE SANTAFESINO)"
+
+
+def _p5(renglon="1", proveedor="VI FARMA", precio="548.10", hoja="Hoja 1", alt=False) -> Precio5:
+    return Precio5(hoja=hoja, renglon=renglon, proveedor=proveedor, precio=precio, alt=alt)
+
+
+def _co12(ofertas, precios_5):
+    salida = aplicar_postproceso(ofertas, _perfil(), columna_de_marca=True, precios_5=precios_5)
+    return [(o.renglon, o.proveedor, o.precio_normalizado, o.marca_normalizada, o.incluida, o.motivo_exclusion)
+            for o in salida]
+
+
+def test_co12_named_5_column_one_offer_at_the_5_price_with_the_base_brand():
+    """FARMACIA renglon 1: VI FARMA 522 and its column 'VI FARMA 5%' 548.1 are one offer at 548.10."""
+    ofertas = [_o(proveedor="COMARSA", precio="615.12", hoja="Hoja 1"),
+               _o(proveedor="VI FARMA", precio="522", marca="ELEA", hoja="Hoja 1"),
+               _o(proveedor="VI FARMA 5%", precio="548.1", marca="", hoja="Hoja 1")]
+    assert _co12(ofertas, [_p5()]) == [
+        ("1", "COMARSA", "615.12", "ELEA", True, None),
+        ("1", "VI FARMA", "548.10", "ELEA", True, None),
+    ]
+
+
+def test_co12_generic_5_column_is_merged_into_its_provider_by_the_price():
+    """34-26: the model named the offer after the generic title of the column."""
+    ofertas = [_o(proveedor="SEISEME", precio="18.66", marca="DONG", hoja="Hoja 1"),
+               _o(proveedor=_GENERICO, precio="19.593", marca="", hoja="Hoja 1"),
+               _o(proveedor="DROG. COMARSA", precio="20.53", hoja="Hoja 1")]
+    assert _co12(ofertas, [_p5(proveedor="SEISEME", precio="19.59")]) == [
+        ("1", "SEISEME", "19.59", "DONG", True, None),
+        ("1", "DROG. COMARSA", "20.53", "ELEA", True, None),
+    ]
+
+
+def test_co12_the_5_price_is_the_cell_not_the_base_times_1_05():
+    """34-26 AB31 (=AA31*105): the cell as shown, 1696275, not 16155 x 1.05 (user decision)."""
+    ofertas = [_o(renglon="20", proveedor="MEDICAL FARMA", precio="16155", hoja="Hoja 1")]
+    assert _co12(ofertas, [_p5("20", "MEDICAL FARMA", "1696275.00")]) == [
+        ("20", "MEDICAL FARMA", "1696275.00", "ELEA", True, None)]
+
+
+def test_co12_only_the_5_offer_read_becomes_the_providers_offer():
+    ofertas = [_o(proveedor="VI FARMA 5%", precio="548.1", marca="IVAX", hoja="Hoja 1")]
+    assert _co12(ofertas, [_p5()]) == [("1", "VI FARMA", "548.10", "IVAX", True, None)]
+
+
+def test_co12_the_5_price_read_under_the_providers_own_name_is_not_a_second_offer():
+    ofertas = [_o(proveedor="VI FARMA", precio="522", hoja="Hoja 1"),
+               _o(proveedor="VI FARMA", precio="548.1", marca="", hoja="Hoja 1")]
+    assert _co12(ofertas, [_p5()]) == [("1", "VI FARMA", "548.10", "ELEA", True, None)]
+
+
+def test_co12_the_5_column_of_an_alt_row_is_never_an_offer():
+    """34-26 AG99: LABELEC ING. ALT 1 with its 5% cell. The ALT stays excluded as alt, its 5% cell
+    is no extra offer and the main row keeps its own 5% price."""
+    ofertas = [_o(renglon="67", proveedor="LABELEC ING.", precio="1016230", hoja="Hoja 1"),
+               _o(renglon="67", proveedor="LABELEC ING.", precio="932560", hoja="Hoja 1", alt=True),
+               _o(renglon="67", proveedor=_GENERICO, precio="979188", hoja="Hoja 1", alt=True),
+               _o(renglon="67", proveedor=_GENERICO, precio="979188", hoja="Hoja 1")]
+    precios = [_p5("67", "LABELEC ING.", "1067041.50"), _p5("67", "LABELEC ING.", "979188.00", alt=True)]
+    assert _co12(ofertas, precios) == [
+        ("67", "LABELEC ING.", "1067041.50", "ELEA", True, None),
+        ("67", "LABELEC ING.", "932560.00", "ELEA", False, "alt"),
+    ]
+
+
+def test_co12_keeps_the_other_exclusions_of_the_base_offer():
+    ofertas = [_o(proveedor="VI FARMA", precio="522", nota="Vto 4/27", hoja="Hoja 1"),
+               _o(proveedor="VI FARMA 5%", precio="548.1", hoja="Hoja 1"),
+               _o(renglon="2", proveedor="VI FARMA", precio="10", desestimada=True, hoja="Hoja 1"),
+               _o(renglon="2", proveedor="BETA", precio="11", hoja="Hoja 1")]
+    assert _co12(ofertas, [_p5(), _p5("2", precio="10.50")]) == [
+        ("1", "VI FARMA", "548.10", "ELEA", False, "vencimiento"),
+        ("2", "VI FARMA", "10.50", "ELEA", False, "desestimada"),
+        ("2", "BETA", "11.00", "ELEA", True, None),
+    ]
+
+
+@pytest.mark.parametrize("precios_5", [
+    [_p5(proveedor="KELLERHOF")],          # another provider has the 5% column
+    [_p5(renglon="9")],                    # another renglon
+    [_p5(hoja="Hoja 2")],                  # another sheet
+])
+def test_co12_a_provider_without_a_5_column_is_unchanged(precios_5):
+    ofertas = [_o(proveedor="VI FARMA", precio="522", hoja="Hoja 1"), _o(proveedor="BETA", precio="11", hoja="Hoja 1"),
+               _o(proveedor="BETA", precio="12", hoja="Hoja 1")]
+    assert _co12(ofertas, precios_5) == _co12(ofertas, [])
+
+
+def test_co12_without_5_columns_the_output_is_as_before():
+    ofertas = _mezcla() + [_o(renglon="3", proveedor="BETA 5%", precio="10.5")]
+    sin = aplicar_postproceso(ofertas, _perfil(), columna_de_marca=True)
+    assert aplicar_postproceso(ofertas, _perfil(), columna_de_marca=True, precios_5=[]) == sin
+    assert [o.proveedor for o in sin][-1] == "BETA 5%"
+
+
+def test_the_trace_stores_the_5_prices():
+    traza = _traza(precios_5=[_p5(alt=True).model_dump()])
+    assert Traza.model_validate(json.loads(traza.model_dump_json())) == traza
+    assert traza.precios_5 == [_p5(alt=True)]
+    assert _traza().precios_5 == []   # a result stored before task 2.0e
+
+
+def test_reapplying_uses_the_5_prices_stored_in_the_trace():
+    ofertas = [_o(proveedor="VI FARMA", precio="522", hoja="Hoja 1"), _o(proveedor="VI FARMA 5%", precio="548.1", hoja="Hoja 1")]
+    traza = _traza(columna_de_marca=True, precios_5=[_p5().model_dump()])
+    primera = aplicar_postproceso(ofertas, _perfil(), columna_de_marca=True, precios_5=[_p5()])
+    guardadas = [OfertaProcesada.model_validate(o.model_dump(mode="json")) for o in primera]
+
+    assert reaplicar_postproceso(guardadas, _perfil(), traza) == primera
+    assert [o.precio_normalizado for o in reaplicar_postproceso(guardadas, _perfil(), _traza(columna_de_marca=True))] == ["522.00"]
 
 
 # ---------------------------------------------------------------------------

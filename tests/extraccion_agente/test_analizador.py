@@ -12,7 +12,7 @@ from google.genai import types
 
 import services.extraccion.comparativas_agente.analizador as an
 from services.extraccion.comparativas_agente.analizador import SenalesParser
-from services.extraccion.comparativas_agente.modelos import Adjudicacion, PerfilEstructura
+from services.extraccion.comparativas_agente.modelos import Adjudicacion, PerfilEstructura, Precio5
 from services.extraccion.gemini_errors import GeminiTruncationError
 from services.extraccion.parsers import Fragmento
 
@@ -308,6 +308,95 @@ def test_bloque_de_adjudicacion_con_un_renglon_repetido_no_se_lee():
     fragmento = _hoja_farmacia()
     texto = fragmento.texto + "\n| 1 | 450 | Aciclovir | | 615.12 | 454.43 | | | KELLERHOF | ELEA | 454.43 | 1 |"
     assert an.bloque_de_adjudicacion(Fragmento(paginas=None, hoja="Hoja 1", texto=texto)) == []
+
+
+# Task 2.0e: 5% columns (compre santafesino). A header cell with "5%" right after a provider column
+# is that provider's 5% column: "<PROVEEDOR> 5%" (FARMACIA) or a generic "5% ..." title (34-26). Its
+# cell, as shown and half-up to 2 decimals, is the provider's offer price (user decision 2026-12-03).
+
+_GENERICO = "5% (NO ADHIERE LEY COMPRE SANTAFESINO)"
+
+
+def _hoja_farmacia_5(hoja="Hoja 1") -> Fragmento:
+    return Fragmento(paginas=None, hoja=hoja, texto=_tabla(
+        [""] * 9,
+        ["", "1ª entrega", "MEDICAMENTOS", "OBSERVACIONES", "COMARSA", "RIGONI (LABELEC)", "RIGONI (LABELEC) 5%",
+         "VI FARMA", "VI FARMA 5%"],
+        ["1", "450", "Aciclovir 800 mg", "", "615.12", "", "", "522", "548.1"],
+        ["2", "100", "Acido fusidico", "", "4918.49", "", "", "3714", "3899.7000000000003"],
+        ["92", "10", "Dextrosa 5%", "", "", "4782.3", "5021.415", "", ""],
+    ))
+
+
+def _hoja_34_26(hoja="Hoja 1") -> Fragmento:
+    return Fragmento(paginas=None, hoja=hoja, texto=_tabla(
+        [""] * 10,
+        ["R", "1ER ENTREGA", "INSUMOS", "GASTROTEX", _GENERICO, "HS INSTITUCIONAL", "MEDICAL FARMA", _GENERICO,
+         "LABELEC ING.", _GENERICO],
+        ["", "", "MATERIAL DESCARTABLE", "", "", "", "", "", "", ""],
+        ["20", "200", "CANULA NASAL", "697", "731.85", "", "16155", "1696275", "", ""],
+        ["21", "200", "CANULA NASAL PEDIATRICA", "", "", "650", "16155", "16962.75", "", ""],
+        ["67", "3", "SET TRAQUEOSTOMIA", "", "", "", "", "", "1016230", "1067041.5"],
+        ["", "", "ALT 1", "", "", "", "", "", "932560", "979188"],
+    ))
+
+
+def test_columnas_5_con_el_nombre_del_proveedor():
+    assert an.precios_de_columnas_5(_hoja_farmacia_5()) == [
+        Precio5(hoja="Hoja 1", renglon="1", proveedor="VI FARMA", precio="548.10"),
+        Precio5(hoja="Hoja 1", renglon="2", proveedor="VI FARMA", precio="3899.70"),
+        Precio5(hoja="Hoja 1", renglon="92", proveedor="RIGONI (LABELEC)", precio="5021.42"),  # half-up
+    ]
+
+
+def test_columnas_5_con_titulo_generico_toman_el_proveedor_de_la_columna_anterior():
+    """34-26: every 5% column has the same title. AB31 (=AA31*105) keeps the cell as shown, not
+    base x 1.05 (user decision); the ALT row's 5% cell is recorded as alt of the renglon above."""
+    assert an.precios_de_columnas_5(_hoja_34_26()) == [
+        Precio5(hoja="Hoja 1", renglon="20", proveedor="GASTROTEX", precio="731.85"),
+        Precio5(hoja="Hoja 1", renglon="20", proveedor="MEDICAL FARMA", precio="1696275.00"),
+        Precio5(hoja="Hoja 1", renglon="21", proveedor="MEDICAL FARMA", precio="16962.75"),
+        Precio5(hoja="Hoja 1", renglon="67", proveedor="LABELEC ING.", precio="1067041.50"),
+        Precio5(hoja="Hoja 1", renglon="67", proveedor="LABELEC ING.", precio="979188.00", alt=True),
+    ]
+
+
+def test_senales_llevan_los_precios_5_de_cada_hoja():
+    senales = an.calcular_senales([_hoja_farmacia_5("Hoja 1"), _hoja_34_26("Hoja 2")])
+    assert [(p.hoja, p.renglon, p.proveedor) for p in senales.precios_5] == [
+        ("Hoja 1", "1", "VI FARMA"), ("Hoja 1", "2", "VI FARMA"), ("Hoja 1", "92", "RIGONI (LABELEC)"),
+        ("Hoja 2", "20", "GASTROTEX"), ("Hoja 2", "20", "MEDICAL FARMA"), ("Hoja 2", "21", "MEDICAL FARMA"),
+        ("Hoja 2", "67", "LABELEC ING."), ("Hoja 2", "67", "LABELEC ING.")]
+
+
+def test_sin_columnas_5_no_hay_precios_5():
+    assert SenalesParser(columnas_por_tabla={}, encabezado_repetido=False, fragmentos_sin_tabla=[]).precios_5 == ()
+    assert an.calcular_senales([_hoja_farmacia()]).precios_5 == ()
+
+
+def test_columnas_5_no_aplican_a_un_pdf():
+    pagina = Fragmento(paginas=(1, 1), hoja=None, texto=_hoja_farmacia_5().texto)
+    assert an.precios_de_columnas_5(pagina) == []
+    assert an.calcular_senales([pagina]).precios_5 == ()
+
+
+@pytest.mark.parametrize("encabezado", [
+    ["R", "DESCRIPCION", "", "5%", "BETA"],                    # nothing before the 5% column
+    ["R", "DESCRIPCION", "ALFA", "BETA 5%", "BETA"],          # names another provider
+    ["R", "DESCRIPCION", "ALFA", "DEXTROSA 5% x 500", "BETA"],  # 5% inside a text
+])
+def test_un_5_que_no_es_columna_5_de_un_proveedor_no_se_lee(encabezado):
+    hoja = Fragmento(paginas=None, hoja="Hoja 1", texto=_tabla(
+        [""] * 5, encabezado, ["1", "Dextrosa 5%", "10", "10.5", "11"]))
+    assert an.precios_de_columnas_5(hoja) == []
+
+
+def test_un_producto_al_5_en_una_fila_de_datos_no_es_columna_5():
+    """'DEXTROSA 5%' in a data row (mostly numbers) is a description, not a header."""
+    hoja = Fragmento(paginas=None, hoja="Hoja 1", texto=_tabla(
+        [""] * 5, ["R", "CANT", "DESCRIPCION", "ALFA", "BETA"],
+        ["1", "10", "DEXTROSA 5%", "10", "11"], ["2", "5", "AGUA", "3", "4"]))
+    assert an.precios_de_columnas_5(hoja) == []
 
 
 def test_analizar_estructura_devuelve_la_senal_de_marca(gemini):
