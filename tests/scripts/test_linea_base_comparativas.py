@@ -422,3 +422,340 @@ def test_las_excluidas_de_una_hoja_ignorada_quedan_fuera(tmp_path):
     assert (run_dir / "libro.excluidas.csv").read_bytes() == (
         b"renglon;proveedor;marca;precio;motivo\r\n1;Proveedor 4;sin marca;9.00;alt\r\n"
     )
+
+
+# ---------------------------------------------------------------------------
+# Model answer cache (task 2.9): measurement runs only, never production
+# ---------------------------------------------------------------------------
+
+from types import SimpleNamespace  # noqa: E402
+
+from google.genai import types  # noqa: E402
+
+from services.extraccion import config as config_extraccion  # noqa: E402
+from services.extraccion.comparativas_agente import analizador, extractor  # noqa: E402
+
+RESPUESTA_OK = '{"renglones": []}'
+
+
+def _respuesta(texto: str = RESPUESTA_OK, finish_reason=types.FinishReason.STOP, candidatos: bool = True):
+    return SimpleNamespace(
+        text=texto, candidates=[SimpleNamespace(finish_reason=finish_reason)] if candidatos else [],
+    )
+
+
+class _ClienteFalso:
+    """Stands in for genai.Client: records every generate_content call and answers from a list
+    (an exception in the list is raised); with the list exhausted it repeats RESPUESTA_OK."""
+
+    def __init__(self, respuestas=None):
+        self.llamadas: list[dict] = []
+        self._respuestas = list(respuestas or [])
+        self.models = self
+
+    def generate_content(self, **kwargs):
+        self.llamadas.append(kwargs)
+        respuesta = self._respuestas.pop(0) if self._respuestas else _respuesta()
+        if isinstance(respuesta, Exception):
+            raise respuesta
+        return respuesta
+
+
+def _pedir(cliente, contents="prompt base\nbloque 1\ncontexto", model="gemini-x", config=None):
+    return cliente.models.generate_content(
+        model=model, contents=contents, config=config if config is not None else extractor._JSON_CONFIG,
+    )
+
+
+def _archivos_de_cache(cache_dir: Path) -> list[Path]:
+    return sorted(p for p in cache_dir.rglob("*") if p.is_file()) if cache_dir.exists() else []
+
+
+def test_la_segunda_pregunta_igual_sale_del_cache_sin_llamar_al_modelo(tmp_path):
+    interno = _ClienteFalso()
+    cache = lb.CacheModelo(tmp_path / "cache")
+    cliente = lb.ClienteConCache(interno, cache)
+
+    primera = _pedir(cliente)
+    segunda = _pedir(cliente)
+
+    assert len(interno.llamadas) == 1
+    assert segunda.text == primera.text == RESPUESTA_OK
+    assert "STOP" in str(segunda.candidates[0].finish_reason)
+    assert (cache.hits, cache.misses) == (1, 1)
+    # Persisted: a new cache over the same folder (the next run) also hits.
+    otro_interno = _ClienteFalso()
+    otra = lb.CacheModelo(tmp_path / "cache")
+    assert _pedir(lb.ClienteConCache(otro_interno, otra)).text == RESPUESTA_OK
+    assert otro_interno.llamadas == []
+    assert (otra.hits, otra.misses) == (1, 0)
+
+
+def test_en_un_fallo_el_modelo_recibe_exactamente_la_misma_llamada(tmp_path):
+    interno = _ClienteFalso()
+    cliente = lb.ClienteConCache(interno, lb.CacheModelo(tmp_path / "cache"))
+
+    _pedir(cliente, contents="hola", model="m1", config=analizador._JSON_CONFIG)
+
+    assert interno.llamadas == [{"model": "m1", "contents": "hola", "config": analizador._JSON_CONFIG}]
+
+
+@pytest.mark.parametrize("cambio", [
+    {"model": "gemini-y"},
+    {"config": extractor._JSON_CONFIG_ABIERTO},
+    {"config": analizador._JSON_CONFIG},
+    {"contents": "prompt base v2\nbloque 1\ncontexto"},   # base prompt text / version
+    {"contents": "prompt base\nbloque 2\ncontexto"},      # block text
+    {"contents": "prompt base\nbloque 1\notro contexto"},  # block context
+])
+def test_cualquier_cambio_de_modelo_config_o_pedido_es_un_fallo(tmp_path, cambio):
+    interno = _ClienteFalso()
+    cache = lb.CacheModelo(tmp_path / "cache")
+    cliente = lb.ClienteConCache(interno, cache)
+    _pedir(cliente)
+
+    _pedir(cliente, **cambio)
+
+    assert len(interno.llamadas) == 2
+    assert (cache.hits, cache.misses) == (0, 2)
+
+
+def test_un_cambio_de_config_en_un_campo_tambien_es_un_fallo(tmp_path):
+    interno = _ClienteFalso()
+    cliente = lb.ClienteConCache(interno, lb.CacheModelo(tmp_path / "cache"))
+    base = extractor._JSON_CONFIG
+    _pedir(cliente, config=base)
+
+    _pedir(cliente, config=base.model_copy(update={"max_output_tokens": 1024}))
+
+    assert len(interno.llamadas) == 2
+
+
+def test_una_excepcion_del_modelo_no_se_guarda(tmp_path):
+    interno = _ClienteFalso([RuntimeError("503 UNAVAILABLE")])
+    cache = lb.CacheModelo(tmp_path / "cache")
+    cliente = lb.ClienteConCache(interno, cache)
+
+    with pytest.raises(RuntimeError, match="503"):
+        _pedir(cliente)
+
+    assert _archivos_de_cache(tmp_path / "cache") == []
+    assert _pedir(cliente).text == RESPUESTA_OK
+    assert len(interno.llamadas) == 2
+    assert (cache.hits, cache.misses) == (0, 2)
+
+
+@pytest.mark.parametrize("respuesta", [
+    _respuesta(finish_reason=types.FinishReason.MAX_TOKENS),
+    _respuesta(finish_reason=types.FinishReason.SAFETY),
+    _respuesta(candidatos=False),
+    _respuesta(texto=""),
+    _respuesta(texto="{no es json"),
+])
+def test_una_respuesta_inutilizable_se_devuelve_pero_no_se_guarda(tmp_path, respuesta):
+    interno = _ClienteFalso([respuesta])
+    cliente = lb.ClienteConCache(interno, lb.CacheModelo(tmp_path / "cache"))
+
+    assert _pedir(cliente) is respuesta
+
+    assert _archivos_de_cache(tmp_path / "cache") == []
+    _pedir(cliente)
+    assert len(interno.llamadas) == 2
+
+
+def test_la_escritura_no_deja_temporales(tmp_path):
+    cliente = lb.ClienteConCache(_ClienteFalso(), lb.CacheModelo(tmp_path / "cache"))
+
+    _pedir(cliente)
+    _pedir(cliente, contents="otro")
+
+    archivos = _archivos_de_cache(tmp_path / "cache")
+    assert len(archivos) == 2
+    assert all(p.suffix == ".json" for p in archivos)
+    assert all(json.loads(p.read_text(encoding="utf-8"))["text"] == RESPUESTA_OK for p in archivos)
+
+
+def test_sin_cache_instalado_el_agente_usa_el_cliente_de_produccion():
+    """services/ is untouched: without the script's wrapper, both calls use config.get_next_client."""
+    assert analizador.get_next_client is config_extraccion.get_next_client
+    assert extractor.get_next_client is config_extraccion.get_next_client
+
+
+def test_sin_cache_las_llamadas_del_agente_van_al_modelo_como_siempre(monkeypatch):
+    interno = _ClienteFalso()
+    monkeypatch.setattr(extractor, "get_next_client", lambda: interno)
+    monkeypatch.setattr(analizador, "get_next_client", lambda: interno)
+
+    assert extractor._llamar_gemini("bloque") == RESPUESTA_OK
+    assert extractor._llamar_gemini("bloque") == RESPUESTA_OK
+    assert analizador._llamar_gemini("analisis") == RESPUESTA_OK
+
+    assert interno.llamadas == [
+        {"model": extractor.MODELO_PRINCIPAL, "contents": "bloque", "config": extractor._JSON_CONFIG},
+        {"model": extractor.MODELO_PRINCIPAL, "contents": "bloque", "config": extractor._JSON_CONFIG},
+        {"model": analizador.MODELO_PRINCIPAL, "contents": "analisis", "config": analizador._JSON_CONFIG},
+    ]
+
+
+def test_instalar_cache_cubre_el_analisis_y_los_bloques_y_se_desinstala(monkeypatch, tmp_path):
+    interno = _ClienteFalso()
+    produccion = lambda: interno  # noqa: E731
+    monkeypatch.setattr(extractor, "get_next_client", produccion)
+    monkeypatch.setattr(analizador, "get_next_client", produccion)
+    cache = lb.CacheModelo(tmp_path / "cache")
+
+    with lb.instalar_cache(cache):
+        for _ in range(2):
+            assert analizador._llamar_gemini("analisis") == RESPUESTA_OK
+            assert extractor._llamar_gemini("bloque 1") == RESPUESTA_OK
+            assert extractor._llamar_gemini("bloque 1", abierto=True) == RESPUESTA_OK
+
+    assert [ll["contents"] for ll in interno.llamadas] == ["analisis", "bloque 1", "bloque 1"]
+    assert (cache.hits, cache.misses) == (3, 3)
+    assert extractor.get_next_client is produccion
+    assert analizador.get_next_client is produccion
+
+
+def _procesar_con_modelo(bloques_por_archivo: dict):
+    """Fake extractor that asks the model as the agent does (one analysis call, one call per
+    block, through the real _llamar_gemini) and then writes a result like _fake_procesar."""
+    escribir = _fake_procesar({nombre: _ofertas(2) for nombre in bloques_por_archivo})
+
+    def procesar(copia: Path, nombre_original: str, trabajo: Path):
+        analizador._llamar_gemini(f"analisis {nombre_original}")
+        for bloque in bloques_por_archivo[nombre_original]:
+            extractor._llamar_gemini(f"{nombre_original} {bloque}")
+        return escribir(copia, nombre_original, trabajo)
+
+    return procesar
+
+
+def _con_modelo_falso(monkeypatch) -> _ClienteFalso:
+    interno = _ClienteFalso()
+    monkeypatch.setattr(extractor, "get_next_client", lambda: interno)
+    monkeypatch.setattr(analizador, "get_next_client", lambda: interno)
+    return interno
+
+
+def test_el_resumen_cuenta_hits_y_misses_por_documento_y_en_total(monkeypatch, tmp_path):
+    interno = _con_modelo_falso(monkeypatch)
+    (tmp_path / "a.pdf").write_bytes(b"x")
+    (tmp_path / "b.xlsx").write_bytes(b"x")
+    procesar = _procesar_con_modelo({"a.pdf": ["b1", "b2"], "b.xlsx": ["b1"]})
+    cache_dir = tmp_path / "cache_modelo"
+
+    primera = lb.correr(tmp_path, procesar=procesar, ahora=AHORA, cache=lb.CacheModelo(cache_dir))
+    segunda = lb.correr(tmp_path, procesar=procesar, ahora=datetime(2026, 11, 12, 11, 0, 0),
+                        cache=lb.CacheModelo(cache_dir))
+
+    assert len(interno.llamadas) == 5
+    r1 = json.loads((primera / "resumen.json").read_text(encoding="utf-8"))
+    r2 = json.loads((segunda / "resumen.json").read_text(encoding="utf-8"))
+    assert r1["cache"] == {"dir": str(cache_dir), "hits": 0, "misses": 5}
+    assert {r["archivo"]: (r["cache_hits"], r["cache_misses"]) for r in r1["archivos"]} == {
+        "a.pdf": (0, 3), "b.xlsx": (0, 2)}
+    assert r2["cache"] == {"dir": str(cache_dir), "hits": 5, "misses": 0}
+    assert {r["archivo"]: (r["cache_hits"], r["cache_misses"]) for r in r2["archivos"]} == {
+        "a.pdf": (3, 0), "b.xlsx": (2, 0)}
+    # The cache is uninstalled after the run.
+    assert extractor.get_next_client() is interno
+
+
+def test_un_archivo_con_error_tambien_cuenta_sus_llamadas(monkeypatch, tmp_path):
+    _con_modelo_falso(monkeypatch)
+    (tmp_path / "a.pdf").write_bytes(b"x")
+
+    def procesar(copia, nombre_original, trabajo):
+        extractor._llamar_gemini("bloque")
+        raise ValueError("post-proceso roto")
+
+    run_dir = lb.correr(tmp_path, procesar=procesar, ahora=AHORA, cache=lb.CacheModelo(tmp_path / "c"))
+
+    resumen = json.loads((run_dir / "resumen.json").read_text(encoding="utf-8"))
+    assert resumen["archivos"][0]["estado"] == "error"
+    assert (resumen["archivos"][0]["cache_hits"], resumen["archivos"][0]["cache_misses"]) == (0, 1)
+
+
+def test_correr_sin_cache_no_instala_nada_y_el_resumen_lo_dice(monkeypatch, tmp_path):
+    interno = _con_modelo_falso(monkeypatch)
+    (tmp_path / "a.pdf").write_bytes(b"x")
+
+    run_dir = lb.correr(tmp_path, procesar=_procesar_con_modelo({"a.pdf": ["b1"]}), ahora=AHORA)
+
+    assert len(interno.llamadas) == 2
+    resumen = json.loads((run_dir / "resumen.json").read_text(encoding="utf-8"))
+    assert resumen["cache"] is None
+    assert "cache_hits" not in resumen["archivos"][0]
+
+
+def _main_con_modelo_falso(monkeypatch, ref_dir: Path, bloques: dict) -> _ClienteFalso:
+    interno = _con_modelo_falso(monkeypatch)
+    monkeypatch.setenv("COMPARATIVAS_REFERENCIA_DIR", str(ref_dir))
+    monkeypatch.setattr(lb, "_procesar_real", _procesar_con_modelo(bloques))
+    for nombre in bloques:
+        (ref_dir / nombre).write_bytes(b"x")
+    return interno
+
+
+def _guardar_analisis_previo(cache_dir: Path, nombre: str) -> None:
+    """A previous run's answer for nombre's analysis call."""
+    lb.ClienteConCache(_ClienteFalso(), lb.CacheModelo(cache_dir)).models.generate_content(
+        model=analizador.MODELO_PRINCIPAL, contents=f"analisis {nombre}", config=analizador._JSON_CONFIG)
+
+
+def test_main_usa_por_defecto_el_cache_de_la_carpeta_de_referencia(monkeypatch, tmp_path):
+    _main_con_modelo_falso(monkeypatch, tmp_path, {"a.pdf": ["b1"]})
+
+    assert lb.main([]) == 0
+
+    assert len(_archivos_de_cache(tmp_path / "cache_modelo")) == 2
+    resumen = json.loads(next((tmp_path / "linea_base").glob("*/resumen.json")).read_text(encoding="utf-8"))
+    assert resumen["cache"] == {"dir": str(tmp_path / "cache_modelo"), "hits": 0, "misses": 2}
+
+
+def test_main_cache_dir_cambia_la_carpeta_y_lee_lo_guardado(monkeypatch, tmp_path):
+    ref = tmp_path / "ref"
+    ref.mkdir()
+    interno = _main_con_modelo_falso(monkeypatch, ref, {"a.pdf": ["b1"], "b.pdf": ["b1"]})
+    otra = tmp_path / "otro_cache"
+    _guardar_analisis_previo(otra, "a.pdf")
+
+    assert lb.main(["--cache-dir", str(otra), "a.pdf"]) == 0
+
+    assert [ll["contents"] for ll in interno.llamadas] == ["a.pdf b1"]
+    assert not (ref / "cache_modelo").exists()
+    assert len(_archivos_de_cache(otra)) == 2
+
+
+def test_main_sin_cache_no_lee_ni_escribe(monkeypatch, tmp_path):
+    interno = _main_con_modelo_falso(monkeypatch, tmp_path, {"a.pdf": ["b1"]})
+    cache_dir = tmp_path / "cache_modelo"
+    _guardar_analisis_previo(cache_dir, "a.pdf")
+    antes = {p: p.read_bytes() for p in _archivos_de_cache(cache_dir)}
+
+    assert lb.main(["--sin-cache"]) == 0
+
+    assert [ll["contents"] for ll in interno.llamadas] == ["analisis a.pdf", "a.pdf b1"]
+    assert {p: p.read_bytes() for p in _archivos_de_cache(cache_dir)} == antes
+    resumen = json.loads(next((tmp_path / "linea_base").glob("*/resumen.json")).read_text(encoding="utf-8"))
+    assert resumen["cache"] is None
+
+
+def test_main_sin_cache_y_cache_dir_juntos_corta(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("COMPARATIVAS_REFERENCIA_DIR", str(tmp_path))
+
+    with pytest.raises(SystemExit) as exc:
+        lb.main(["--sin-cache", "--cache-dir", str(tmp_path / "c")])
+
+    assert exc.value.code == 2
+    assert "--sin-cache" in capsys.readouterr().err
+    assert not (tmp_path / "linea_base").exists()
+
+
+def test_main_help_documenta_las_opciones_de_cache(capsys):
+    with pytest.raises(SystemExit) as exc:
+        lb.main(["--help"])
+
+    assert exc.value.code == 0
+    salida = capsys.readouterr().out
+    assert "--sin-cache" in salida and "--cache-dir" in salida and "cache_modelo" in salida

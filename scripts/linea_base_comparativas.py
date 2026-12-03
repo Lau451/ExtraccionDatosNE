@@ -2,9 +2,21 @@
 
 Usage (from the repository root):
 
-    venv\\Scripts\\python -m scripts.linea_base_comparativas [ARCHIVO ...]
+    venv\\Scripts\\python -m scripts.linea_base_comparativas [--sin-cache | --cache-dir DIR] [ARCHIVO ...]
 
 With file names, only those files of the folder are processed (to rerun failures).
+
+Model cache (task 2.9, measurement only): the agent's model answers (the per-document
+analysis call and every block extraction call) are kept in <ref>/cache_modelo/, or in
+--cache-dir DIR. The key is a hash of the model id, the generation config and the full
+request (base prompt, block text and context), so a change to a criterion, the post-process
+or a validator re-asks only the calls whose request changed, and a post-process-only change
+replays a document with no model call. Only usable answers are kept (finish_reason STOP,
+JSON text); errors, truncated, blocked or non-JSON answers are asked again next time.
+--sin-cache neither reads nor writes it: use it for the run-to-run variation runs (2.0b),
+since the cache freezes one sample of the model. resumen.json reports "cache" (dir, hits,
+misses; null with --sin-cache) and "cache_hits"/"cache_misses" per file. The cache is
+installed only by this script, around the model client; production never uses it.
 
 Needs COMPARATIVAS_REFERENCIA_DIR pointing to the reference folder (DEC-7 of
 openspec/changes/comparativas-agente-formatos). Every supported file at the top
@@ -18,7 +30,8 @@ level of that folder is processed one at a time with real Gemini calls. Output:
         <stem>.top3.csv       the 3 cheapest offers per renglon of the pipeline CSV, the
                               cut the pipeline itself made before task 0.9
         markdown/<stem>.md    parser output, for debugging
-        resumen.json          status, duration and counts per file
+        resumen.json          status, duration and counts per file, model cache hits/misses
+    <ref>/cache_modelo/       model answers kept between runs (see above)
     <ref>/esperado/<stem>.csv draft of the expected result, copied from the full result
                               only when it does not exist yet; correct it by hand
 
@@ -43,19 +56,25 @@ JSON stays there too.
 
 from __future__ import annotations
 
+import argparse
+import contextlib
 import csv
+import hashlib
 import json
 import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Optional
+from types import SimpleNamespace
+from typing import Any, Callable, Iterator, Optional
 
 ENV_VAR = "COMPARATIVAS_REFERENCIA_DIR"
 HOJAS_IGNORADAS = "hojas_ignoradas.json"
+CACHE_DIR = "cache_modelo"
 EXTENSIONES = {".pdf", ".xlsx", ".xls", ".ods", ".html", ".htm"}
 CAMPOS = ["renglon", "proveedor", "marca", "precio"]
 CAMPOS_EXCLUIDAS = [*CAMPOS, "motivo"]
@@ -65,6 +84,131 @@ MAX_STEM = 60
 
 # (copy of the file, original name, work dir) -> (full-result JSON path, pipeline CSV path)
 Procesar = Callable[[Path, str, Path], tuple[Path, Path]]
+
+
+# ---------------------------------------------------------------------------
+# Model answer cache (task 2.9): installed only by this script, never in production
+# ---------------------------------------------------------------------------
+
+
+class CacheModelo:
+    """Usable model answers on disk, one JSON file per key, with hit/miss counters. Thread safe:
+    the extractor asks for its blocks in parallel."""
+
+    def __init__(self, directorio: Path):
+        self.directorio = Path(directorio)
+        self.hits = 0
+        self.misses = 0
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def clave(model: Any, contents: Any, config: Any) -> str:
+        """Hash of everything that determines the answer: model id, generation config and the
+        full request (its text carries the base prompt, the block and its context)."""
+        if config is not None and hasattr(config, "model_dump"):
+            config = config.model_dump(mode="json", exclude_none=True)
+        datos = {"model": model, "config": config, "contents": contents}
+        texto = json.dumps(datos, ensure_ascii=False, sort_keys=True, default=repr)
+        return hashlib.sha256(texto.encode("utf-8")).hexdigest()
+
+    def _path(self, clave: str) -> Path:
+        return self.directorio / clave[:2] / f"{clave}.json"
+
+    def leer(self, clave: str) -> Optional[dict]:
+        """The kept answer and a hit, or None and a miss (also for an unreadable file)."""
+        try:
+            guardado = json.loads(self._path(clave).read_text(encoding="utf-8"))
+            texto = guardado["text"]
+        except (OSError, ValueError, KeyError, TypeError):
+            guardado = None
+        else:
+            guardado = guardado if isinstance(texto, str) else None
+        with self._lock:
+            if guardado is None:
+                self.misses += 1
+            else:
+                self.hits += 1
+        return guardado
+
+    def guardar(self, clave: str, datos: dict) -> None:
+        """Atomic: a temp file in the same folder, then renamed over the key."""
+        path = self._path(clave)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=f".{clave[:8]}-", suffix=".tmp", dir=path.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(datos, f, ensure_ascii=False)
+            os.replace(tmp, path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            raise
+
+    def contadores(self) -> tuple[int, int]:
+        with self._lock:
+            return self.hits, self.misses
+
+
+def _usable(respuesta: Any) -> Optional[str]:
+    """finish_reason of an answer worth keeping (STOP and JSON text), None otherwise: truncated,
+    blocked, empty or non-JSON answers are asked again next time."""
+    candidatos = getattr(respuesta, "candidates", None)
+    if not candidatos:
+        return None
+    finish_reason = str(getattr(candidatos[0], "finish_reason", None))
+    texto = getattr(respuesta, "text", None)
+    if "STOP" not in finish_reason or not isinstance(texto, str) or not texto.strip():
+        return None
+    try:
+        json.loads(texto)
+    except ValueError:
+        return None
+    return finish_reason
+
+
+class ClienteConCache:
+    """Wraps a genai.Client: models.generate_content answers from the cache when it can, and
+    otherwise calls the wrapped client with the very same arguments."""
+
+    def __init__(self, cliente: Any, cache: CacheModelo):
+        self._cliente = cliente
+        self._cache = cache
+        self.models = self
+
+    def generate_content(self, *, model: Any, contents: Any, config: Any = None, **otros: Any) -> Any:
+        kwargs = {"model": model, "contents": contents, **otros}
+        if config is not None:
+            kwargs["config"] = config
+        if otros:   # a call shape this cache does not key: pass it through
+            return self._cliente.models.generate_content(**kwargs)
+        clave = CacheModelo.clave(model, contents, config)
+        guardado = self._cache.leer(clave)
+        if guardado is not None:
+            return SimpleNamespace(
+                text=guardado["text"],
+                candidates=[SimpleNamespace(finish_reason=guardado.get("finish_reason"))],
+            )
+        respuesta = self._cliente.models.generate_content(**kwargs)
+        finish_reason = _usable(respuesta)
+        if finish_reason is not None:
+            self._cache.guardar(clave, {"model": model, "finish_reason": finish_reason, "text": respuesta.text})
+        return respuesta
+
+
+@contextlib.contextmanager
+def instalar_cache(cache: CacheModelo) -> Iterator[CacheModelo]:
+    """Route the agent's model calls (analysis and blocks) through the cache while inside, by
+    wrapping the client each module gets from get_next_client; restored on exit."""
+    from services.extraccion.comparativas_agente import analizador, extractor  # noqa: PLC0415
+
+    originales = {modulo: modulo.get_next_client for modulo in (analizador, extractor)}
+    try:
+        for modulo, original in originales.items():
+            modulo.get_next_client = lambda original=original: ClienteConCache(original(), cache)
+        yield cache
+    finally:
+        for modulo, original in originales.items():
+            modulo.get_next_client = original
 
 
 class HojasIgnoradasError(ValueError):
@@ -195,11 +339,27 @@ def archivos_de(ref_dir: Path, solo: Optional[list[str]] = None) -> list[Path]:
 
 def correr(ref_dir: Path, procesar: Optional[Procesar] = None,
            ahora: Optional[datetime] = None, solo: Optional[list[str]] = None,
-           hojas_ignoradas: Optional[dict[str, list[str]]] = None) -> Path:
+           hojas_ignoradas: Optional[dict[str, list[str]]] = None,
+           cache: Optional[CacheModelo] = None) -> Path:
     """Process the supported files in ref_dir and return the run directory.
 
     hojas_ignoradas: as cargar_hojas_ignoradas returns it; None reads it from ref_dir.
+    cache: model answer cache installed for the run; None runs without one.
     """
+    with instalar_cache(cache) if cache is not None else contextlib.nullcontext():
+        return _correr(ref_dir, procesar, ahora, solo, hojas_ignoradas, cache)
+
+
+def _cuenta_cache(cache: Optional[CacheModelo], antes: tuple[int, int]) -> dict:
+    if cache is None:
+        return {}
+    hits, misses = cache.contadores()
+    return {"cache_hits": hits - antes[0], "cache_misses": misses - antes[1]}
+
+
+def _correr(ref_dir: Path, procesar: Optional[Procesar], ahora: Optional[datetime],
+            solo: Optional[list[str]], hojas_ignoradas: Optional[dict[str, list[str]]],
+            cache: Optional[CacheModelo]) -> Path:
     procesar = procesar or _procesar_real
     if hojas_ignoradas is None:
         hojas_ignoradas = cargar_hojas_ignoradas(ref_dir)
@@ -217,6 +377,7 @@ def correr(ref_dir: Path, procesar: Optional[Procesar] = None,
         if len(stem) > MAX_STEM:
             nombre_pipeline = stem[:MAX_STEM].rstrip() + original.suffix
         inicio = time.monotonic()
+        cache_antes = cache.contadores() if cache is not None else (0, 0)
         ignorar = hojas_ignoradas.get(original.name)
         with tempfile.TemporaryDirectory(prefix="lb-") as tmp:
             trabajo = Path(tmp)
@@ -235,6 +396,7 @@ def correr(ref_dir: Path, procesar: Optional[Procesar] = None,
                     "archivo": original.name, "estado": "error",
                     "error": f"{type(exc).__name__}: {exc}",
                     "segundos": round(time.monotonic() - inicio, 1),
+                    **_cuenta_cache(cache, cache_antes),
                     **_anotar_nombre(original.name, nombre_pipeline),
                 })
                 print(f"    error: {type(exc).__name__}: {exc}", flush=True)
@@ -257,17 +419,39 @@ def correr(ref_dir: Path, procesar: Optional[Procesar] = None,
             "ofertas": len(filas), "ofertas_top3": len(filas_top3), "excluidas": len(excluidas),
             **({"hojas_ignoradas": ignorar, "ofertas_ignoradas": len(fuera)} if ignorar is not None else {}),
             "segundos": round(time.monotonic() - inicio, 1),
+            **_cuenta_cache(cache, cache_antes),
             **_anotar_nombre(original.name, nombre_pipeline),
         })
         print(f"    ok: {len(filas)} ofertas", flush=True)
 
+    resumen_cache = None
+    if cache is not None:
+        hits, misses = cache.contadores()
+        resumen_cache = {"dir": str(cache.directorio), "hits": hits, "misses": misses}
     (run_dir / "resumen.json").write_text(
-        json.dumps({"archivos": resultados}, ensure_ascii=False, indent=2), encoding="utf-8"
+        json.dumps({"archivos": resultados, "cache": resumen_cache}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
     )
     return run_dir
 
 
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m scripts.linea_base_comparativas",
+        description=f"Baseline of the comparativas extractor over the reference set in ${ENV_VAR}.",
+    )
+    parser.add_argument("archivos", nargs="*", metavar="ARCHIVO",
+                        help="only these files of the reference folder (default: all)")
+    grupo = parser.add_mutually_exclusive_group()
+    grupo.add_argument("--sin-cache", action="store_true",
+                       help="do not read or write the model cache (run-to-run variation runs, 2.0b)")
+    grupo.add_argument("--cache-dir", type=Path, metavar="DIR",
+                       help=f"model cache folder (default: <{ENV_VAR}>/{CACHE_DIR}/)")
+    return parser
+
+
 def main(argv: Optional[list[str]] = None) -> int:
+    args = _parser().parse_args(list(argv or []))
     valor = os.getenv(ENV_VAR)
     if not valor:
         print(f"Falta la variable de entorno {ENV_VAR} con la carpeta del set de referencia.",
@@ -284,14 +468,15 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"No se puede leer {HOJAS_IGNORADAS}: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
 
-    solo = list(argv or [])
+    solo = list(args.archivos)
     faltantes = sorted(set(solo) - {p.name for p in archivos_de(ref_dir)})
     if faltantes:
         print(f"No estan en la carpeta del set de referencia: {', '.join(faltantes)}",
               file=sys.stderr)
         raise SystemExit(2)
 
-    run_dir = correr(ref_dir, solo=solo or None, hojas_ignoradas=hojas_ignoradas)
+    cache = None if args.sin_cache else CacheModelo(args.cache_dir or ref_dir / CACHE_DIR)
+    run_dir = correr(ref_dir, solo=solo or None, hojas_ignoradas=hojas_ignoradas, cache=cache)
     print(f"Linea de base guardada en {run_dir}")
     return 0
 
