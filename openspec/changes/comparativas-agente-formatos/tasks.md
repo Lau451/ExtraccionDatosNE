@@ -476,7 +476,7 @@
        queda Garay; Comparativa med queda con "sin proveedor" (la medición la empareja por renglón y precio,
        d5e87b7) y marca corta; "Todo VTO excluye, sin excepción" (incluye "vto 13 meses"); PEDIDO 1924 se
        convirtió a PDF (el sistema no acepta .docx), marca = valor de "LAB:", NOVARUM cuenta y en el renglón
-       21 la segunda oferta de DEL LITORAL es alternativa. `linea_base_comparativas` copia la salida del
+       21 DEL LITORAL queda con la oferta adjudicada (KLONAL 198.00; FABRA 319.50 es alternativa). `linea_base_comparativas` copia la salida del
        agente a `esperado/` cuando no hay esperado: esas copias se movieron a `revision/<stem>.agente.csv`.
        Medición de cierre, 11 documentos (corridas `nuevas compas\linea_base\20261203-104654` y
        `20261203-114726`, 3.8 flash; reporte `20261203-114726\medicion.cierre11.json`): ofertas 4602/4804
