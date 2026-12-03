@@ -1395,12 +1395,30 @@
         precio). Caché implícita: 0 tokens en todas las corridas. 3.8 y Argon reportan 0 tokens de thinking y
         Hydrogen 141k: el costo de 3.8 y Argon puede estar subestimado.
       - Pendiente: decidir con repeticiones antes de cambiar el agente.
-- [ ] 2.1 Test + `validadores.py`: cobertura, duplicados y esquema (errores).
+- [x] 2.1 Test + `validadores.py`: cobertura, duplicados y esquema (errores).
       - Cada regla es una función pura que devuelve `pass`, `fail` o `skip`, con severidad. Si a la regla
         le faltan datos de entrada (por ejemplo, el bloque no tiene renglones numerados), da `skip`, no
         `fail`.
       - Cobertura también en sentido inverso: un renglón del resultado que no está en el bloque parseado es
         error (guarda contra renglones repetidos o inventados al dividir un bloque).
+      Hecho (20a73cc, detalle en `odd/tasks/comparativas-2-1-validadores.md`). Funciones puras por bloque en
+      `services/extraccion/comparativas_agente/validadores.py` (`validar_cobertura`, `validar_duplicados`,
+      `validar_esquema`, `validar_bloque`), cada una devuelve `ResultadoRegla` con `pass`/`fail`/`skip`,
+      severidad error y un `Problema` por hallazgo. Todavía no las llama el orquestador (2.3); la salida CSV no
+      cambia. Datos nuevos, opcionales para que los JSON guardados sigan cargando: `Bloque.renglones` (claves
+      del parseo), `ResultadoBloque.renglones` (números que devolvió el modelo, también sin ofertas, antes de
+      numerar por posición) y `ResultadoBloque.precios_ilegibles` (ofertas que el extractor ya descartaba por
+      precio que no es precio ni "no cotiza"; siguen fuera de `ofertas`).
+      - Cobertura compara por número de renglón ("R1", "01" y "1" son uno); falla por faltante, por renglón
+        del resultado que no está en el parseo y por salto de numeración que el resultado tampoco tiene;
+        `exentos` deja afuera los renglones sin adjudicar (spec), se conecta en 2.3. Skip sin renglones
+        parseados, con una clave sin número, con un bloque sin extraer o con un renglón del modelo sin número.
+      - Duplicados: mismo renglón y proveedor con precio o marca distintos; las alternativas no se comparan y
+        las repeticiones idénticas pasan (CO-9). Skip con numeración que reinicia por sección.
+      - Esquema: precio ilegible y renglón vacío en un bloque con renglones numerados.
+      - A revisar en 2.8 (falsos positivos): un salto grande del parseo (10 a 500) da un error por cada
+        número; un renglón que el parser perdió y el modelo leyó cuenta como error inverso.
+      - Tests: 44 nuevos; suite extraccion_agente + extraccion + scripts: 1075 passed.
 - [ ] 2.2 Test + `validadores.py`: anclaje, proveedor fuera de lista, escala de precio y
       desplazamiento (advertencias).
       - Anclaje: los precios se comparan normalizados con formato argentino (`1.234,56`, `1234.56`,
