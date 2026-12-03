@@ -13,10 +13,11 @@ Stage 2 of openspec `comparativas-agente-formatos`. Lets measurement runs reuse 
 
 ## Tasks
 
-- [ ] T1 (S1-S6) Test + cache wrapper and its wiring in `scripts/linea_base_comparativas.py`. Route: worker, test-first.
-- [ ] T2 (S3, S5) Check: a second run of one small document with the cache gives the same CSVs with 0 model calls; `--sin-cache` makes model calls. Route: inline.
-- [ ] T3 Record in tasks.md 2.9. Commit: docs(comparativas).
+- [x] T1 (S1-S6) Test + cache wrapper and its wiring in `scripts/linea_base_comparativas.py`. Route: worker, test-first.
+- [x] T2 (S3, S5) Check: a second run of one small document with the cache gives the same CSVs with 0 model calls; `--sin-cache` makes model calls. Route: inline.
+- [x] T3 Record in tasks.md 2.9. Commit: docs(comparativas).
 
 ## Log
 
 - L1 (user, 2026-12-03): "vamos con 2.9".
+- L2: T1 commit 1d8e585 (worker, test-first, 1031 passed; services/ unchanged). T2 with Gemini: Pliego 461 + 624.26 on an empty cache, run 20261203-150233 0 hits / 5 misses, run 20261203-150554 5 hits / 0 misses, both CSVs byte-identical. --sin-cache covered by unit tests. Known gap (S4): valid JSON later rejected by the pipeline is still cached.

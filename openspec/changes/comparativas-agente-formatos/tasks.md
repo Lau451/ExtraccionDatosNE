@@ -1440,11 +1440,26 @@
 - [ ] 2.8 Medición. Revisar falsos positivos del anclaje sobre el set de referencia y ajustar (con 2.2c,
       sin llamar a Gemini). La etapa se acepta con 2.0a-2.0c: errores críticos que no suben y ningún
       documento que caiga fuera de su banda de ruido.
-- [ ] 2.9 Caché por bloque solo para los scripts de medición (nunca en producción): clave = texto y
+- [x] 2.9 Caché por bloque solo para los scripts de medición (nunca en producción): clave = texto y
       contexto del bloque, versión del prompt base, modelo y config. Si se cambia un criterio o un
       validador, se vuelven a pedir solo los bloques cuya clave cambió (hoy una corrida completa tarda de 40
       min a 2 h). Opción `--sin-cache` para las corridas de 2.0b, porque el caché congela una sola muestra
       del modelo.
+      Hecho (1d8e585, detalle en `odd/tasks/comparativas-2-9-cache-bloques.md`). Todo en
+      `scripts/linea_base_comparativas.py`; `services/` no cambia: `instalar_cache` reemplaza durante la
+      corrida `get_next_client` de `analizador` y `extractor` por un cliente con caché y deja los originales
+      al salir. Clave: sha256 de modelo + config + contenido completo de la llamada (prompt base, bloque y
+      contexto; en el análisis, prompt + señales + muestra), así que cubre el análisis y cada bloque. Solo se
+      guardan respuestas STOP con JSON; escritura atómica. Opciones `--sin-cache` y `--cache-dir` (por defecto
+      `<referencia>/cache_modelo/`); `resumen.json` informa aciertos y fallos totales y por documento. Tests con
+      cliente falso (26 nuevos); suite extraccion_agente + extraccion + scripts: 1031 passed.
+      - Verificación con Gemini (Pliego 461 y 624.26, caché vacío): primera corrida `20261203-150233` 0
+        aciertos / 5 llamadas; segunda `20261203-150554` 5 aciertos / 0 llamadas y los dos CSV idénticos byte a
+        byte.
+      - Límite: un JSON válido que el pipeline rechaza después igual se guarda y se repite al reproducir;
+        se borra la entrada o se corre con `--sin-cache`.
+      - Con el caché, un cambio de post-proceso o de validador se mide sin Gemini (antes las corridas no
+        guardaban la respuesta del modelo).
 
 ## Etapa 3a — Captura de correcciones (adelantada, DEC-8)
 
