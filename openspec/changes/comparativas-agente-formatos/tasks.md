@@ -1460,6 +1460,13 @@
         se borra la entrada o se corre con `--sin-cache`.
       - Con el caché, un cambio de post-proceso o de validador se mide sin Gemini (antes las corridas no
         guardaban la respuesta del modelo).
+      - Línea de base de la etapa 2 con el caché lleno (2026-12-03, `linea_base/20261203-152010`, 26 documentos,
+        57 min, 149 llamadas guardadas en `ejemplos-comparativas/cache_modelo/`, costo estimado US$ 4-6): ofertas
+        15973/16211 (98.5%), marcas 97.7%, inventadas 245, críticos 126 (corridas 120); cortos 98.6%, medios
+        96.6%, largos 99.5%. Esperados vigentes: 624.26 sin VTO (1.30) y FARMACIA/34-26 con precio 5% (2.0e).
+        Peores: 34-26 689/822 (69 corridas), FARMACIA 1007/1037 (22), Faltas Ocasa 279/313 (17), F-LPR-034-26
+        59/64 (5), 066 MED 137/142 (5). Marcas bajas: COMP 93-458-011 79.7%, ANAULA 85.5%, Faltas Ocasa 89.6%,
+        066 MED 89.1%.
 
 ## Etapa 3a — Captura de correcciones (adelantada, DEC-8)
 
