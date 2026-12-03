@@ -1336,10 +1336,24 @@
         AA; las 120 celdas numéricas son exactamente el precio de la columna anterior x 1.05). Es la decisión
         de 1.30 "No son ofertas", que nunca se implementó: ningún criterio de `postproceso.py` las excluye.
         Las otras 31 (3-17 por corrida) son columnas corridas (2.2d), por ejemplo los renglones 63, 116 y 170.
-        El esperado no cambia.
+      - Decisión del usuario (2026-12-03), reemplaza la de 1.30 sobre las columnas 5%: "LA COLUMNA DEL 5% ES LA
+        QUE VA PORQUE SE LE SUMA EL 5 POR NO SER DE LA PROVINCIA"; opción elegida "Solo el precio con 5%": un
+        proveedor con columna 5% tiene una sola oferta, con el precio de la columna 5% (ej. FARMACIA renglón 1,
+        VI FARMA 548.10 y no 522). Cambian los esperados de los documentos con columnas 5% (FARMACIA, 34-26) y
+        el agente tiene que tomar ese precio. Pendiente de plan (ver la tarea 2.0e).
       - Los cortos (Pliego 461, LIC PRIV 12-26) no varían.
 - [ ] 2.0c El set de control de 1.28 se mide al cerrar la etapa 2 con la misma regla (no se arregla
       mirando sus fallas) y se informa junto con el set de referencia.
+- [ ] 2.0e Columnas 5% (compre santafesino): la oferta de un proveedor con columna 5% es el precio de esa
+      columna (decisión del 2026-12-03 en 2.0b). Plan propuesto:
+      - Inventario sin Gemini: qué documentos del set de referencia y de control tienen columnas 5% y cómo
+        se titulan ("<PROVEEDOR> 5%" en FARMACIA, título genérico en 34-26).
+      - Esperados: rehacer los de esos documentos desde la planilla (el precio base del proveedor se
+        reemplaza por el de su columna 5%), con copia de los anteriores en `revision/`; el usuario los revisa.
+      - Agente: detección determinística de las columnas 5% en el análisis (como el bloque de adjudicación de
+        1.31) y regla de post-proceso que deja una sola oferta por proveedor con el precio 5%
+        (CRITERIOS_OFERTA_V4). Test primero.
+      - Medición: simulación sin Gemini sobre las corridas de 2.0b y una corrida de FARMACIA y 34-26.
 - [ ] 2.0d Estrategia multi-modelo (propuesta del usuario: 3.8 flash principal y Gemini 4 como especialista
       con escalamiento por indicadores objetivos). Experimento sin tocar el agente
       (`data/exp_multimodelo/correr.py` y `comparar.py`, fuera del repo por `.gitignore`): 11 documentos (los 6
