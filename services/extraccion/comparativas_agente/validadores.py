@@ -1,4 +1,6 @@
-"""Error validators of one block (design.md section 3.6, task 2.1): cobertura, duplicados, esquema.
+"""Validators of design.md section 3.6: the error rules of one block (task 2.1: cobertura, duplicados,
+esquema) and the warning rules (task 2.2: anclaje and proveedor fuera de lista on one block, escala
+de precio and desplazamiento on the merged post-processed offers, design 3.7).
 
 Each rule is a pure function of a block, its extraction result and the profile, and returns a
 ResultadoRegla: pass, fail (with one Problema per finding) or skip when its input is missing,
@@ -16,21 +18,41 @@ never fail for lack of data. Wiring into the orchestrator and reprocessing are t
 - Esquema: an unreadable price ("precio no numérico") and a renglon without number in a block
   with numbered renglones ("renglón vacío"). Skip when the result has neither renglones nor
   unreadable prices (stored before task 2.1).
+
+Warnings (task 2.2; thresholds decided by the user, tuned in 2.8):
+
+- Anclaje: each offer's price, brand and provider must appear in the block's text (texto +
+  contexto). Prices compare in cents over every Argentine reading; "1.234" and "1,234" are
+  ambiguous and read both as thousands and as decimal. Brand and provider anchor as a normalized
+  substring or with 85% of their words in one window of the text. Skip without block text.
+- Proveedor fuera de lista: a provider key not in the profile's nor the block's list. Skip without
+  lists.
+- Escala de precio: with 3+ offers in a renglon, a price >= 10x the median or <= median / 10.
+- Desplazamiento: a contiguous provider pair (profile order, providers in columns) with equal
+  prices in 3+ renglones and 50%+ of those both quote; a brand equal to another provider's name;
+  the same brand in 3+ providers of a renglon.
 """
 
 from __future__ import annotations
 
 import re
+import statistics
 import unicodedata
-from typing import Collection, Literal, Optional
+from collections import Counter
+from typing import Collection, Literal, Mapping, Optional, Sequence
 
 from pydantic import BaseModel, Field
 
+from .extractor import _clave_proveedor as _clave_de_lista
 from .extractor import _numero_de_renglon, normalizar_renglon
-from .modelos import Bloque, OfertaExtraida, PerfilEstructura, Problema, ResultadoBloque
-from .postproceso import _precio_en_centavos
+from .modelos import Bloque, OfertaExtraida, OfertaProcesada, PerfilEstructura, Problema, ResultadoBloque
+from .postproceso import SIN_MARCA, _precio_en_centavos
 
-Regla = Literal["cobertura", "duplicados", "esquema"]
+Regla = Literal[
+    "cobertura", "duplicados", "esquema",
+    "anclaje", "proveedor_fuera_de_lista", "escala_precio", "desplazamiento",
+]
+Severidad = Literal["error", "advertencia"]
 EstadoRegla = Literal["pass", "fail", "skip"]
 
 
@@ -39,17 +61,17 @@ class ResultadoRegla(BaseModel):
 
     regla: Regla
     estado: EstadoRegla
-    severidad: Literal["error", "advertencia"]
+    severidad: Severidad
     problemas: list[Problema] = Field(default_factory=list)
     motivo_skip: Optional[str] = None
 
 
-def _resultado(regla: Regla, problemas: list[Problema]) -> ResultadoRegla:
-    return ResultadoRegla(regla=regla, estado="fail" if problemas else "pass", severidad="error", problemas=problemas)
+def _resultado(regla: Regla, problemas: list[Problema], severidad: Severidad = "error") -> ResultadoRegla:
+    return ResultadoRegla(regla=regla, estado="fail" if problemas else "pass", severidad=severidad, problemas=problemas)
 
 
-def _skip(regla: Regla, motivo: str) -> ResultadoRegla:
-    return ResultadoRegla(regla=regla, estado="skip", severidad="error", motivo_skip=motivo)
+def _skip(regla: Regla, motivo: str, severidad: Severidad = "error") -> ResultadoRegla:
+    return ResultadoRegla(regla=regla, estado="skip", severidad=severidad, motivo_skip=motivo)
 
 
 def _numero(clave: str) -> str:
@@ -191,3 +213,254 @@ def validar_bloque(
         validar_duplicados(resultado, perfil),
         validar_esquema(bloque, resultado),
     ]
+
+
+# ---------------------------------------------------------------------------
+# Warnings (task 2.2)
+# ---------------------------------------------------------------------------
+
+UMBRAL_PALABRAS_ANCLAJE = 0.85
+FACTOR_ESCALA = 10
+MINIMO_OFERTAS_ESCALA = 3
+MINIMO_RENGLONES_DESPLAZAMIENTO = 3
+PROPORCION_DESPLAZAMIENTO = 0.5
+MINIMO_PROVEEDORES_MISMA_MARCA = 3
+_LAYOUTS_EN_COLUMNAS = ("proveedores_en_columnas", "mixto")
+
+_NUMERO = re.compile(r"\d[\d.,]*")
+_NUMERO_CON_ESPACIOS = re.compile(r"\d{1,3}(?:[  ]\d{3})+(?:[.,]\d+)?")
+_AMBIGUO = re.compile(r"\d{1,3}[.,]\d{3}")
+
+ClaveRenglon = tuple[Optional[str], str]   # (hoja, normalized renglon)
+
+
+def _advertencia(tipo: str, bloque: Optional[int], renglon: Optional[str], detalle: str) -> Problema:
+    return Problema(tipo=tipo, severidad="advertencia", bloque=bloque, renglon=renglon, detalle=detalle)
+
+
+def _renglon_de(oferta: OfertaExtraida) -> Optional[str]:
+    return normalizar_renglon(oferta.renglon) if oferta.renglon.strip() else None
+
+
+def _donde(renglon: Optional[str], hoja: Optional[str] = None) -> str:
+    donde = f"el renglón {renglon}" if renglon else "un renglón sin número"
+    return f"{donde} (hoja {hoja})" if hoja else donde
+
+
+def _lecturas(numero: str) -> set[int]:
+    """Cents of every Argentine reading of one written number: "1.234" and "1,234" are ambiguous
+    (thousands or decimal) and give both; "1.234,56" and "1234.56" give one."""
+    texto = re.sub(r"[$€\s*]|USD|ARS", "", numero).strip(".,")
+    lecturas = set()
+    centavos = _precio_en_centavos(texto)
+    if centavos is not None:
+        lecturas.add(centavos)
+    if _AMBIGUO.fullmatch(texto):
+        lecturas.add(int(re.sub(r"[.,]", "", texto)) * 100)
+    return lecturas
+
+
+def _normalizar(texto: str) -> str:
+    """Accents stripped, casefold, whitespace collapsed."""
+    sin_acentos = "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))
+    return " ".join(sin_acentos.casefold().split())
+
+
+def _palabras(normalizado: str) -> list[str]:
+    return re.findall(r"\w+", normalizado)
+
+
+class _Fuente:
+    """The block's source text (texto + contexto), read once for every offer."""
+
+    def __init__(self, bloque: Bloque) -> None:
+        texto = f"{bloque.texto}\n{bloque.contexto}"
+        self.normal = _normalizar(texto)
+        self.palabras = _palabras(self.normal)
+        self.vocabulario = set(self.palabras)
+        self.precios: set[int] = set()
+        for patron in (_NUMERO, _NUMERO_CON_ESPACIOS):
+            for encontrado in patron.finditer(texto):
+                self.precios |= _lecturas(encontrado.group())
+
+    def ancla(self, valor: str) -> bool:
+        """A normalized substring of the text, or 85% of its words in one window of as many words."""
+        normal = _normalizar(valor)
+        if normal in self.normal:
+            return True
+        palabras = _palabras(normal)
+        minimo = UMBRAL_PALABRAS_ANCLAJE * len(palabras)
+        if sum(p in self.vocabulario for p in palabras) < minimo:
+            return False
+        buscadas = Counter(palabras)
+        for inicio in range(max(1, len(self.palabras) - len(palabras) + 1)):
+            ventana = Counter(self.palabras[inicio:inicio + len(palabras)])
+            if sum((buscadas & ventana).values()) >= minimo:
+                return True
+        return False
+
+
+def validar_anclaje(bloque: Bloque, resultado: ResultadoBloque) -> ResultadoRegla:
+    """One warning per offer field (price, brand, provider) that is not in the block's text."""
+    if not bloque.texto.strip():
+        return _skip("anclaje", "el bloque no tiene texto fuente", "advertencia")
+    fuente, indice = _Fuente(bloque), resultado.bloque
+    problemas = []
+    for oferta in resultado.ofertas:
+        renglon = _renglon_de(oferta)
+        donde, proveedor = _donde(renglon), oferta.proveedor or "sin nombre"
+        lecturas = _lecturas(oferta.precio)
+        if lecturas and not lecturas & fuente.precios:
+            problemas.append(_advertencia(
+                "anclaje", indice, renglon,
+                f"El precio {oferta.precio!r} del proveedor {proveedor} en {donde} no aparece en el texto "
+                f"del bloque {indice}",
+            ))
+        if _palabras(_normalizar(oferta.marca)) and not fuente.ancla(oferta.marca):
+            problemas.append(_advertencia(
+                "anclaje", indice, renglon,
+                f"La marca {oferta.marca!r} del proveedor {proveedor} en {donde} no aparece en el texto "
+                f"del bloque {indice}",
+            ))
+        if _palabras(_normalizar(oferta.proveedor)) and not fuente.ancla(oferta.proveedor):
+            problemas.append(_advertencia(
+                "anclaje", indice, renglon,
+                f"El proveedor {oferta.proveedor!r} de {donde} no aparece en el texto del bloque {indice}",
+            ))
+    return _resultado("anclaje", problemas, "advertencia")
+
+
+def validar_proveedor_fuera_de_lista(
+    bloque: Bloque, resultado: ResultadoBloque, perfil: PerfilEstructura,
+) -> ResultadoRegla:
+    """One warning per provider and renglon whose key is in neither the profile's nor the block's list."""
+    lista = {_clave_de_lista(nombre) for nombre in [*perfil.proveedores, *(bloque.proveedores or [])]} - {""}
+    if not lista:
+        return _skip("proveedor_fuera_de_lista", "ni el perfil ni el bloque tienen lista de proveedores", "advertencia")
+    indice, vistos, problemas = resultado.bloque, set(), []
+    for oferta in resultado.ofertas:
+        clave, renglon = _clave_de_lista(oferta.proveedor), _renglon_de(oferta)
+        if clave in lista or (clave, renglon) in vistos:
+            continue
+        vistos.add((clave, renglon))
+        problemas.append(_advertencia(
+            "proveedor_fuera_de_lista", indice, renglon,
+            f"El proveedor {oferta.proveedor!r} de {_donde(renglon)} del bloque {indice} no está en la lista "
+            f"de proveedores del documento",
+        ))
+    return _resultado("proveedor_fuera_de_lista", problemas, "advertencia")
+
+
+def _por_renglon(ofertas: Sequence[OfertaProcesada]) -> dict[ClaveRenglon, list[OfertaProcesada]]:
+    """Included, non-alternative offers grouped by sheet and renglon, in order."""
+    grupos: dict[ClaveRenglon, list[OfertaProcesada]] = {}
+    for oferta in ofertas:
+        if oferta.incluida and not oferta.alt:
+            grupos.setdefault((oferta.hoja, normalizar_renglon(oferta.renglon)), []).append(oferta)
+    return grupos
+
+
+def validar_escala_precio(
+    ofertas: Sequence[OfertaProcesada], bloques: Mapping[ClaveRenglon, int],
+) -> ResultadoRegla:
+    """With 3+ offers in a renglon, one warning per price >= 10x its median or <= median / 10 (CO-11:
+    the offer stays; it may be a price per box)."""
+    grupos = {clave: grupo for clave, grupo in _por_renglon(ofertas).items() if len(grupo) >= MINIMO_OFERTAS_ESCALA}
+    if not grupos:
+        return _skip("escala_precio", f"ningún renglón tiene {MINIMO_OFERTAS_ESCALA} ofertas para comparar", "advertencia")
+    problemas = []
+    for (hoja, renglon), grupo in grupos.items():
+        precios = [(oferta, _precio_en_centavos(oferta.precio_normalizado)) for oferta in grupo]
+        precios = [(oferta, centavos) for oferta, centavos in precios if centavos is not None]
+        if len(precios) < MINIMO_OFERTAS_ESCALA:
+            continue
+        mediana = statistics.median(centavos for _, centavos in precios)
+        for oferta, centavos in precios:
+            if centavos >= FACTOR_ESCALA * mediana or centavos * FACTOR_ESCALA <= mediana:
+                problemas.append(_advertencia(
+                    "escala_precio", bloques.get((hoja, renglon)), renglon,
+                    f"El precio {oferta.precio_normalizado} del proveedor {oferta.proveedor} en "
+                    f"{_donde(renglon, hoja)} está a {FACTOR_ESCALA} veces o más de la mediana del renglón "
+                    f"({mediana / 100:.2f}): posible total en vez de unitario o precio por caja",
+                ))
+    return _resultado("escala_precio", problemas, "advertencia")
+
+
+def _pares_contiguos(
+    grupos: dict[ClaveRenglon, list[OfertaProcesada]], perfil: PerfilEstructura, bloques: Mapping[ClaveRenglon, int],
+) -> list[Problema]:
+    nombres: dict[str, str] = {}
+    for nombre in perfil.proveedores:
+        if _clave_de_lista(nombre):
+            nombres.setdefault(_clave_de_lista(nombre), nombre)
+    orden = list(nombres)
+    precios: dict[ClaveRenglon, dict[str, set[int]]] = {}
+    for clave, grupo in grupos.items():
+        for oferta in grupo:
+            centavos = _precio_en_centavos(oferta.precio_normalizado)
+            if centavos is not None:
+                precios.setdefault(clave, {}).setdefault(_clave_de_lista(oferta.proveedor), set()).add(centavos)
+    problemas = []
+    for a, b in zip(orden, orden[1:]):
+        compartidos = [clave for clave, del_renglon in precios.items() if a in del_renglon and b in del_renglon]
+        iguales = [clave for clave in compartidos if precios[clave][a] & precios[clave][b]]
+        if len(iguales) < MINIMO_RENGLONES_DESPLAZAMIENTO or len(iguales) < PROPORCION_DESPLAZAMIENTO * len(compartidos):
+            continue
+        problemas += [
+            _advertencia(
+                "desplazamiento", bloques.get((hoja, renglon)), renglon,
+                f"Posible desplazamiento de columnas: {nombres[a]} y {nombres[b]} (contiguos) tienen el mismo "
+                f"precio en {_donde(renglon, hoja)}, y en {len(iguales)} de los {len(compartidos)} renglones "
+                f"que cotizan los dos",
+            )
+            for hoja, renglon in iguales
+        ]
+    return problemas
+
+
+def validar_desplazamiento(
+    ofertas: Sequence[OfertaProcesada], perfil: PerfilEstructura, bloques: Mapping[ClaveRenglon, int],
+) -> ResultadoRegla:
+    """Contiguous providers with equal prices in many renglones (providers in columns only), a brand
+    equal to another provider's name, and the same brand in 3+ providers of a renglon."""
+    grupos = _por_renglon(ofertas)
+    if not grupos:
+        return _skip("desplazamiento", "no hay ofertas incluidas", "advertencia")
+    problemas = _pares_contiguos(grupos, perfil, bloques) if perfil.layout in _LAYOUTS_EN_COLUMNAS else []
+    proveedores = {_clave_de_lista(nombre) for nombre in perfil.proveedores} - {""}
+    for (hoja, renglon), grupo in grupos.items():
+        for oferta in grupo:
+            marca = _clave_de_lista(oferta.marca)
+            if marca in proveedores and marca != _clave_de_lista(oferta.proveedor):
+                problemas.append(_advertencia(
+                    "desplazamiento", bloques.get((hoja, renglon)), renglon,
+                    f"La marca {oferta.marca!r} del proveedor {oferta.proveedor} en {_donde(renglon, hoja)} es el "
+                    f"nombre de otro proveedor: posible columna corrida",
+                ))
+    sin_marca = _normalizar(SIN_MARCA)
+    for (hoja, renglon), grupo in grupos.items():
+        marcas = {_normalizar(oferta.marca_normalizada) for oferta in grupo}
+        distintos = {_clave_de_lista(oferta.proveedor) for oferta in grupo}
+        if len(distintos) >= MINIMO_PROVEEDORES_MISMA_MARCA and len(marcas) == 1 and sin_marca not in marcas:
+            problemas.append(_advertencia(
+                "desplazamiento", bloques.get((hoja, renglon)), renglon,
+                f"Los {len(distintos)} proveedores de {_donde(renglon, hoja)} tienen la misma marca "
+                f"{grupo[0].marca_normalizada!r}: posible marca de otra columna copiada en todas las ofertas",
+            ))
+    return _resultado("desplazamiento", problemas, "advertencia")
+
+
+def validar_advertencias_bloque(
+    bloque: Bloque, resultado: ResultadoBloque, perfil: PerfilEstructura,
+) -> list[ResultadoRegla]:
+    """The per-block warning rules, in order anclaje, proveedor fuera de lista."""
+    return [validar_anclaje(bloque, resultado), validar_proveedor_fuera_de_lista(bloque, resultado, perfil)]
+
+
+def validar_advertencias_ofertas(
+    ofertas: Sequence[OfertaProcesada], perfil: PerfilEstructura, bloques: Mapping[ClaveRenglon, int],
+) -> list[ResultadoRegla]:
+    """The warning rules on the merged post-processed offers (design 3.7), in order escala de precio,
+    desplazamiento. bloques maps (hoja, renglon) to the block index named in each problem."""
+    return [validar_escala_precio(ofertas, bloques), validar_desplazamiento(ofertas, perfil, bloques)]
+
