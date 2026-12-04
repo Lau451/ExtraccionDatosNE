@@ -331,9 +331,9 @@ def test_los_validadores_reciben_lo_que_pide_la_spec(monkeypatch, tmp_path):
 
 
 def test_s9_s10_s11_la_repeticion_valida_con_el_contexto_del_documento(monkeypatch, tmp_path):
-    """Task 2.8 round 2: block 0 lacks renglon 3 that block 1 returned (no cobertura error), its
-    second ALFA price in renglon 1 is an alt of the post-process (no duplicado) and BETA's offer
-    excluded for vencimiento is not anchored."""
+    """Task 2.8 round 2: block 0 lacks renglon 3 that block 1 returned (no cobertura error) and
+    BETA's offer excluded for vencimiento is not anchored. S10 was reverted (user L9): duplicados
+    still compares an alt of the post-process, so the second ALFA price of renglon 1 is one error."""
     ref, run_dir = _corrida(tmp_path, [_doc_medicion("a")])
     _original(ref, "a.pdf")
     bloques = [Bloque(indice=0, renglones=["1", "2", "3"], texto="| 1 | ALFA | 10,00 |\n| 2 | ALFA | 20,00 |",
@@ -355,7 +355,8 @@ def test_s9_s10_s11_la_repeticion_valida_con_el_contexto_del_documento(monkeypat
     [doc] = _validar(run_dir, ref, agente)["documentos"]
 
     assert doc["estado"] == "ok"
-    assert doc["problemas"] == []
+    assert [(p["regla"], p["tipo"], p["bloque"], p["renglon"]) for p in doc["problemas"]] == [
+        ("duplicados", "duplicado", 0, "1")]
 
 
 def _validadores_fijos(monkeypatch, por_bloque: list[Problema], por_ofertas: list[Problema]) -> None:

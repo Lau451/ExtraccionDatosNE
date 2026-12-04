@@ -515,7 +515,8 @@ def _comparativa_3():
     return resultado
 
 
-def test_s10_a_duplicate_the_post_process_excludes_as_alt_is_not_compared():
+def test_s10_a_duplicate_the_post_process_excludes_as_alt_is_still_compared():
+    """S10 reverted (user L9): an alt the expected file counts as an offer is a real error (624.26 r15)."""
     procesadas = (_proc("26", "NEW DROG", "273,33"), _proc("26", "NEW DROG", "503,48", motivo="alt"),
                   _proc("26", "BETA", "300,00"))
 
@@ -523,7 +524,7 @@ def test_s10_a_duplicate_the_post_process_excludes_as_alt_is_not_compared():
     con_contexto = validar_duplicados(_comparativa_3(), _perfil(), documento=ContextoDocumento(procesadas=procesadas))
 
     assert _campos(sin_contexto.problemas) == [("duplicado", "error", 3, "26")]
-    assert (con_contexto.estado, con_contexto.problemas) == ("pass", [])
+    assert _campos(con_contexto.problemas) == [("duplicado", "error", 3, "26")]
 
 
 @pytest.mark.parametrize("motivo", [None, "duplicada", "vencimiento", "desestimada"])
@@ -554,7 +555,7 @@ def test_s9_s10_validar_bloque_passes_the_document_context():
 
     reglas = validar_bloque(bloques[0], resultados[0], _perfil(), documento=documento)
 
-    assert [(r.regla, r.estado) for r in reglas] == [("cobertura", "pass"), ("duplicados", "pass"), ("esquema", "pass")]
+    assert [(r.regla, r.estado) for r in reglas] == [("cobertura", "pass"), ("duplicados", "fail"), ("esquema", "pass")]
     assert [r.estado for r in validar_bloque(bloques[0], resultados[0], _perfil())][:2] == ["fail", "fail"]
 
 

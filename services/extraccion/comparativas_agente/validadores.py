@@ -18,8 +18,8 @@ never fail for lack of data. Wiring into the orchestrator and reprocessing are t
   (task 2.8 round 2) a renglon another block of the same sheet returned is not missing, and the
   median is the document's.
 - Duplicados: the same renglon and provider (case, accents and spaces ignored) with different
-  values (price in cents or brand), alternatives aside (with the document context also the offers
-  the post-process excludes as alt); identical repeats pass (CO-9). Skip when numbering restarts
+  values (price in cents or brand), offers the model marked alt aside (offers the post-process
+  later excludes as alt are still compared, task 2.8); identical repeats pass (CO-9). Skip when numbering restarts
   by section.
 - Esquema: an unreadable price ("precio no numérico") and a renglon without number in a block
   with numbered renglones ("renglón vacío"). Skip when the result has neither renglones nor
@@ -45,8 +45,9 @@ Warnings (task 2.2; thresholds decided by the user, tuned in 2.8):
   to another provider's name, the same brand in 3+ providers) were removed in task 2.8: a lab
   bids too and same-lab offers are legit.
 
-Document context (ContextoDocumento, task 2.8 round 2): optional on cobertura, duplicados and
-anclaje; without it every rule behaves as before. A raw offer (OfertaExtraida) is matched to the
+Document context (ContextoDocumento, task 2.8 round 2): optional on cobertura and anclaje (duplicados
+accepts it but does not use it: skipping post-process alts was reverted by the user); without it
+every rule behaves as before. A raw offer (OfertaExtraida) is matched to the
 post-processed ones by (hoja, normalized renglon, provider key, raw price, brand with whitespace
 collapsed): the post-process keeps those raw fields, the union only normalizes the renglon and
 renames the provider to the profile's name with the same key. It counts as excluded only when
@@ -305,12 +306,14 @@ def _valor(oferta: OfertaExtraida) -> tuple:
 def validar_duplicados(
     resultado: ResultadoBloque, perfil: PerfilEstructura, documento: Optional[ContextoDocumento] = None,
 ) -> ResultadoRegla:
-    """One error per renglon and provider read more than once with different values."""
+    """One error per renglon and provider read more than once with different values. An offer the
+    post-process later excludes as alt is still compared (task 2.8 S10 reverted by the user: the
+    expected file counts some of those as offers, 624.26 r15), so documento is not used here."""
     if perfil.numeracion_reinicia_por_seccion:
         return _skip("duplicados", "la numeración reinicia por sección: un renglón repetido puede ser de otra")
     grupos: dict[tuple[str, str], list[OfertaExtraida]] = {}
     for oferta in resultado.ofertas:
-        if not oferta.alt and not (documento and documento.excluida(oferta, solo="alt")):
+        if not oferta.alt:
             grupos.setdefault((normalizar_renglon(oferta.renglon), _clave_proveedor(oferta.proveedor)), []).append(oferta)
     problemas = []
     for (renglon, _), ofertas in grupos.items():
