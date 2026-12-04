@@ -1526,6 +1526,10 @@
         Perdidos con diferencia: duplicados 9 reales (624.26 r15 Del Litoral, CP 30-26 r10, ANAULA r108/248/294,
         nov_26 r2/6/7/22: la segunda oferta que el post-proceso marca `alt` el esperado la cuenta como oferta);
         desplazamiento 9 y anclaje 18 eran coincidencias de renglón.
+        Revertido (42b675d, usuario 2026-12-04 "Volver a compararlas, como antes"): duplicados vuelve a comparar
+        las ofertas que el post-proceso excluye como `alt`. Medición `validacion.2-8c.json`: duplicados
+        63/25/38; el resto igual a la ronda 2 (cobertura 141/24/117, anclaje 47/11/36, fuera de lista
+        189/123/66, esquema 33/1/0, escala 197/62/135 informativa, desplazamiento 0/0/0).
 - [x] 2.9 Caché por bloque solo para los scripts de medición (nunca en producción): clave = texto y
       contexto del bloque, versión del prompt base, modelo y config. Si se cambia un criterio o un
       validador, se vuelven a pedir solo los bloques cuya clave cambió (hoy una corrida completa tarda de 40
