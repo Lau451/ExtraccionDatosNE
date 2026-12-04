@@ -541,7 +541,8 @@
          de decisión: señal de marca solo por oferta (no una columna única de un bloque resumen), regla en el
          post-proceso o advertencia "misma marca en todos los proveedores del renglón" en 2.2.
          Decidido (usuario, 2026-12-04): advertencia de desplazamiento con 3 o más proveedores en el renglón
-         (tarea 2.2).
+         (tarea 2.2). Revertido en 2.8 ronda 2 (usuario, 2026-12-04, "Sacarla"): casi siempre eran casos
+         legítimos (varias droguerías con el mismo laboratorio).
        - Decisión del usuario sobre las columnas "<PROVEEDOR> 5%" (precio del proveedor anterior + 5%, compre
          santafesino; FARMACIA, 34-26): "No son ofertas"; el esperado no cambia y el agente las tiene que ignorar.
        - Diagnóstico de 34-26 (2026-11-30, sin Gemini; scripts y salidas en `data/diag_3426/`; corrida
@@ -1443,7 +1444,8 @@
       - Desplazamiento (usuario, 2026-12-04): par de proveedores contiguos (orden del perfil, solo con
         proveedores en columnas o mixto) con el mismo precio en 3 o más renglones y en el 50% o más de los que
         cotizan los dos, un aviso por renglón; marca igual al nombre de otro proveedor; misma marca en 3 o más
-        proveedores del renglón (decisión pendiente de 1.30, FARMACIA renglón 3).
+        proveedores del renglón (decisión pendiente de 1.30, FARMACIA renglón 3). Las dos verificaciones de marca
+        se sacaron en 2.8 ronda 2 (usuario, 2026-12-04); queda solo la de pares contiguos.
       - A revisar en 2.8: umbrales de escala y desplazamiento, y el anclaje por subcadena (laxo: "elea"
         ancla dentro de "telea").
       - Tests: 49 nuevos; suite completa `tests`: 3073 passed.
@@ -1509,6 +1511,21 @@
         escala Descartables 31, ANAULA 28; desplazamiento ANAULA 28, PRECIOS LICITACION 05 13; duplicados
         Comparativa (3) 34; fuera de lista solo Faltas Ocasa 66 (nombres reales que el perfil no tiene: 123
         con diferencia).
+      - Ronda 2 (293578b; decisiones del usuario 2026-12-04: escala "Aviso informativo, sin reprocesar",
+        sacar "misma marca en 3+ proveedores" y "marca igual al nombre de otro proveedor"). Cobertura por
+        documento (un renglón que devolvió otro bloque de la misma hoja no falta; mediana del documento; la clave
+        "0" nunca cuenta); duplicados no compara la oferta que el post-proceso excluye como `alt`; anclaje no
+        revisa ofertas excluidas y el proveedor ancla también contra `perfil.proveedores`; precios partidos en
+        celdas con "$" ("$ 2 95,00", Faltas Ocasa); `REGLAS_INFORMATIVAS = {escala_precio}`.
+        Medición (2026-12-04, `validacion.2-8b.json`), ronda 1 -> ronda 2: cobertura 265/41/224 -> 141/24/117;
+        duplicados 63/25/38 -> 19/16/3; anclaje 79/29/50 -> 47/11/36; desplazamiento 63/9/54 -> 0/0/0 (la
+        verificación de pares contiguos no salta en ningún documento); fuera de lista 189/123/66, esquema 33/1/0
+        y escala 197/62/135 (informativa) sin cambios. Falsos positivos que quedan: cobertura 066-2026 MED 94
+        (el parseo del bloque 2 da claves 1-107 en un documento de 36 renglones) y COMP 93-458-011 15 (el
+        patrón de renglón del parser corta en 13), los dos del parser; anclaje 36 repartidos.
+        Perdidos con diferencia: duplicados 9 reales (624.26 r15 Del Litoral, CP 30-26 r10, ANAULA r108/248/294,
+        nov_26 r2/6/7/22: la segunda oferta que el post-proceso marca `alt` el esperado la cuenta como oferta);
+        desplazamiento 9 y anclaje 18 eran coincidencias de renglón.
 - [x] 2.9 Caché por bloque solo para los scripts de medición (nunca en producción): clave = texto y
       contexto del bloque, versión del prompt base, modelo y config. Si se cambia un criterio o un
       validador, se vuelven a pedir solo los bloques cuya clave cambió (hoy una corrida completa tarda de 40
