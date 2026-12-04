@@ -25,10 +25,11 @@ Stage 2 of openspec `comparativas-agente-formatos`. Pure warning rules in `servi
 
 ## Tasks
 
-- [ ] T1 (S1-S10) Test-first: `tests/extraccion_agente/test_validadores_advertencias.py` + `validadores.py`. Route: inline. Commit: feat(comparativas-agente).
-- [ ] T2 Record in tasks.md 2.2 (thresholds and the "misma marca" decision of 1.30). Commit: docs(comparativas).
+- [x] T1 (S1-S10) Test-first: `tests/extraccion_agente/test_validadores_advertencias.py` + `validadores.py`. Route: inline. Commit: feat(comparativas-agente).
+- [x] T2 Record in tasks.md 2.2 (thresholds and the "misma marca" decision of 1.30). Commit: docs(comparativas).
 
 ## Log
 
 - L1 (user, 2026-12-04): "Arranquemos" (to "¿Arrancamos con la 2.2?").
 - L2 (user, 2026-12-04, answers): Escala "10× arriba o 1/10 abajo (Recomendado)"; Desplazamiento "3+ renglones y 50%+ de los compartidos (Rec.)"; Misma marca "Sí, con 3+ proveedores en el renglón (Rec.)".
+- L3: T1 commit d7ff2d8 (inline, test-first; RED import error, GREEN 49 passed; full `tests` 3073 passed). Decisions kept: S8 brand check skips the offer's own provider name; anclaje substring is plain (lenient), tuning in 2.8. RDD assess medium, review not due. Risk: none (shared `_resultado`/`_skip` keep severity error by default; 2.1 tests unchanged and green).

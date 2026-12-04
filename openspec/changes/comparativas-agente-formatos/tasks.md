@@ -540,6 +540,8 @@
          proveedores); la corrida anterior las dejaba vacías y coincidían con el esperado `sin marca`. Pendiente
          de decisión: señal de marca solo por oferta (no una columna única de un bloque resumen), regla en el
          post-proceso o advertencia "misma marca en todos los proveedores del renglón" en 2.2.
+         Decidido (usuario, 2026-12-04): advertencia de desplazamiento con 3 o más proveedores en el renglón
+         (tarea 2.2).
        - Decisión del usuario sobre las columnas "<PROVEEDOR> 5%" (precio del proveedor anterior + 5%, compre
          santafesino; FARMACIA, 34-26): "No son ofertas"; el esperado no cambia y el agente las tiene que ignorar.
        - Diagnóstico de 34-26 (2026-11-30, sin Gemini; scripts y salidas en `data/diag_3426/`; corrida
@@ -1419,12 +1421,32 @@
       - A revisar en 2.8 (falsos positivos): un salto grande del parseo (10 a 500) da un error por cada
         número; un renglón que el parser perdió y el modelo leyó cuenta como error inverso.
       - Tests: 44 nuevos; suite extraccion_agente + extraccion + scripts: 1075 passed.
-- [ ] 2.2 Test + `validadores.py`: anclaje, proveedor fuera de lista, escala de precio y
+- [x] 2.2 Test + `validadores.py`: anclaje, proveedor fuera de lista, escala de precio y
       desplazamiento (advertencias).
       - Anclaje: los precios se comparan normalizados con formato argentino (`1.234,56`, `1234.56`,
         `$ 1.234`), sin confundir separador de miles con decimal. Marca y proveedor anclan si aparecen en el
         texto del bloque normalizado (sin acentos, minúsculas, espacios colapsados) o si comparten al menos
         el 85% de sus palabras con un tramo del texto.
+      Hecho (d7ff2d8, detalle en `odd/tasks/comparativas-2-2-validadores-advertencia.md`). Reglas puras con
+      severidad advertencia en `validadores.py`; todavía no las llama el orquestador (2.3), la salida CSV no
+      cambia. Por bloque: `validar_anclaje` y `validar_proveedor_fuera_de_lista` (`validar_advertencias_bloque`);
+      sobre las ofertas ya unidas y post-procesadas (design 3.7): `validar_escala_precio` y
+      `validar_desplazamiento` (`validar_advertencias_ofertas`), con un mapa (hoja, renglón) -> bloque para
+      nombrar el bloque de cada problema.
+      - Anclaje: precio, marca y proveedor de cada oferta contra `texto` + `contexto` del bloque. Precios en
+        centavos en todas sus lecturas; "1.234" y "1,234" son ambiguos y anclan como miles y como decimal;
+        "1 234,56" se lee junto. Un precio ilegible es de esquema (2.1). Skip sin texto.
+      - Proveedor fuera de lista: clave del extractor (sin mayúsculas, acentos, puntuación ni S.A./S.R.L.)
+        que no está en `perfil.proveedores` ni en `bloque.proveedores`. Skip sin listas.
+      - Escala (usuario, 2026-12-04): con 3 o más ofertas en el renglón, precio >= 10 veces la mediana o
+        <= mediana / 10.
+      - Desplazamiento (usuario, 2026-12-04): par de proveedores contiguos (orden del perfil, solo con
+        proveedores en columnas o mixto) con el mismo precio en 3 o más renglones y en el 50% o más de los que
+        cotizan los dos, un aviso por renglón; marca igual al nombre de otro proveedor; misma marca en 3 o más
+        proveedores del renglón (decisión pendiente de 1.30, FARMACIA renglón 3).
+      - A revisar en 2.8: umbrales de escala y desplazamiento, y el anclaje por subcadena (laxo: "elea"
+        ancla dentro de "telea").
+      - Tests: 49 nuevos; suite completa `tests`: 3073 passed.
 - [ ] 2.2b Evaluar un validador aritmético: `cantidad × precio unitario ≈ total` para detectar un total
       tomado como precio unitario. Primero contar cuántos documentos del set de referencia y de control
       tienen columnas de cantidad y total; el modelo hoy no devuelve la cantidad, así que habría que sumarla
