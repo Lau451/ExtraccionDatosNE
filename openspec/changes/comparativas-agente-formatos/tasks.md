@@ -1464,6 +1464,21 @@
       `linea_base/`, sin llamar a Gemini (los bloques se regeneran desde el original con el parser, que no usa
       IA). Cruza cada problema con las diferencias de `medir_comparativas.py`: un problema sobre una oferta
       correcta es un falso positivo. Es la herramienta de 2.8.
+      Hecho (8a6d3f7, detalle en `odd/tasks/comparativas-2-2c-validar-corrida.md`). Las corridas guardadas no
+      tienen el JSON por bloque ni el perfil, así que (usuario, 2026-12-04) el script repite la corrida con la
+      caché de 2.9 en modo solo caché (una respuesta que falta frena el documento, nunca llama a Gemini):
+      `python -m scripts.validar_corrida_comparativas <corrida> [--cache-dir] [--salida] [--documento]`. Cruza
+      por renglón con `medicion.json`: `con_diferencia`, `falso_positivo`, `sin_renglon`, y `no_detectados`.
+      - Primera medición (2026-12-04, `linea_base/20261203-152010`, 5 min, 0 llamadas a Gemini): 26 ok, 0
+        sin caché, ninguno desfasado. Por regla (problemas / con diferencia / falso positivo): cobertura
+        8.129.474 / 64 / 8.129.410; duplicados 63 / 25 / 38; esquema 33 / 1 / 0 (32 sin renglón); anclaje
+        7.223 / 1.316 / 5.907 (marca 4.883, proveedor 2.138, precio 202); proveedor fuera de lista 1.841 / 638 /
+        1.203; escala 197 / 62 / 135; desplazamiento 63 / 9 / 54. El `validacion.json` pesa 2,9 GB por la
+        cobertura.
+      - Clases de falso positivo para 2.8: (a) saltos de cobertura explotan con claves del parseo que no son
+        renglones (Descartables 8.078.958, "falta el 1872 entre 148 y 1873"; IPre 49.202 con "2026"); (b) anclaje
+        de la marca "sin marca" que devuelve el modelo; (c) proveedores anónimos "Proveedor N" en anclaje y
+        fuera de lista (PEDIDO 2099); (d) precios con espacios internos ("3 .210,00", "5 99,00", Faltas Ocasa).
 - [ ] 2.3 Test + orquestador: reproceso solo de bloques con problemas, máximo 2 rondas, problema
       incluido en la capa 6.
       - La segunda extracción reemplaza a la primera solo si baja la cantidad de errores sin agregar
