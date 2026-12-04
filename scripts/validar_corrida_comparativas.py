@@ -15,8 +15,9 @@ parser regenerates the blocks (no AI); every model answer must come from the cac
 "sin_cache". The orchestrator's steps are wrapped while it runs to capture the profile, the
 blocks, the per-block results and the post-processed offers; services/ is not changed.
 
-Per document: validar_bloque and validar_advertencias_bloque on each block with its result,
-validar_advertencias_ofertas on the post-processed offers (included and excluded) with
+Per document: validar_bloque and validar_advertencias_bloque on each block with its result and
+the document context (validadores.contexto_documento of the blocks, results and post-processed
+offers outside the ignored sheets, and the profile; task 2.8 round 2), validar_advertencias_ofertas on the post-processed offers (included and excluded) with
 (hoja, renglon) -> block index from the per-block results; exentos is not passed. Blocks and
 offers of the sheets in <ref>/hojas_ignoradas.json are left out, as the measurement does.
 
@@ -32,7 +33,9 @@ Document states: ok, sin_cache, sin_original (no original with that stem), error
 also for documents the measurement could not measure or the run has no output for).
 
 Output: --salida (default RUN_DIR/validacion.json) and a table per rule with problems,
-con_diferencia, falso_positivo and precision (con_diferencia / problems with renglon). Exit code 0
+con_diferencia, falso_positivo, precision (con_diferencia / problems with renglon) and informativa
+("sí" for validadores.REGLAS_INFORMATIVAS, warnings that never trigger reprocessing; also an
+"informativa" flag in each rule's JSON totals). Exit code 0
 when the script ran, also with documents in sin_cache; 2 when RUN_DIR, its medicion.json, the
 reference folder or a requested document is missing.
 """
@@ -59,8 +62,10 @@ from services.extraccion.comparativas_agente.modelos import (
     ResultadoBloque,
 )
 from services.extraccion.comparativas_agente.validadores import (
+    REGLAS_INFORMATIVAS,
     Regla,
     ResultadoRegla,
+    contexto_documento,
     validar_advertencias_bloque,
     validar_advertencias_ofertas,
     validar_bloque,
@@ -162,11 +167,12 @@ def _correr_validadores(captura: Captura, ignorar: frozenset[str]) -> list[Resul
     reglas: list[ResultadoRegla] = []
     resultados = [r for r in captura.resultados or []
                   if r.bloque in por_indice and por_indice[r.bloque].hoja not in ignorar]
-    for resultado in resultados:
-        bloque = por_indice[resultado.bloque]
-        reglas += validar_bloque(bloque, resultado, captura.perfil)
-        reglas += validar_advertencias_bloque(bloque, resultado, captura.perfil)
     ofertas = [o for o in captura.ofertas or [] if o.hoja not in ignorar]
+    bloques = [por_indice[r.bloque] for r in resultados]
+    documento = contexto_documento(bloques, resultados, ofertas, captura.perfil)
+    for bloque, resultado in zip(bloques, resultados):
+        reglas += validar_bloque(bloque, resultado, captura.perfil, documento=documento)
+        reglas += validar_advertencias_bloque(bloque, resultado, captura.perfil, documento=documento)
     reglas += validar_advertencias_ofertas(ofertas, captura.perfil, _bloque_por_renglon(resultados))
     return reglas
 
@@ -263,15 +269,18 @@ def _repetir(original: Path, doc_medicion: dict, procesar: lb.Procesar, cache: l
     )
 
 
+def _total_vacio(regla: str) -> dict:
+    return {"problemas": 0, "con_diferencia": 0, "falso_positivo": 0, "sin_renglon": 0,
+            "informativa": regla in REGLAS_INFORMATIVAS}
+
+
 def _totales(documentos: list[dict]) -> dict:
-    totales = {regla: {"problemas": 0, "con_diferencia": 0, "falso_positivo": 0, "sin_renglon": 0}
-               for regla in REGLAS}
+    totales = {regla: _total_vacio(regla) for regla in REGLAS}
     for doc in documentos:
         if doc["estado"] != "ok":
             continue
         for problema in doc["problemas"]:
-            total = totales.setdefault(problema["regla"], {"problemas": 0, "con_diferencia": 0,
-                                                           "falso_positivo": 0, "sin_renglon": 0})
+            total = totales.setdefault(problema["regla"], _total_vacio(problema["regla"]))
             total["problemas"] += 1
             total[problema["clasificacion"]] += 1
     return totales
@@ -327,10 +336,12 @@ def _precision(total: dict) -> str:
 
 
 def tabla(reporte: dict) -> str:
-    lineas = [f"{'regla':<26} {'problemas':>9} {'con_diferencia':>14} {'falso_positivo':>14} {'precision':>9}"]
+    lineas = [f"{'regla':<26} {'problemas':>9} {'con_diferencia':>14} {'falso_positivo':>14} {'precision':>9} "
+              f"{'informativa':>11}"]
     for regla, total in reporte["totales"].items():
+        informativa = "sí" if total.get("informativa") else ""
         lineas.append(f"{regla:<26} {total['problemas']:>9} {total['con_diferencia']:>14} "
-                      f"{total['falso_positivo']:>14} {_precision(total):>9}")
+                      f"{total['falso_positivo']:>14} {_precision(total):>9} {informativa:>11}".rstrip())
     estados = [doc["estado"] for doc in reporte["documentos"]]
     lineas.append("documentos: " + ", ".join(f"{estados.count(e)} {e}" for e in ESTADOS))
     desfasadas = [doc["documento"] for doc in reporte["documentos"] if doc["desfasada"]]

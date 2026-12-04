@@ -12,12 +12,15 @@ never fail for lack of data. Wiring into the orchestrator and reprocessing are t
   renglones), and each gap between two consecutive ascending parsed keys with integers the result
   lacks too: one problem per gap, on its first missing renglon, naming the range and the count
   (task 2.8). A numeric parsed key over 10x the median of the block's numeric keys is not a
-  renglon (a year, a code) and is left out (task 2.8). Skip without parsed renglones, with a parsed
-  key without number, when every parsed key is left out, with an unextracted part, or when the
-  model returned a renglon without number.
+  renglon (a year, a code) and is left out, and so is the key "0" (task 2.8). Skip without parsed
+  renglones, with a parsed key without number, when every parsed key is left out, with an
+  unextracted part, or when the model returned a renglon without number. With the document context
+  (task 2.8 round 2) a renglon another block of the same sheet returned is not missing, and the
+  median is the document's.
 - Duplicados: the same renglon and provider (case, accents and spaces ignored) with different
-  values (price in cents or brand), alternatives aside; identical repeats pass (CO-9). Skip when
-  numbering restarts by section.
+  values (price in cents or brand), alternatives aside (with the document context also the offers
+  the post-process excludes as alt); identical repeats pass (CO-9). Skip when numbering restarts
+  by section.
 - Esquema: an unreadable price ("precio no numérico") and a renglon without number in a block
   with numbered renglones ("renglón vacío"). Skip when the result has neither renglones nor
   unreadable prices (stored before task 2.1).
@@ -30,13 +33,25 @@ Warnings (task 2.2; thresholds decided by the user, tuned in 2.8):
   whitespace collapsed, "*" dropped, not inside a longer number). Brand and provider anchor as a
   normalized substring or with 85% of their words in one window of the text. A brand read as sin
   marca and a provider name the extractor generates ("Proveedor N") are not checked (task 2.8).
-  Skip without block text.
+  A price split by a space inside a "$" cell ("$ 2 95,00", the PDF text of Faltas Ocasa) reads
+  joined. With the document context, an offer the post-process excludes is not checked and a
+  provider whose key is in the profile's list anchors (task 2.8 round 2). Skip without block text.
 - Proveedor fuera de lista: a provider key not in the profile's nor the block's list; generated
   names ("Proveedor N") aside. Skip without lists.
 - Escala de precio: with 3+ offers in a renglon, a price >= 10x the median or <= median / 10.
+  Informative (REGLAS_INFORMATIVAS): it never triggers reprocessing (user, task 2.8).
 - Desplazamiento: a contiguous provider pair (profile order, providers in columns) with equal
-  prices in 3+ renglones and 50%+ of those both quote; a brand equal to another provider's name;
-  the same brand in 3+ providers of a renglon.
+  prices in 3+ renglones and 50%+ of those both quote. The brand checks of task 2.2 (a brand equal
+  to another provider's name, the same brand in 3+ providers) were removed in task 2.8: a lab
+  bids too and same-lab offers are legit.
+
+Document context (ContextoDocumento, task 2.8 round 2): optional on cobertura, duplicados and
+anclaje; without it every rule behaves as before. A raw offer (OfertaExtraida) is matched to the
+post-processed ones by (hoja, normalized renglon, provider key, raw price, brand with whitespace
+collapsed): the post-process keeps those raw fields, the union only normalizes the renglon and
+renames the provider to the profile's name with the same key. It counts as excluded only when
+every processed offer with its key is excluded; an offer with none (dropped as no offer, renamed by
+CO-12, labeled by section) is checked as before.
 """
 
 from __future__ import annotations
@@ -45,13 +60,23 @@ import re
 import statistics
 import unicodedata
 from collections import Counter
+from dataclasses import dataclass
+from functools import cached_property
 from typing import Collection, Literal, Mapping, Optional, Sequence
 
 from pydantic import BaseModel, Field
 
 from .extractor import _clave_proveedor as _clave_de_lista
 from .extractor import _numero_de_renglon, es_proveedor_generado, normalizar_renglon
-from .modelos import Bloque, OfertaExtraida, OfertaProcesada, PerfilEstructura, Problema, ResultadoBloque
+from .modelos import (
+    Bloque,
+    MotivoExclusion,
+    OfertaExtraida,
+    OfertaProcesada,
+    PerfilEstructura,
+    Problema,
+    ResultadoBloque,
+)
 from .postproceso import SIN_MARCA, _precio_en_centavos, normalizar_marca
 
 Regla = Literal[
@@ -60,6 +85,10 @@ Regla = Literal[
 ]
 Severidad = Literal["error", "advertencia"]
 EstadoRegla = Literal["pass", "fail", "skip"]
+
+
+# Rules whose warnings never trigger reprocessing (task 2.8, user: escala is informative); task 2.3 reads it.
+REGLAS_INFORMATIVAS: frozenset[Regla] = frozenset({"escala_precio"})
 
 
 class ResultadoRegla(BaseModel):
@@ -90,6 +119,66 @@ def _unicos(valores: list[str]) -> list[str]:
     return list(dict.fromkeys(valores))
 
 
+def _devueltos_crudos(resultado: ResultadoBloque) -> list[str]:
+    return resultado.renglones if resultado.renglones is not None else [o.renglon for o in resultado.ofertas]
+
+
+ClaveOferta = tuple[Optional[str], str, str, str, str]
+
+
+def _clave_oferta(oferta: OfertaExtraida) -> ClaveOferta:
+    """Match of a raw offer and its post-processed one (module doc)."""
+    proveedor = _clave_de_lista(oferta.proveedor) or oferta.proveedor.strip()
+    return (oferta.hoja, normalizar_renglon(oferta.renglon), proveedor, oferta.precio.strip(),
+            " ".join(oferta.marca.split()))
+
+
+@dataclass(frozen=True)
+class ContextoDocumento:
+    """What a per-block rule may read of the whole document (task 2.8 round 2); build it with
+    contexto_documento. Every field is optional: an empty one is not used."""
+
+    devueltos: frozenset[tuple[Optional[str], str]] = frozenset()   # (hoja, number) any block returned
+    parseados: tuple[str, ...] = ()                                  # numbers of every block's parsed keys
+    procesadas: tuple[OfertaProcesada, ...] = ()                     # post-processed, included and excluded
+    proveedores: tuple[str, ...] = ()                                # the profile's provider list
+
+    @cached_property
+    def _motivos(self) -> dict[ClaveOferta, set[Optional[MotivoExclusion]]]:
+        """Exclusion motives (None: included) of the processed offers, by match key."""
+        motivos: dict[ClaveOferta, set[Optional[MotivoExclusion]]] = {}
+        for oferta in self.procesadas:
+            motivos.setdefault(_clave_oferta(oferta), set()).add(oferta.motivo_exclusion)
+        return motivos
+
+    @cached_property
+    def claves_de_proveedores(self) -> frozenset[str]:
+        return frozenset(_clave_de_lista(nombre) for nombre in self.proveedores) - {""}
+
+    def excluida(self, oferta: OfertaExtraida, solo: Optional[MotivoExclusion] = None) -> bool:
+        """Every processed offer matching the raw one is excluded (with solo, all for that motive)."""
+        motivos = self._motivos.get(_clave_oferta(oferta))
+        if not motivos or None in motivos:
+            return False
+        return solo is None or motivos == {solo}
+
+
+def contexto_documento(
+    bloques: Sequence[Bloque], resultados: Sequence[ResultadoBloque],
+    procesadas: Sequence[OfertaProcesada] = (), perfil: Optional[PerfilEstructura] = None,
+) -> ContextoDocumento:
+    """The document context of the blocks, their results, the post-processed offers and the profile.
+    Returned renglones keep their block's sheet: numbering restarts in each sheet (task 1.30)."""
+    hojas = {bloque.indice: bloque.hoja for bloque in bloques}
+    devueltos = frozenset(
+        (hojas.get(resultado.bloque), numero)
+        for resultado in resultados for numero in map(_numero, _devueltos_crudos(resultado)) if numero
+    )
+    parseados = tuple(numero for bloque in bloques for numero in map(_numero, bloque.renglones or []) if numero)
+    return ContextoDocumento(devueltos=devueltos, parseados=parseados, procesadas=tuple(procesadas),
+                             proveedores=tuple(perfil.proveedores) if perfil else ())
+
+
 # ---------------------------------------------------------------------------
 # Cobertura
 # ---------------------------------------------------------------------------
@@ -99,13 +188,15 @@ def _unicos(valores: list[str]) -> list[str]:
 FACTOR_ESCALA = 10
 
 
-def _atipicas(parseados: list[str]) -> set[str]:
-    """Numeric parsed keys over FACTOR_ESCALA times the median of the block's numeric parsed keys."""
-    numeros = [int(numero) for numero in parseados if numero.isdecimal()]
+def _atipicas(parseados: list[str], referencia: Sequence[str]) -> set[str]:
+    """The parsed key "0" and the numeric parsed keys over FACTOR_ESCALA times the median of the
+    numeric reference keys (the block's, or the document's with its context), "0" aside."""
+    fuera = {"0"} & set(parseados)
+    numeros = [int(numero) for numero in referencia if numero.isdecimal() and numero != "0"]
     if not numeros:
-        return set()
+        return fuera
     tope = FACTOR_ESCALA * statistics.median(numeros)
-    return {numero for numero in parseados if numero.isdecimal() and int(numero) > tope}
+    return fuera | {numero for numero in parseados if numero.isdecimal() and int(numero) > tope}
 
 
 def _restar(tramos: list[tuple[int, int]], desde: int, hasta: int) -> list[tuple[int, int]]:
@@ -144,7 +235,10 @@ def _problema_de_salto(indice: int, anterior: str, siguiente: str, tramos: list[
                     detalle=f"Salto en la numeración del bloque {indice}: {falta}")
 
 
-def validar_cobertura(bloque: Bloque, resultado: ResultadoBloque, exentos: Collection[str] = ()) -> ResultadoRegla:
+def validar_cobertura(
+    bloque: Bloque, resultado: ResultadoBloque, exentos: Collection[str] = (),
+    documento: Optional[ContextoDocumento] = None,
+) -> ResultadoRegla:
     """Parsed renglones against the result's, both ways, and numbering gaps (module doc)."""
     if not bloque.renglones:
         return _skip("cobertura", "el bloque no tiene renglones parseados")
@@ -152,20 +246,21 @@ def validar_cobertura(bloque: Bloque, resultado: ResultadoBloque, exentos: Colle
     sin_numero = [clave for clave, numero in zip(bloque.renglones, parseados) if not numero]
     if sin_numero:
         return _skip("cobertura", f"renglón parseado sin número: {sin_numero[0]!r}")
-    atipicas = _atipicas(parseados)
+    atipicas = _atipicas(parseados, documento.parseados if documento and documento.parseados else parseados)
     if atipicas and atipicas == set(parseados):
-        return _skip("cobertura", f"todas las claves parseadas superan {FACTOR_ESCALA} veces la mediana: "
-                                  f"{', '.join(_unicos(parseados))}")
+        return _skip("cobertura", f"ninguna clave parseada es un renglón (0 o más de {FACTOR_ESCALA} veces la "
+                                  f"mediana): {', '.join(_unicos(parseados))}")
     if any(p.tipo == "bloque_sin_extraer" for p in resultado.problemas):
         return _skip("cobertura", "el bloque tiene una parte sin extraer (bloque_sin_extraer)")
-    crudos = resultado.renglones if resultado.renglones is not None else [o.renglon for o in resultado.ofertas]
-    devueltos = [_numero(crudo) for crudo in crudos]
+    devueltos = [_numero(crudo) for crudo in _devueltos_crudos(resultado)]
     if not all(devueltos):
         return _skip("cobertura", "el modelo devolvió un renglón sin número")
 
     indice = resultado.bloque
     en_parseo, en_resultado = set(parseados), set(devueltos)
     libres = en_resultado | {_numero(e) or normalizar_renglon(e) for e in exentos}
+    if documento:   # returned by another block of the same sheet (task 2.8 round 2)
+        libres |= {numero for hoja, numero in documento.devueltos if hoja == bloque.hoja}
     renglones = [numero for numero in parseados if numero not in atipicas]
     problemas = [
         Problema(tipo="cobertura", severidad="error", bloque=indice, renglon=numero,
@@ -207,13 +302,15 @@ def _valor(oferta: OfertaExtraida) -> tuple:
     return (centavos if centavos is not None else precio, " ".join(oferta.marca.casefold().split()))
 
 
-def validar_duplicados(resultado: ResultadoBloque, perfil: PerfilEstructura) -> ResultadoRegla:
+def validar_duplicados(
+    resultado: ResultadoBloque, perfil: PerfilEstructura, documento: Optional[ContextoDocumento] = None,
+) -> ResultadoRegla:
     """One error per renglon and provider read more than once with different values."""
     if perfil.numeracion_reinicia_por_seccion:
         return _skip("duplicados", "la numeración reinicia por sección: un renglón repetido puede ser de otra")
     grupos: dict[tuple[str, str], list[OfertaExtraida]] = {}
     for oferta in resultado.ofertas:
-        if not oferta.alt:
+        if not oferta.alt and not (documento and documento.excluida(oferta, solo="alt")):
             grupos.setdefault((normalizar_renglon(oferta.renglon), _clave_proveedor(oferta.proveedor)), []).append(oferta)
     problemas = []
     for (renglon, _), ofertas in grupos.items():
@@ -263,11 +360,12 @@ def validar_esquema(bloque: Bloque, resultado: ResultadoBloque) -> ResultadoRegl
 
 def validar_bloque(
     bloque: Bloque, resultado: ResultadoBloque, perfil: PerfilEstructura, exentos: Collection[str] = (),
+    documento: Optional[ContextoDocumento] = None,
 ) -> list[ResultadoRegla]:
     """The three error rules on one block, in order cobertura, duplicados, esquema."""
     return [
-        validar_cobertura(bloque, resultado, exentos),
-        validar_duplicados(resultado, perfil),
+        validar_cobertura(bloque, resultado, exentos, documento),
+        validar_duplicados(resultado, perfil, documento),
         validar_esquema(bloque, resultado),
     ]
 
@@ -280,12 +378,15 @@ UMBRAL_PALABRAS_ANCLAJE = 0.85
 MINIMO_OFERTAS_ESCALA = 3
 MINIMO_RENGLONES_DESPLAZAMIENTO = 3
 PROPORCION_DESPLAZAMIENTO = 0.5
-MINIMO_PROVEEDORES_MISMA_MARCA = 3
 _LAYOUTS_EN_COLUMNAS = ("proveedores_en_columnas", "mixto")
 
 _NUMERO = re.compile(r"\d[\d.,]*")
 _NUMERO_CON_ESPACIOS = re.compile(r"\d{1,3}(?:[  ]\d{3})+(?:[.,]\d+)?")
 _AMBIGUO = re.compile(r"\d{1,3}[.,]\d{3}")
+# A "$" cell whose digits the PDF text split with a space ("$ 2 95,00", "$ 4 9.900,00": Faltas Ocasa,
+# task 2.8): joined only when the result is a price with decimal comma.
+_PRECIO_PARTIDO = re.compile(r"\$\s*(\d[\d. ]*,\d{2})(?!\d)")
+_PRECIO_CON_COMA = re.compile(r"\d{1,3}(?:\.\d{3})+,\d{2}|\d+,\d{2}")
 
 ClaveRenglon = tuple[Optional[str], str]   # (hoja, normalized renglon)
 
@@ -339,6 +440,10 @@ class _Fuente:
         for patron in (_NUMERO, _NUMERO_CON_ESPACIOS):
             for encontrado in patron.finditer(texto):
                 self.precios |= _lecturas(encontrado.group())
+        for encontrado in _PRECIO_PARTIDO.finditer(texto):
+            junto = re.sub(r"\s", "", encontrado.group(1))
+            if _PRECIO_CON_COMA.fullmatch(junto):
+                self.precios |= _lecturas(junto)
 
     def ancla(self, valor: str) -> bool:
         """A normalized substring of the text, or 85% of its words in one window of as many words."""
@@ -364,13 +469,17 @@ class _Fuente:
         return bool(escrito) and re.search(patron, self.escrito) is not None
 
 
-def validar_anclaje(bloque: Bloque, resultado: ResultadoBloque) -> ResultadoRegla:
+def validar_anclaje(
+    bloque: Bloque, resultado: ResultadoBloque, documento: Optional[ContextoDocumento] = None,
+) -> ResultadoRegla:
     """One warning per offer field (price, brand, provider) that is not in the block's text."""
     if not bloque.texto.strip():
         return _skip("anclaje", "el bloque no tiene texto fuente", "advertencia")
     fuente, indice = _Fuente(bloque), resultado.bloque
     problemas = []
     for oferta in resultado.ofertas:
+        if documento and documento.excluida(oferta):
+            continue
         renglon = _renglon_de(oferta)
         donde, proveedor = _donde(renglon), oferta.proveedor or "sin nombre"
         lecturas = _lecturas(oferta.precio)
@@ -388,6 +497,8 @@ def validar_anclaje(bloque: Bloque, resultado: ResultadoBloque) -> ResultadoRegl
                 f"del bloque {indice}",
             ))
         escrito = _palabras(_normalizar(oferta.proveedor)) and not es_proveedor_generado(oferta.proveedor)
+        if escrito and documento and _clave_de_lista(oferta.proveedor) in documento.claves_de_proveedores:
+            escrito = False
         if escrito and not fuente.ancla(oferta.proveedor):
             problemas.append(_advertencia(
                 "anclaje", indice, renglon,
@@ -487,40 +598,23 @@ def _pares_contiguos(
 def validar_desplazamiento(
     ofertas: Sequence[OfertaProcesada], perfil: PerfilEstructura, bloques: Mapping[ClaveRenglon, int],
 ) -> ResultadoRegla:
-    """Contiguous providers with equal prices in many renglones (providers in columns only), a brand
-    equal to another provider's name, and the same brand in 3+ providers of a renglon."""
+    """Contiguous providers with equal prices in many renglones (providers in columns only)."""
     grupos = _por_renglon(ofertas)
     if not grupos:
         return _skip("desplazamiento", "no hay ofertas incluidas", "advertencia")
     problemas = _pares_contiguos(grupos, perfil, bloques) if perfil.layout in _LAYOUTS_EN_COLUMNAS else []
-    proveedores = {_clave_de_lista(nombre) for nombre in perfil.proveedores} - {""}
-    for (hoja, renglon), grupo in grupos.items():
-        for oferta in grupo:
-            marca = _clave_de_lista(oferta.marca)
-            if marca in proveedores and marca != _clave_de_lista(oferta.proveedor):
-                problemas.append(_advertencia(
-                    "desplazamiento", bloques.get((hoja, renglon)), renglon,
-                    f"La marca {oferta.marca!r} del proveedor {oferta.proveedor} en {_donde(renglon, hoja)} es el "
-                    f"nombre de otro proveedor: posible columna corrida",
-                ))
-    sin_marca = _normalizar(SIN_MARCA)
-    for (hoja, renglon), grupo in grupos.items():
-        marcas = {_normalizar(oferta.marca_normalizada) for oferta in grupo}
-        distintos = {_clave_de_lista(oferta.proveedor) for oferta in grupo}
-        if len(distintos) >= MINIMO_PROVEEDORES_MISMA_MARCA and len(marcas) == 1 and sin_marca not in marcas:
-            problemas.append(_advertencia(
-                "desplazamiento", bloques.get((hoja, renglon)), renglon,
-                f"Los {len(distintos)} proveedores de {_donde(renglon, hoja)} tienen la misma marca "
-                f"{grupo[0].marca_normalizada!r}: posible marca de otra columna copiada en todas las ofertas",
-            ))
     return _resultado("desplazamiento", problemas, "advertencia")
 
 
 def validar_advertencias_bloque(
     bloque: Bloque, resultado: ResultadoBloque, perfil: PerfilEstructura,
+    documento: Optional[ContextoDocumento] = None,
 ) -> list[ResultadoRegla]:
     """The per-block warning rules, in order anclaje, proveedor fuera de lista."""
-    return [validar_anclaje(bloque, resultado), validar_proveedor_fuera_de_lista(bloque, resultado, perfil)]
+    return [
+        validar_anclaje(bloque, resultado, documento),
+        validar_proveedor_fuera_de_lista(bloque, resultado, perfil),
+    ]
 
 
 def validar_advertencias_ofertas(

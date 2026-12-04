@@ -25,7 +25,7 @@ from services.extraccion.comparativas_agente.modelos import (
     ResultadoBloque,
 )
 from services.extraccion.comparativas_agente.postproceso import SIN_MARCA
-from services.extraccion.comparativas_agente.validadores import ResultadoRegla
+from services.extraccion.comparativas_agente.validadores import ContextoDocumento, ResultadoRegla
 
 ENV = "COMPARATIVAS_REFERENCIA_DIR"
 PASOS = ("analizar_estructura", "cortar_en_bloques", "extraer_bloques", "aplicar_postproceso")
@@ -267,11 +267,11 @@ def test_validar_cruza_los_problemas_con_las_diferencias_de_la_medicion(monkeypa
          "precio_salida": "31.00", "marca_esperada": "", "marca_salida": ""}]}]
     assert list(reporte["totales"]) == REGLAS
     assert reporte["totales"]["cobertura"] == {"problemas": 2, "con_diferencia": 1, "falso_positivo": 1,
-                                               "sin_renglon": 0}
+                                               "sin_renglon": 0, "informativa": False}
     assert reporte["totales"]["esquema"] == {"problemas": 1, "con_diferencia": 0, "falso_positivo": 0,
-                                             "sin_renglon": 1}
+                                             "sin_renglon": 1, "informativa": False}
     assert reporte["totales"]["anclaje"] == {"problemas": 0, "con_diferencia": 0, "falso_positivo": 0,
-                                             "sin_renglon": 0}
+                                             "sin_renglon": 0, "informativa": False}
 
 
 def test_la_repeticion_usa_el_nombre_y_la_copia_de_la_corrida(monkeypatch, tmp_path):
@@ -290,8 +290,10 @@ def test_la_repeticion_usa_el_nombre_y_la_copia_de_la_corrida(monkeypatch, tmp_p
 
 
 def test_los_validadores_reciben_lo_que_pide_la_spec(monkeypatch, tmp_path):
-    """S5: validar_bloque and validar_advertencias_bloque per block with its result (no exentos);
-    validar_advertencias_ofertas on every post-processed offer with (hoja, renglon) -> block index."""
+    """S5: validar_bloque and validar_advertencias_bloque per block with its result (no exentos) and,
+    since task 2.8 round 2, the document context (returned and parsed renglones, post-processed
+    offers, profile providers); validar_advertencias_ofertas on every post-processed offer with
+    (hoja, renglon) -> block index."""
     ref, run_dir = _corrida(tmp_path, [_doc_medicion("a")])
     _original(ref, "a.xlsx")
     perfil = _perfil(layout="proveedores_en_filas")
@@ -317,22 +319,52 @@ def test_los_validadores_reciben_lo_que_pide_la_spec(monkeypatch, tmp_path):
 
     _validar(run_dir, ref, agente)
 
+    documento = ContextoDocumento(devueltos=frozenset({("H1", "1"), ("H1", "2")}), parseados=(),
+                                  procesadas=tuple(ofertas), proveedores=("ALFA", "BETA"))
     assert llamadas == [
-        ("bloque", (bloques[1], resultados[0], perfil), {}),
-        ("advertencias_bloque", (bloques[1], resultados[0], perfil), {}),
-        ("bloque", (bloques[0], resultados[1], perfil), {}),
-        ("advertencias_bloque", (bloques[0], resultados[1], perfil), {}),
+        ("bloque", (bloques[1], resultados[0], perfil), {"documento": documento}),
+        ("advertencias_bloque", (bloques[1], resultados[0], perfil), {"documento": documento}),
+        ("bloque", (bloques[0], resultados[1], perfil), {"documento": documento}),
+        ("advertencias_bloque", (bloques[0], resultados[1], perfil), {"documento": documento}),
         ("advertencias_ofertas", (ofertas, perfil, {("H1", "2"): 1, ("H1", "1"): 0}), {}),
     ]
 
 
+def test_s9_s10_s11_la_repeticion_valida_con_el_contexto_del_documento(monkeypatch, tmp_path):
+    """Task 2.8 round 2: block 0 lacks renglon 3 that block 1 returned (no cobertura error), its
+    second ALFA price in renglon 1 is an alt of the post-process (no duplicado) and BETA's offer
+    excluded for vencimiento is not anchored."""
+    ref, run_dir = _corrida(tmp_path, [_doc_medicion("a")])
+    _original(ref, "a.pdf")
+    bloques = [Bloque(indice=0, renglones=["1", "2", "3"], texto="| 1 | ALFA | 10,00 |\n| 2 | ALFA | 20,00 |",
+                      contexto="ALFA BETA"),
+               Bloque(indice=1, renglones=["3"], texto="| 3 | ALFA | 30,00 |", contexto="ALFA BETA")]
+    resultados = [
+        ResultadoBloque(bloque=0, renglones=["1", "2"], ofertas=[
+            _o("1", "ALFA", "10,00", ""), _o("1", "ALFA", "20,00", ""), _o("2", "ALFA", "20,00", ""),
+            _o("2", "BETA", "99,00", "")]),
+        ResultadoBloque(bloque=1, renglones=["3"], ofertas=[_o("3", "ALFA", "30,00", "")]),
+    ]
+    ofertas = [_p("1", "ALFA", "10,00", ""), _p("1", "ALFA", "20,00", "", incluida=False), _p("2", "ALFA", "20,00", ""),
+               _p("3", "ALFA", "30,00", ""),
+               OfertaProcesada(renglon="2", proveedor="BETA", precio="99,00", marca="", precio_normalizado="99.00",
+                               marca_normalizada=SIN_MARCA, incluida=False, motivo_exclusion="vencimiento")]
+    agente = _AgenteFalso(monkeypatch, {"a.pdf": {"perfil": _perfil(), "bloques": bloques, "resultados": resultados,
+                                                     "ofertas": ofertas}})
+
+    [doc] = _validar(run_dir, ref, agente)["documentos"]
+
+    assert doc["estado"] == "ok"
+    assert doc["problemas"] == []
+
+
 def _validadores_fijos(monkeypatch, por_bloque: list[Problema], por_ofertas: list[Problema]) -> None:
-    monkeypatch.setattr(vc, "validar_bloque", lambda b, r, p: [
+    monkeypatch.setattr(vc, "validar_bloque", lambda b, r, p, **kw: [
         ResultadoRegla(regla="cobertura", estado="fail" if por_bloque else "pass", severidad="error",
                        problemas=por_bloque),
         ResultadoRegla(regla="duplicados", estado="skip", severidad="error", motivo_skip="x"),
     ])
-    monkeypatch.setattr(vc, "validar_advertencias_bloque", lambda b, r, p: [])
+    monkeypatch.setattr(vc, "validar_advertencias_bloque", lambda b, r, p, **kw: [])
     monkeypatch.setattr(vc, "validar_advertencias_ofertas", lambda o, p, m: [
         ResultadoRegla(regla="desplazamiento", estado="fail" if por_ofertas else "pass", severidad="advertencia",
                        problemas=por_ofertas),
@@ -377,9 +409,9 @@ def test_cruce_por_renglon_normalizado_sin_mirar_la_hoja(monkeypatch, tmp_path, 
     assert doc["reglas"]["cobertura"] == {"pass": 0, "fail": 1, "skip": 0}
     assert doc["reglas"]["duplicados"] == {"pass": 0, "fail": 0, "skip": 1}
     assert reporte["totales"]["cobertura"] == {"problemas": 3, "con_diferencia": 2, "falso_positivo": 1,
-                                               "sin_renglon": 0}
+                                               "sin_renglon": 0, "informativa": False}
     assert reporte["totales"]["desplazamiento"] == {"problemas": 2, "con_diferencia": 1, "falso_positivo": 0,
-                                                    "sin_renglon": 1}
+                                                    "sin_renglon": 1, "informativa": False}
 
 
 def test_desfasada_cuando_la_repeticion_no_da_las_ofertas_de_la_corrida(monkeypatch, tmp_path):
@@ -423,14 +455,15 @@ def test_hojas_ignoradas_no_se_validan_ni_cuentan(monkeypatch, tmp_path):
     agente = _AgenteFalso(monkeypatch, {"libro.xlsx": {"perfil": _perfil(), "bloques": bloques,
                                                          "resultados": resultados, "ofertas": ofertas}})
     vistos = []
-    monkeypatch.setattr(vc, "validar_bloque", lambda b, r, p: vistos.append(("bloque", b.hoja)) or [])
-    monkeypatch.setattr(vc, "validar_advertencias_bloque", lambda b, r, p: [])
+    monkeypatch.setattr(vc, "validar_bloque", lambda b, r, p, documento: vistos.append(
+        ("bloque", b.hoja, sorted(documento.devueltos), [o.hoja for o in documento.procesadas])) or [])
+    monkeypatch.setattr(vc, "validar_advertencias_bloque", lambda b, r, p, **kw: [])
     monkeypatch.setattr(vc, "validar_advertencias_ofertas",
                         lambda o, p, m: vistos.append(("ofertas", [x.hoja for x in o], m)) or [])
 
     [doc] = _validar(run_dir, ref, agente)["documentos"]
 
-    assert vistos == [("bloque", "Hoja2"), ("ofertas", ["Hoja2"], {("Hoja2", "1"): 1})]
+    assert vistos == [("bloque", "Hoja2", [("Hoja2", "1")], ["Hoja2"]), ("ofertas", ["Hoja2"], {("Hoja2", "1"): 1})]
     assert (doc["ofertas_corrida"], doc["ofertas_repeticion"], doc["desfasada"]) == (1, 1, False)
 
 
@@ -583,10 +616,11 @@ def test_main_escribe_validacion_json_e_imprime_la_tabla(monkeypatch, tmp_path, 
     assert reporte["documentos"][0]["estado"] == "ok"
     salida = capsys.readouterr().out
     lineas = salida.splitlines()
-    assert "regla problemas con_diferencia falso_positivo precision".split() in [l.split() for l in lineas]
+    assert "regla problemas con_diferencia falso_positivo precision informativa".split() in [l.split() for l in lineas]
     assert "cobertura 2 1 1 50.0%".split() in [l.split() for l in lineas]
     assert "esquema 1 0 0 -".split() in [l.split() for l in lineas]
     assert "anclaje 0 0 0 -".split() in [l.split() for l in lineas]
+    assert "escala_precio 0 0 0 - sí".split() in [l.split() for l in lineas]   # task 2.8 S12
     assert "documentos: 1 ok, 0 sin_cache, 0 sin_original, 0 error" in salida
     assert str(run_dir / "validacion.json") in salida
 

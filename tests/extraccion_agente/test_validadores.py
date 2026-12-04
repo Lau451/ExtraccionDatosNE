@@ -409,3 +409,163 @@ def test_esquema_passes_a_clean_result():
     regla = validar_esquema(_bloque(["1", "2"]), _res(["1", "2"]))
 
     assert (regla.estado, regla.problemas, regla.motivo_skip) == ("pass", [], None)
+
+
+# ---------------------------------------------------------------------------
+# Round 2 (task 2.8 S9, S10): document context
+# ---------------------------------------------------------------------------
+
+from services.extraccion.comparativas_agente.modelos import OfertaProcesada  # noqa: E402
+from services.extraccion.comparativas_agente.validadores import (  # noqa: E402
+    ContextoDocumento,
+    contexto_documento,
+)
+
+
+def _proc(renglon, proveedor, precio, marca="", motivo=None, **cambios) -> OfertaProcesada:
+    return OfertaProcesada(
+        renglon=renglon, proveedor=proveedor, precio=precio, marca=marca, precio_normalizado=precio,
+        marca_normalizada=marca or "SIN MARCA", incluida=motivo is None, motivo_exclusion=motivo, **cambios,
+    )
+
+
+def test_s9_a_renglon_another_block_returned_is_not_missing_with_the_document_context():
+    """JUNIO, Descartables: block 0 flagged renglones other blocks returned."""
+    bloques = [_bloque(_numeros(1, 10), indice=0), _bloque(_numeros(6, 10), indice=1)]
+    resultados = [_res(_numeros(1, 5), indice=0), _res(_numeros(6, 10), indice=1)]
+    documento = contexto_documento(bloques, resultados)
+
+    sin_contexto = validar_cobertura(bloques[0], resultados[0])
+    con_contexto = validar_cobertura(bloques[0], resultados[0], documento=documento)
+
+    assert _campos(sin_contexto.problemas) == [("cobertura", "error", 0, n) for n in _numeros(6, 10)]
+    assert (con_contexto.estado, con_contexto.problemas) == ("pass", [])
+
+
+def test_s9_a_renglon_returned_in_another_sheet_is_still_missing():
+    bloques = [_bloque(["1", "2"], indice=0, hoja="A"), _bloque(["2"], indice=1, hoja="B")]
+    resultados = [_res(["1"], indice=0), _res(["2"], indice=1)]
+
+    regla = validar_cobertura(bloques[0], resultados[0], documento=contexto_documento(bloques, resultados))
+
+    assert _campos(regla.problemas) == [("cobertura", "error", 0, "2")]
+
+
+def test_s9_a_gap_renglon_another_block_returned_is_no_gap():
+    bloques = [_bloque(["4", "8"], indice=0), _bloque(["9"], indice=1)]
+    resultados = [_res(["4", "8"], indice=0), _res(["5", "6", "7", "9"], indice=1)]
+
+    regla = validar_cobertura(bloques[0], resultados[0], documento=contexto_documento(bloques, resultados))
+
+    assert (regla.estado, regla.problemas) == ("pass", [])
+
+
+def _med_066():
+    """066-2026 MED: renglones 1-52, codes 99001 and 206001-206021 parsed inside block 1."""
+    codigos = ["99001"] + [str(n) for n in range(206001, 206022)]
+    bloques = [_bloque(_numeros(1, 50), indice=0), _bloque(["51", "52"] + codigos, indice=1)]
+    resultados = [_res(_numeros(1, 50), indice=0), _res(["51", "52"], indice=1)]
+    return bloques, resultados
+
+
+def test_s9_the_outlier_median_is_the_documents_with_the_document_context():
+    bloques, resultados = _med_066()
+
+    sin_contexto = validar_cobertura(bloques[1], resultados[1])
+    con_contexto = validar_cobertura(bloques[1], resultados[1], documento=contexto_documento(bloques, resultados))
+
+    # round 1: the block's own median (206001-ish) keeps every code as a renglon
+    assert _campos(sin_contexto.problemas)[:2] == [("cobertura", "error", 1, "99001"), ("cobertura", "error", 1, "206001")]
+    assert len(sin_contexto.problemas) == 22 + 2   # 22 missing codes, gaps 53-99000 and 99002-206000
+    assert (con_contexto.estado, con_contexto.problemas) == ("pass", [])
+
+
+def test_s9_every_key_left_out_with_the_documents_median_skips_and_lists_them():
+    bloques = [_bloque(_numeros(1, 30), indice=0), _bloque(["99001", "206001"], indice=1)]
+    resultados = [_res(_numeros(1, 30), indice=0), _res([], indice=1)]
+
+    regla = validar_cobertura(bloques[1], resultados[1], documento=contexto_documento(bloques, resultados))
+
+    assert (regla.estado, regla.problemas) == ("skip", [])
+    assert "99001" in regla.motivo_skip and "206001" in regla.motivo_skip
+
+
+@pytest.mark.parametrize("con_contexto", [False, True])
+def test_s9_the_parsed_key_0_is_always_left_out(con_contexto):
+    bloque, resultado = _bloque(["0", "1", "2", "3"]), _res(["1", "2", "3"])
+    documento = contexto_documento([bloque], [resultado]) if con_contexto else None
+
+    regla = validar_cobertura(bloque, resultado, documento=documento)
+
+    assert (regla.estado, regla.problemas) == ("pass", [])
+    # not a gap end either: "00" before 5 leaves no gap 1-4
+    assert validar_cobertura(_bloque(["00", "5", "6"]), _res(["5", "6"]), documento=documento).problemas == []
+
+
+def test_s9_an_empty_document_context_behaves_as_round_1():
+    regla = validar_cobertura(_bloque(["1", "2"]), _res(["1"]), documento=ContextoDocumento())
+
+    assert _campos(regla.problemas) == [("cobertura", "error", 3, "2")]
+
+
+def _comparativa_3():
+    """Comparativa (3) r26 New Drog: 273.33 and 503.48; Comparativa (3).excluidas.csv "503.48;alt"."""
+    resultado = _res(ofertas=[_o("026", "New Drog", "273,33", ""), _o("026", "New Drog", "503,48", ""),
+                              _o("26", "BETA", "300,00", "")])
+    return resultado
+
+
+def test_s10_a_duplicate_the_post_process_excludes_as_alt_is_not_compared():
+    procesadas = (_proc("26", "NEW DROG", "273,33"), _proc("26", "NEW DROG", "503,48", motivo="alt"),
+                  _proc("26", "BETA", "300,00"))
+
+    sin_contexto = validar_duplicados(_comparativa_3(), _perfil())
+    con_contexto = validar_duplicados(_comparativa_3(), _perfil(), documento=ContextoDocumento(procesadas=procesadas))
+
+    assert _campos(sin_contexto.problemas) == [("duplicado", "error", 3, "26")]
+    assert (con_contexto.estado, con_contexto.problemas) == ("pass", [])
+
+
+@pytest.mark.parametrize("motivo", [None, "duplicada", "vencimiento", "desestimada"])
+def test_s10_a_duplicate_whose_extra_offer_is_not_an_alt_still_fires(motivo):
+    procesadas = (_proc("26", "NEW DROG", "273,33"), _proc("26", "NEW DROG", "503,48", motivo=motivo),
+                  _proc("26", "BETA", "300,00"))
+
+    regla = validar_duplicados(_comparativa_3(), _perfil(), documento=ContextoDocumento(procesadas=procesadas))
+
+    assert _campos(regla.problemas) == [("duplicado", "error", 3, "26")]
+
+
+def test_s10_an_offer_without_its_processed_one_is_compared_as_in_round_1():
+    """624.26 r15: the match needs sheet, renglon, provider key, raw price and brand."""
+    procesadas = (_proc("26", "NEW DROG", "503,48", motivo="alt", hoja="H2"),
+                  _proc("26", "NEW DROG", "503,48", marca="OTRA", motivo="alt"))
+
+    regla = validar_duplicados(_comparativa_3(), _perfil(), documento=ContextoDocumento(procesadas=procesadas))
+
+    assert _campos(regla.problemas) == [("duplicado", "error", 3, "26")]
+
+
+def test_s9_s10_validar_bloque_passes_the_document_context():
+    bloques = [_bloque(["1", "2"], indice=3), _bloque(["2"], indice=4)]
+    resultados = [_res(["1"], ofertas=[_o("1", "ALFA", "1"), _o("1", "ALFA", "2")]), _res(["2"], indice=4)]
+    procesadas = (_proc("1", "ALFA", "1", "ELEA"), _proc("1", "ALFA", "2", "ELEA", motivo="alt"))
+    documento = contexto_documento(bloques, resultados, procesadas)
+
+    reglas = validar_bloque(bloques[0], resultados[0], _perfil(), documento=documento)
+
+    assert [(r.regla, r.estado) for r in reglas] == [("cobertura", "pass"), ("duplicados", "pass"), ("esquema", "pass")]
+    assert [r.estado for r in validar_bloque(bloques[0], resultados[0], _perfil())][:2] == ["fail", "fail"]
+
+
+def test_contexto_documento_collects_returned_and_parsed_renglones_offers_and_providers():
+    bloques = [_bloque(["R1", "02"], indice=0, hoja="A"), _bloque(None, indice=1, hoja="B")]
+    resultados = [_res(["1"], indice=0), ResultadoBloque(bloque=1, ofertas=[_o("07")])]
+    procesadas = [_proc("1", "ALFA", "1")]
+
+    documento = contexto_documento(bloques, resultados, procesadas, _perfil())
+
+    assert documento.devueltos == frozenset({("A", "1"), ("B", "7")})
+    assert documento.parseados == ("1", "2")
+    assert documento.procesadas == tuple(procesadas)
+    assert documento.proveedores == ("ALFA", "BETA", "GAMA")

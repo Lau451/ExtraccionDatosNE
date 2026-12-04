@@ -423,27 +423,25 @@ def test_pair_check_only_runs_with_providers_in_columns():
         assert validar_desplazamiento(_pares(3, 0), _perfil(layout=layout), {}).estado == estado, layout
 
 
-def test_brand_equal_to_another_provider_name_is_a_warning_per_offer():
+def test_s13_a_brand_equal_to_another_provider_name_is_not_checked():
+    """Task 2.8 S13 (user L5, "Sacar esta verificación"): replaces the 2.2 test
+    test_brand_equal_to_another_provider_name_is_a_warning_per_offer (a lab can bid too)."""
     ofertas = [_p("1", "ALFA", "10.00", marca="Beta S.A."), _p("2", "GAMA", "12.00", marca="GAMA")]
 
     resultado = validar_desplazamiento(ofertas, _perfil(layout="proveedores_en_filas"), {(None, "1"): 2})
 
-    assert _campos(resultado.problemas) == [("desplazamiento", "advertencia", 2, "1")]
-    assert "ALFA" in resultado.problemas[0].detalle and "Beta S.A." in resultado.problemas[0].detalle
+    assert (resultado.estado, resultado.problemas) == ("pass", [])
 
 
-def test_same_brand_in_three_providers_of_a_renglon_is_one_warning():
-    ofertas = [
-        _p("3", "ALFA", "10.00", marca="IVAX"), _p("3", "BETA", "11.00", marca="ivax"), _p("3", "GAMA", "12.00", marca="IVAX"),
-        _p("4", "ALFA", "10.00", marca="IVAX"), _p("4", "BETA", "11.00", marca="IVAX"),
-        _p("5", "ALFA", "10.00", marca="IVAX"), _p("5", "BETA", "11.00", marca="IVAX"), _p("5", "GAMA", "12.00"),
-        _p("6", "ALFA", "10.00"), _p("6", "BETA", "11.00"), _p("6", "GAMA", "12.00"),
-    ]
+def test_s13_the_same_brand_in_three_providers_of_a_renglon_is_not_checked():
+    """Task 2.8 S13 (user L5, "Sacarla"): replaces the 2.2 test
+    test_same_brand_in_three_providers_of_a_renglon_is_one_warning (same-lab offers are legit)."""
+    ofertas = [_p("3", "ALFA", "10.00", marca="IVAX"), _p("3", "BETA", "11.00", marca="ivax"),
+               _p("3", "GAMA", "12.00", marca="IVAX")]
 
     resultado = validar_desplazamiento(ofertas, _perfil(), {})
 
-    assert _campos(resultado.problemas) == [("desplazamiento", "advertencia", None, "3")]
-    assert "IVAX" in resultado.problemas[0].detalle
+    assert (resultado.estado, resultado.problemas) == ("pass", [])
 
 
 def test_desplazamiento_skips_without_offers():
@@ -451,3 +449,93 @@ def test_desplazamiento_skips_without_offers():
 
     assert (resultado.estado, resultado.severidad, resultado.problemas) == ("skip", "advertencia", [])
     assert resultado.motivo_skip
+
+
+# ---------------------------------------------------------------------------
+# Round 2 (task 2.8 S11, S12)
+# ---------------------------------------------------------------------------
+
+from services.extraccion.comparativas_agente.validadores import (  # noqa: E402
+    REGLAS_INFORMATIVAS,
+    ContextoDocumento,
+)
+
+
+def _proc(renglon, proveedor, precio, marca="", motivo=None, **cambios) -> OfertaProcesada:
+    return OfertaProcesada(
+        renglon=renglon, proveedor=proveedor, precio=precio, marca=marca, precio_normalizado=precio,
+        marca_normalizada=marca or SIN_MARCA, incluida=motivo is None, motivo_exclusion=motivo, **cambios,
+    )
+
+
+@pytest.mark.parametrize("motivo", ["vencimiento", "alt", "duplicada", "desestimada"])
+def test_s11_an_offer_the_post_process_excludes_is_not_anchored(motivo):
+    """JUNIO r1 Comarsa, excluded for vencimiento."""
+    bloque = _bloque("| 1 | ALFA | 10,00 |")
+    resultado = _res([_o("01", "COMARSA", "99,00", "BAGO")])
+    documento = ContextoDocumento(procesadas=(_proc("1", "Comarsa", "99,00", "BAGO", motivo=motivo),))
+
+    assert len(validar_anclaje(bloque, resultado).problemas) == 3
+    assert validar_anclaje(bloque, resultado, documento=documento).problemas == []
+
+
+def test_s11_an_included_offer_is_still_anchored_with_the_document_context():
+    bloque = _bloque("| 1 | ALFA | 10,00 |")
+    resultado = _res([_o("1", "ALFA", "99,00")])
+    documento = ContextoDocumento(procesadas=(_proc("1", "ALFA", "99,00"),))
+
+    assert _campos(validar_anclaje(bloque, resultado, documento=documento).problemas) == [
+        ("anclaje", "advertencia", 3, "1")]
+
+
+def test_s11_a_provider_whose_key_is_in_the_profile_list_anchors_with_the_document_context():
+    """Pliego 461 "DISTRIBUIDORA URQUIZA DE ARRIAS ALEJANDRO"."""
+    bloque = _bloque("| 1 | 10,00 |")
+    resultado = _res([_o("1", "DISTRIBUIDORA URQUIZA DE ARRIAS ALEJANDRO", "10,00")])
+    documento = ContextoDocumento(proveedores=("ALFA", "Distribuidora Urquiza de Arrias Alejandro S.R.L."))
+
+    assert _campos(validar_anclaje(bloque, resultado).problemas) == [("anclaje", "advertencia", 3, "1")]
+    assert validar_anclaje(bloque, resultado, documento=documento).problemas == []
+    otro = _res([_o("1", "DELTA", "10,00")])
+    assert _campos(validar_anclaje(bloque, otro, documento=documento).problemas) == [("anclaje", "advertencia", 3, "1")]
+
+
+@pytest.mark.parametrize("texto, precio", [
+    ("| 19 | 2000 | FENOBARBITAL | ROSPAW | $ 2 95,00 |  |  |", "295,00"),            # Faltas Ocasa ERCO r19
+    ("| 26 | 150 | HIDROCORTISONA | CELTYC | $ 2 .690,00 |  |  |", "2.690,00"),       # r26
+    ("| 28 | 140 | IOPAMIDOL | GOBBI/ BAYER | $ 4 9.900,00 | GOBBI |", "49.900,00"),  # r28
+    ("| 28 | GOBBI | $ 3 6.145,00 |", "36145.00"),
+])
+def test_s11_a_price_split_by_a_space_inside_a_dollar_cell_anchors(texto, precio):
+    """Faltas Ocasa: the PDF text splits digits of a "$" cell ("$ 2 95,00"); the model reads 295,00."""
+    resultado = validar_anclaje(_bloque(texto), _res([_o(precio=precio, proveedor="ERCO SRL")]),
+                                documento=ContextoDocumento(proveedores=("ERCO SRL",)))
+
+    assert (resultado.estado, resultado.problemas) == ("pass", [])
+
+
+@pytest.mark.parametrize("texto, precio", [
+    ("| $ 10 20 |", "1020"),            # no decimals: two numbers
+    ("| 10 20,00 |", "1020,00"),        # no "$": a quantity and a price
+    ("| $ 2 95,00 |", "2,95"),
+])
+def test_s11_a_split_price_only_joins_inside_a_dollar_cell_with_decimals(texto, precio):
+    resultado = validar_anclaje(_bloque(f"ALFA {texto}"), _res([_o(precio=precio)]))
+
+    assert _campos(resultado.problemas) == [("anclaje", "advertencia", 3, "1")]
+
+
+def test_s11_validar_advertencias_bloque_passes_the_document_context():
+    bloque = _bloque("| 1 | 10,00 |")
+    resultado = _res([_o("1", "DELTA S.A.", "10,00")])
+    documento = ContextoDocumento(proveedores=("ALFA", "Delta"))
+
+    reglas = validar_advertencias_bloque(bloque, resultado, _perfil(), documento=documento)
+
+    assert [(r.regla, r.estado) for r in reglas] == [("anclaje", "pass"), ("proveedor_fuera_de_lista", "fail")]
+    assert [r.estado for r in validar_advertencias_bloque(bloque, resultado, _perfil())] == ["fail", "fail"]
+
+
+def test_s12_escala_de_precio_is_the_only_informative_rule():
+    """User L5: escala warns without reprocessing; 2.3 reads this constant."""
+    assert REGLAS_INFORMATIVAS == frozenset({"escala_precio"})
