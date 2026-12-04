@@ -59,7 +59,7 @@ los que se armaron los esperados del set de referencia.
 |---|---|---|
 | CO-1 | Una celda sin precio, con precio 0 o "no cotiza" | No es oferta |
 | CO-2 | Oferta alternativa (ALT) | Excluida (`alt`), salvo que sea la adjudicada en una planilla de preadjudicación o adjudicación |
-| CO-3 | Dos precios con dos marcas en la misma fila del mismo proveedor, sin rótulo ALT | Se incluye el primero; el segundo es `alt` |
+| CO-3 | Dos o más precios del mismo proveedor en la misma fila, sin rótulo ALT. "EN EL CASO QUE COTICEN DOS MARCAR Y NO SE REFIERA A UNA ALTERNATIVA VA LA MAS BARATA" (usuario, 2026-12-04) | Se incluye la adjudicada si la hay; si no, con dos o más marcas distintas (sin contar `sin marca`, sin distinguir mayúsculas) la más barata; con la misma marca o `sin marca`, el primero. Los demás son `alt` (`CRITERIOS_OFERTA_V5`) |
 | CO-4 | Oferta desestimada o rechazada en el documento | Excluida (`desestimada`) |
 | CO-5 | El texto propio de la oferta (marca u observación de ese proveedor en ese renglón) dice VTO, VENC, vencimiento, SIN CANJE o SIN DEVOLUCION, con cualquier fecha o sin fecha | Excluida (`vencimiento`) |
 | CO-6 | Fecha futura suelta en la observación del proveedor ("31/7/2027.", "v. 7/26", "10/26") o precio marcado con `*` como corto vencimiento | Excluida (`vencimiento`) |

@@ -18,6 +18,7 @@ from services.extraccion.comparativas_agente.postproceso import (
     CRITERIOS_OFERTA_V2,
     CRITERIOS_OFERTA_V3,
     CRITERIOS_OFERTA_V4,
+    CRITERIOS_OFERTA_V5,
     CRITERIOS_OFERTA_VERSION,
     MARCAS_TIPEO_VERSION,
     SIN_MARCA,
@@ -73,9 +74,14 @@ def test_criteria_and_typo_map_are_versioned_for_the_trace():
     # Task 2.0e: V4 adds CO-12, a provider with a 5% column has one offer at its 5% price.
     assert list(CRITERIOS_OFERTA_V4) == [*CRITERIOS_OFERTA_V3, "CO-12"]
     assert {k: CRITERIOS_OFERTA_V4[k] for k in CRITERIOS_OFERTA_V3} == CRITERIOS_OFERTA_V3
-    assert CRITERIOS_OFERTA_VERSION == "CRITERIOS_OFERTA_V4"
+    # Comparativas CO-3 (2026-12-04): V5 rewrites CO-3, two brands of one provider keep the cheapest.
+    assert list(CRITERIOS_OFERTA_V5) == list(CRITERIOS_OFERTA_V4)
+    assert {k: v for k, v in CRITERIOS_OFERTA_V5.items() if k != "CO-3"} == {
+        k: v for k, v in CRITERIOS_OFERTA_V4.items() if k != "CO-3"}
+    assert CRITERIOS_OFERTA_V5["CO-3"] != CRITERIOS_OFERTA_V4["CO-3"]
+    assert CRITERIOS_OFERTA_VERSION == "CRITERIOS_OFERTA_V5"
     assert MARCAS_TIPEO_VERSION == "MARCAS_TIPEO_V1"
-    assert Traza(prompt_base="PROMPT_BASE_V1", criterios=CRITERIOS_OFERTA_VERSION).criterios == "CRITERIOS_OFERTA_V4"
+    assert Traza(prompt_base="PROMPT_BASE_V1", criterios=CRITERIOS_OFERTA_VERSION).criterios == "CRITERIOS_OFERTA_V5"
 
 
 # ---------------------------------------------------------------------------
@@ -110,14 +116,61 @@ def test_co3_the_adjudicated_price_is_the_providers_offer_in_its_row():
     assert [(o.incluida, o.motivo_exclusion) for o in salida] == [(False, "alt"), (True, None)]
 
 
-def test_co3_two_prices_with_two_brands_of_one_provider_in_one_row_keep_the_first():
-    salida = aplicar_postproceso(
-        [_o(precio="10", marca="ELEA"), _o(precio="9", marca="KLONAL"), _o(proveedor="BETA", precio="11")],
-        _perfil(),
-        columna_de_marca=True,
-    )
+def _co3(ofertas, columna_de_marca=True):
+    salida = aplicar_postproceso(ofertas, _perfil(), columna_de_marca=columna_de_marca)
+    return [(o.marca_normalizada, o.precio_normalizado, o.incluida, o.motivo_exclusion) for o in salida]
+
+
+def test_co3_two_prices_with_two_brands_of_one_provider_in_one_row_keep_the_cheapest():
+    # User 2026-12-04: "EN EL CASO QUE COTICEN DOS MARCAR Y NO SE REFIERA A UNA ALTERNATIVA VA LA MAS BARATA".
+    # 624.26 r15, Drog. del Litoral SA.
+    assert _co3([
+        _o(renglon="15", proveedor="Drog. del Litoral SA", precio="345,60", marca="MEGALABS"),
+        _o(renglon="15", proveedor="Drog. del Litoral SA", precio="304,75", marca="LAFEDAR"),
+        _o(renglon="15", proveedor="BETA", precio="300"),
+    ]) == [
+        ("MEGALABS", "345.60", False, "alt"), ("LAFEDAR", "304.75", True, None), ("ELEA", "300.00", True, None)]
+    # ANAULA r248, DNM FARMA.
+    assert _co3([
+        _o(renglon="248", proveedor="DNM FARMA", precio="301935", marca="ABBVIE"),
+        _o(renglon="248", proveedor="DNM FARMA", precio="243997", marca="SEVOCRIS IMA"),
+    ]) == [("ABBVIE", "301935.00", False, "alt"), ("IMA", "243997.00", True, None)]  # typo map
+
+
+def test_co3_the_cheapest_of_two_brands_is_kept_when_it_comes_first_too():
+    assert _co3([_o(precio="9", marca="KLONAL"), _o(precio="10", marca="ELEA")]) == [
+        ("KLONAL", "9.00", True, None), ("ELEA", "10.00", False, "alt")]
+
+
+def test_co3_two_prices_with_the_same_brand_keep_the_first():
+    # tasks.md 1.x "CO-3 vale también con la misma marca": brands compared without case.
+    assert _co3([_o(precio="10", marca="ELEA"), _o(precio="9", marca="elea")]) == [
+        ("ELEA", "10.00", True, None), ("elea", "9.00", False, "alt")]
+
+
+def test_co3_two_prices_with_one_brand_and_sin_marca_keep_the_first():
+    assert _co3([_o(precio="10", marca="ELEA"), _o(precio="9", marca="")]) == [
+        ("ELEA", "10.00", True, None), (SIN_MARCA, "9.00", False, "alt")]
+
+
+def test_co3_without_a_brand_column_two_prices_keep_the_first():
+    assert _co3([_o(precio="10", marca="ELEA"), _o(precio="9", marca="KLONAL")], columna_de_marca=False) == [
+        (SIN_MARCA, "10.00", True, None), (SIN_MARCA, "9.00", False, "alt")]
+
+
+def test_co3_the_adjudicated_price_wins_over_a_cheaper_brand():
+    assert _co3([_o(precio="9", marca="KLONAL"), _o(precio="10", marca="ELEA", adjudicada=True)]) == [
+        ("KLONAL", "9.00", False, "alt"), ("ELEA", "10.00", True, None)]
+
+
+def test_co3_reapplying_keeps_the_cheapest_brand():
+    ofertas = [_o(precio="345,60", marca="MEGALABS"), _o(precio="304,75", marca="LAFEDAR")]
+    procesadas = aplicar_postproceso(ofertas, _perfil(), columna_de_marca=True)
+    guardadas = [OfertaProcesada.model_validate(o.model_dump(mode="json")) for o in procesadas]
+    salida = reaplicar_postproceso(guardadas, _perfil(), _traza(columna_de_marca=True))
+    assert salida == procesadas
     assert [(o.marca_normalizada, o.incluida, o.motivo_exclusion) for o in salida] == [
-        ("ELEA", True, None), ("KLONAL", False, "alt"), ("ELEA", True, None)]
+        ("MEGALABS", False, "alt"), ("LAFEDAR", True, None)]
 
 
 def test_co3_the_same_provider_in_another_renglon_is_not_a_second_price():
@@ -235,8 +288,9 @@ def test_co9_a_renglon_of_another_sheet_is_not_a_neighbor():
         _perfil(),
         columna_de_marca=True,
     )
+    # The 10 of Hoja2 is not duplicada; with two brands CO-3 keeps it as the cheapest (V5).
     assert [(o.hoja, o.renglon, o.incluida, o.motivo_exclusion) for o in salida] == [
-        ("Hoja1", "5", True, None), ("Hoja2", "1", True, None), ("Hoja2", "1", False, "alt")]
+        ("Hoja1", "5", True, None), ("Hoja2", "1", False, "alt"), ("Hoja2", "1", True, None)]
 
 
 def test_co9_the_same_price_in_a_neighbor_renglon_without_a_repeated_row_is_kept():

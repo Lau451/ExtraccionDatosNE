@@ -63,7 +63,7 @@ from .modelos import (
     Traza,
 )
 
-CRITERIOS_OFERTA_VERSION = "CRITERIOS_OFERTA_V4"
+CRITERIOS_OFERTA_VERSION = "CRITERIOS_OFERTA_V5"
 MARCAS_TIPEO_VERSION = "MARCAS_TIPEO_V1"
 
 CRITERIOS_OFERTA_V1 = {
@@ -109,6 +109,17 @@ CRITERIOS_OFERTA_V4 = {
         "tal como se ve (nunca base x 1,05), marca y demás datos de su oferta base; la oferta leída de la columna "
         "5% se une a la del proveedor. La celda 5% de una fila ALT no es oferta; ALT, desestimada y vencimiento "
         "como siempre"
+    ),
+}
+
+# V5 (comparativas CO-3, user decision 2026-12-04 "EN EL CASO QUE COTICEN DOS MARCAR Y NO SE REFIERA A UNA
+# ALTERNATIVA VA LA MAS BARATA"): V4 with CO-3 rewritten, two brands of one provider keep the cheapest.
+CRITERIOS_OFERTA_V5 = {
+    **CRITERIOS_OFERTA_V4,
+    "CO-3": (
+        "Dos o más precios del mismo proveedor en la misma fila sin rótulo ALT: la adjudicada si la hay; si no, "
+        "con dos o más marcas distintas (sin contar 'sin marca', sin distinguir mayúsculas) va la más barata; con "
+        "la misma marca o sin marca, el primero. Los demás son alt"
     ),
 }
 
@@ -458,7 +469,7 @@ def aplicar_postproceso(
     ofertas: Sequence[OfertaExtraida], perfil: PerfilEstructura, *, columna_de_marca: bool,
     adjudicaciones: Sequence[Adjudicacion] = (), precios_5: Sequence[Precio5] = (),
 ) -> list[OfertaProcesada]:
-    """Apply CRITERIOS_OFERTA_V4 and the normalizations to the joined offers (module doc).
+    """Apply CRITERIOS_OFERTA_V5 and the normalizations to the joined offers (module doc).
 
     adjudicaciones: the sheet's adjudication block (SenalesParser.adjudicaciones, task 1.31); its
     brand goes only to the awarded offer of each renglon. Empty: no such rule.
@@ -515,6 +526,7 @@ def aplicar_postproceso(
         filas.setdefault(clave, []).append(i)
 
     motivos = [motivo for _, _, motivo in validas]
+    marcas = [normalizar_marca(o.marca) if columna_de_marca else SIN_MARCA for o, _, _ in validas]
     for (renglon, proveedor), indices in filas.items():
         if len(indices) < 2:
             continue
@@ -528,10 +540,15 @@ def aplicar_postproceso(
         for i in indices:
             if motivos[i] is None and validas[i][1] in copiados:
                 motivos[i] = "duplicada"
-        # CO-3 and CO-8: of the provider's prices left in the row the first one is its offer (the
-        # awarded one if any, CO-2); the others are alt.
+        # CO-3 and CO-8: of the provider's prices left in the row the awarded one is its offer (CO-2);
+        # else, with two or more distinct brands, the cheapest (V5, first on a tie); else the first.
+        # The others are alt.
         candidatas = [i for i in indices if motivos[i] is None]
-        elegida = next((i for i in candidatas if validas[i][0].adjudicada), candidatas[0] if candidatas else None)
+        elegida = next((i for i in candidatas if validas[i][0].adjudicada), None)
+        if elegida is None and candidatas:
+            elegida = candidatas[0]
+            if len({m for m in (marcas[i].casefold() for i in candidatas) if m != SIN_MARCA}) >= 2:
+                elegida = min(candidatas, key=lambda i: Decimal(validas[i][1]))
         for i in candidatas:
             if i != elegida:
                 motivos[i] = "alt"
@@ -540,11 +557,11 @@ def aplicar_postproceso(
         OfertaProcesada(
             **oferta.model_dump(include=set(OfertaExtraida.model_fields)),
             precio_normalizado=precio,
-            marca_normalizada=normalizar_marca(oferta.marca) if columna_de_marca else SIN_MARCA,
+            marca_normalizada=marca,
             incluida=motivo is None,
             motivo_exclusion=motivo,
         )
-        for (oferta, precio, _), motivo in zip(validas, motivos)
+        for (oferta, precio, _), marca, motivo in zip(validas, marcas, motivos)
     ]
     return _marca_de_adjudicacion(procesadas, adjudicaciones) if adjudicaciones else procesadas
 
