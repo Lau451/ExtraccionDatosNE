@@ -9,9 +9,12 @@ never fail for lack of data. Wiring into the orchestrator and reprocessing are t
 - Cobertura: renglones compared on the item number, as the extractor reads it ("R1", "01" and "1"
   are one). Fail for each parsed renglon missing from the result (unless in exentos, the
   unawarded renglones), each result renglon not in the parse (inverse: repeated or invented
-  renglones), and each integer missing between two consecutive ascending parsed keys that the
-  result lacks too. Skip without parsed renglones, with a parsed key without number, with an
-  unextracted part, or when the model returned a renglon without number.
+  renglones), and each gap between two consecutive ascending parsed keys with integers the result
+  lacks too: one problem per gap, on its first missing renglon, naming the range and the count
+  (task 2.8). A numeric parsed key over 10x the median of the block's numeric keys is not a
+  renglon (a year, a code) and is left out (task 2.8). Skip without parsed renglones, with a parsed
+  key without number, when every parsed key is left out, with an unextracted part, or when the
+  model returned a renglon without number.
 - Duplicados: the same renglon and provider (case, accents and spaces ignored) with different
   values (price in cents or brand), alternatives aside; identical repeats pass (CO-9). Skip when
   numbering restarts by section.
@@ -23,10 +26,13 @@ Warnings (task 2.2; thresholds decided by the user, tuned in 2.8):
 
 - Anclaje: each offer's price, brand and provider must appear in the block's text (texto +
   contexto). Prices compare in cents over every Argentine reading; "1.234" and "1,234" are
-  ambiguous and read both as thousands and as decimal. Brand and provider anchor as a normalized
-  substring or with 85% of their words in one window of the text. Skip without block text.
-- Proveedor fuera de lista: a provider key not in the profile's nor the block's list. Skip without
-  lists.
+  ambiguous and read both as thousands and as decimal; a price also anchors as written ("3 .210,00",
+  whitespace collapsed, "*" dropped, not inside a longer number). Brand and provider anchor as a
+  normalized substring or with 85% of their words in one window of the text. A brand read as sin
+  marca and a provider name the extractor generates ("Proveedor N") are not checked (task 2.8).
+  Skip without block text.
+- Proveedor fuera de lista: a provider key not in the profile's nor the block's list; generated
+  names ("Proveedor N") aside. Skip without lists.
 - Escala de precio: with 3+ offers in a renglon, a price >= 10x the median or <= median / 10.
 - Desplazamiento: a contiguous provider pair (profile order, providers in columns) with equal
   prices in 3+ renglones and 50%+ of those both quote; a brand equal to another provider's name;
@@ -44,9 +50,9 @@ from typing import Collection, Literal, Mapping, Optional, Sequence
 from pydantic import BaseModel, Field
 
 from .extractor import _clave_proveedor as _clave_de_lista
-from .extractor import _numero_de_renglon, normalizar_renglon
+from .extractor import _numero_de_renglon, es_proveedor_generado, normalizar_renglon
 from .modelos import Bloque, OfertaExtraida, OfertaProcesada, PerfilEstructura, Problema, ResultadoBloque
-from .postproceso import SIN_MARCA, _precio_en_centavos
+from .postproceso import SIN_MARCA, _precio_en_centavos, normalizar_marca
 
 Regla = Literal[
     "cobertura", "duplicados", "esquema",
@@ -88,6 +94,55 @@ def _unicos(valores: list[str]) -> list[str]:
 # Cobertura
 # ---------------------------------------------------------------------------
 
+# A price this many times the renglon's median is a warning (escala); a parsed key this many times
+# the block's median is no renglon (cobertura, task 2.8: same factor, decided by the agent).
+FACTOR_ESCALA = 10
+
+
+def _atipicas(parseados: list[str]) -> set[str]:
+    """Numeric parsed keys over FACTOR_ESCALA times the median of the block's numeric parsed keys."""
+    numeros = [int(numero) for numero in parseados if numero.isdecimal()]
+    if not numeros:
+        return set()
+    tope = FACTOR_ESCALA * statistics.median(numeros)
+    return {numero for numero in parseados if numero.isdecimal() and int(numero) > tope}
+
+
+def _restar(tramos: list[tuple[int, int]], desde: int, hasta: int) -> list[tuple[int, int]]:
+    """The integer ranges of tramos without desde..hasta."""
+    salida = []
+    for inicio, fin in tramos:
+        if hasta < inicio or desde > fin:
+            salida.append((inicio, fin))
+            continue
+        if inicio < desde:
+            salida.append((inicio, desde - 1))
+        if hasta < fin:
+            salida.append((hasta + 1, fin))
+    return salida
+
+
+def _faltantes(desde: int, hasta: int, presentes: set[int], vistos: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The ranges of desde..hasta neither present nor already reported, without walking the range
+    (a gap can span millions of numbers)."""
+    tramos = [(desde, hasta)] if desde <= hasta else []
+    for inicio, fin in vistos:
+        tramos = _restar(tramos, inicio, fin)
+    for numero in sorted(n for n in presentes if desde <= n <= hasta):
+        tramos = _restar(tramos, numero, numero)
+    return tramos
+
+
+def _problema_de_salto(indice: int, anterior: str, siguiente: str, tramos: list[tuple[int, int]]) -> Problema:
+    primero, ultimo = tramos[0][0], tramos[-1][1]
+    cantidad = sum(fin - inicio + 1 for inicio, fin in tramos)
+    if cantidad == 1:
+        falta = f"falta el renglón {primero} entre {anterior} y {siguiente}"
+    else:
+        falta = f"faltan los renglones {primero} a {ultimo} ({cantidad}) entre {anterior} y {siguiente}"
+    return Problema(tipo="cobertura", severidad="error", bloque=indice, renglon=str(primero),
+                    detalle=f"Salto en la numeración del bloque {indice}: {falta}")
+
 
 def validar_cobertura(bloque: Bloque, resultado: ResultadoBloque, exentos: Collection[str] = ()) -> ResultadoRegla:
     """Parsed renglones against the result's, both ways, and numbering gaps (module doc)."""
@@ -97,6 +152,10 @@ def validar_cobertura(bloque: Bloque, resultado: ResultadoBloque, exentos: Colle
     sin_numero = [clave for clave, numero in zip(bloque.renglones, parseados) if not numero]
     if sin_numero:
         return _skip("cobertura", f"renglón parseado sin número: {sin_numero[0]!r}")
+    atipicas = _atipicas(parseados)
+    if atipicas and atipicas == set(parseados):
+        return _skip("cobertura", f"todas las claves parseadas superan {FACTOR_ESCALA} veces la mediana: "
+                                  f"{', '.join(_unicos(parseados))}")
     if any(p.tipo == "bloque_sin_extraer" for p in resultado.problemas):
         return _skip("cobertura", "el bloque tiene una parte sin extraer (bloque_sin_extraer)")
     crudos = resultado.renglones if resultado.renglones is not None else [o.renglon for o in resultado.ofertas]
@@ -107,29 +166,27 @@ def validar_cobertura(bloque: Bloque, resultado: ResultadoBloque, exentos: Colle
     indice = resultado.bloque
     en_parseo, en_resultado = set(parseados), set(devueltos)
     libres = en_resultado | {_numero(e) or normalizar_renglon(e) for e in exentos}
+    renglones = [numero for numero in parseados if numero not in atipicas]
     problemas = [
         Problema(tipo="cobertura", severidad="error", bloque=indice, renglon=numero,
                  detalle=f"Falta el renglón {numero} del bloque {indice} en el resultado")
-        for numero in _unicos(parseados) if numero not in libres
+        for numero in _unicos(renglones) if numero not in libres
     ]
     problemas += [
         Problema(tipo="cobertura", severidad="error", bloque=indice, renglon=numero,
                  detalle=f"El renglón {numero} del resultado no está en el bloque {indice} parseado")
         for numero in _unicos(devueltos) if numero not in en_parseo
     ]
-    vistos: set[str] = set()
-    for anterior, siguiente in zip(parseados, parseados[1:]):
+    presentes = {int(numero) for numero in libres | en_parseo if numero.isdecimal()}
+    vistos: list[tuple[int, int]] = []
+    for anterior, siguiente in zip(renglones, renglones[1:]):
         if not (anterior.isdecimal() and siguiente.isdecimal()):
             continue
-        for faltante in map(str, range(int(anterior) + 1, int(siguiente))):
-            if faltante in libres or faltante in en_parseo or faltante in vistos:
-                continue
-            vistos.add(faltante)
-            problemas.append(Problema(
-                tipo="cobertura", severidad="error", bloque=indice, renglon=faltante,
-                detalle=f"Salto en la numeración del bloque {indice}: falta el renglón {faltante} "
-                        f"(entre {anterior} y {siguiente})",
-            ))
+        desde, hasta = int(anterior) + 1, int(siguiente) - 1
+        tramos = _faltantes(desde, hasta, presentes, vistos)
+        if tramos:
+            vistos.append((desde, hasta))
+            problemas.append(_problema_de_salto(indice, anterior, siguiente, tramos))
     return _resultado("cobertura", problemas)
 
 
@@ -220,7 +277,6 @@ def validar_bloque(
 # ---------------------------------------------------------------------------
 
 UMBRAL_PALABRAS_ANCLAJE = 0.85
-FACTOR_ESCALA = 10
 MINIMO_OFERTAS_ESCALA = 3
 MINIMO_RENGLONES_DESPLAZAMIENTO = 3
 PROPORCION_DESPLAZAMIENTO = 0.5
@@ -276,6 +332,7 @@ class _Fuente:
     def __init__(self, bloque: Bloque) -> None:
         texto = f"{bloque.texto}\n{bloque.contexto}"
         self.normal = _normalizar(texto)
+        self.escrito = " ".join(texto.split())
         self.palabras = _palabras(self.normal)
         self.vocabulario = set(self.palabras)
         self.precios: set[int] = set()
@@ -299,6 +356,13 @@ class _Fuente:
                 return True
         return False
 
+    def ancla_precio(self, precio: str) -> bool:
+        """The price as written ("3 .210,00": whitespace collapsed, "*" dropped) in the text, not
+        inside a longer number."""
+        escrito = " ".join(precio.replace("*", "").split())
+        patron = rf"(?<![\d.,]){re.escape(escrito)}(?!\d|[.,]\d)"
+        return bool(escrito) and re.search(patron, self.escrito) is not None
+
 
 def validar_anclaje(bloque: Bloque, resultado: ResultadoBloque) -> ResultadoRegla:
     """One warning per offer field (price, brand, provider) that is not in the block's text."""
@@ -310,19 +374,21 @@ def validar_anclaje(bloque: Bloque, resultado: ResultadoBloque) -> ResultadoRegl
         renglon = _renglon_de(oferta)
         donde, proveedor = _donde(renglon), oferta.proveedor or "sin nombre"
         lecturas = _lecturas(oferta.precio)
-        if lecturas and not lecturas & fuente.precios:
+        if lecturas and not lecturas & fuente.precios and not fuente.ancla_precio(oferta.precio):
             problemas.append(_advertencia(
                 "anclaje", indice, renglon,
                 f"El precio {oferta.precio!r} del proveedor {proveedor} en {donde} no aparece en el texto "
                 f"del bloque {indice}",
             ))
-        if _palabras(_normalizar(oferta.marca)) and not fuente.ancla(oferta.marca):
+        marca = _palabras(_normalizar(oferta.marca)) and normalizar_marca(oferta.marca) != SIN_MARCA
+        if marca and not fuente.ancla(oferta.marca):
             problemas.append(_advertencia(
                 "anclaje", indice, renglon,
                 f"La marca {oferta.marca!r} del proveedor {proveedor} en {donde} no aparece en el texto "
                 f"del bloque {indice}",
             ))
-        if _palabras(_normalizar(oferta.proveedor)) and not fuente.ancla(oferta.proveedor):
+        escrito = _palabras(_normalizar(oferta.proveedor)) and not es_proveedor_generado(oferta.proveedor)
+        if escrito and not fuente.ancla(oferta.proveedor):
             problemas.append(_advertencia(
                 "anclaje", indice, renglon,
                 f"El proveedor {oferta.proveedor!r} de {donde} no aparece en el texto del bloque {indice}",
@@ -340,7 +406,7 @@ def validar_proveedor_fuera_de_lista(
     indice, vistos, problemas = resultado.bloque, set(), []
     for oferta in resultado.ofertas:
         clave, renglon = _clave_de_lista(oferta.proveedor), _renglon_de(oferta)
-        if clave in lista or (clave, renglon) in vistos:
+        if clave in lista or (clave, renglon) in vistos or es_proveedor_generado(oferta.proveedor):
             continue
         vistos.add((clave, renglon))
         problemas.append(_advertencia(

@@ -220,6 +220,69 @@ def test_alternative_offers_are_anchored_too():
     assert _campos(resultado.problemas) == [("anclaje", "advertencia", 3, "1")]
 
 
+@pytest.mark.parametrize("marca", ["sin marca", "SIN MARCA", "S/M", " Sin  Marca "])
+def test_s4_a_brand_read_as_sin_marca_is_not_checked(marca):
+    """Task 2.8 S4: most of the 4,127 brand false positives of 2.2c were "sin marca"."""
+    resultado = validar_anclaje(_bloque("| 1 | ALFA | 10,00 |"), _res([_o(marca=marca)]))
+
+    assert (resultado.estado, resultado.problemas) == ("pass", [])
+
+
+def test_s4_a_brand_not_read_as_sin_marca_is_still_checked():
+    resultado = validar_anclaje(_bloque("| 1 | ALFA | 10,00 |"), _res([_o(marca="sin marca BAGO")]))
+
+    assert _campos(resultado.problemas) == [("anclaje", "advertencia", 3, "1")]
+
+
+@pytest.mark.parametrize("proveedor", ["Proveedor 3", "Proveedor 12206"])
+def test_s5_an_anonymous_provider_is_not_anchored(proveedor):
+    """Task 2.8 S5: names extractor._nombre_de_proveedor generates (position + 1, or a vendor id)."""
+    resultado = validar_anclaje(_bloque("| 1 | 10,00 |"), _res([_o(proveedor=proveedor)]))
+
+    assert (resultado.estado, resultado.problemas) == ("pass", [])
+
+
+@pytest.mark.parametrize("proveedor", ["Proveedor 3", "Proveedor 12206"])
+def test_s5_an_anonymous_provider_is_not_out_of_the_list(proveedor):
+    """Task 2.8 S5: PEDIDO 2099 and PEDIDO 725, nov_26 "Proveedor 12206"."""
+    resultado = validar_proveedor_fuera_de_lista(_bloque("t"), _res([_o(proveedor=proveedor)]), _perfil())
+
+    assert (resultado.estado, resultado.problemas) == ("pass", [])
+
+
+@pytest.mark.parametrize("proveedor", ["Proveedor Delta", "proveedor 3", "Proveedor 3 SRL"])
+def test_s5_a_provider_name_the_extractor_does_not_generate_is_still_checked(proveedor):
+    bloque = _bloque("| 1 | 10,00 |")
+
+    assert _campos(validar_anclaje(bloque, _res([_o(proveedor=proveedor)])).problemas) == [
+        ("anclaje", "advertencia", 3, "1")]
+    assert _campos(validar_proveedor_fuera_de_lista(bloque, _res([_o(proveedor=proveedor)]), _perfil()).problemas) == [
+        ("proveedor_fuera_de_lista", "advertencia", 3, "1")]
+
+
+@pytest.mark.parametrize("texto, precio", [
+    ("| 3 .210,00 |", "3 .210,00"),      # Faltas Ocasa
+    ("| 5 99,00 |", "5 99,00"),
+    ("| 6 5,00 |", "6 5,00"),
+    ("| 5   99,00 |", "5 99,00*"),     # whitespace collapsed, * dropped
+    ("| 3 .210,00* |", "3  .210,00"),
+])
+def test_s6_a_price_anchors_as_written(texto, precio):
+    resultado = validar_anclaje(_bloque(f"ALFA {texto}"), _res([_o(precio=precio)]))
+
+    assert (resultado.estado, resultado.problemas) == ("pass", [])
+
+
+@pytest.mark.parametrize("texto, precio", [
+    ("| 15 99,00 |", "5 99,00"),        # inside a longer number
+    ("| 5 99,001 |", "5 99,00"),
+])
+def test_s6_a_price_written_inside_a_longer_number_does_not_anchor(texto, precio):
+    resultado = validar_anclaje(_bloque(f"ALFA {texto}"), _res([_o(precio=precio)]))
+
+    assert _campos(resultado.problemas) == [("anclaje", "advertencia", 3, "1")]
+
+
 def test_anclaje_skips_a_block_without_text():
     resultado = validar_anclaje(_bloque("  ", contexto="ALFA"), _res([_o()]))
 

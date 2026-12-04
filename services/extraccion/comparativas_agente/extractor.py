@@ -173,6 +173,7 @@ def _numero_de_renglon(crudo: Any) -> str:
 
 
 _CODIGO_DELANTE = re.compile(r"^\d{3,}\s+(?=[^\W\d_])")
+_PREFIJO_PROVEEDOR = "Proveedor "
 
 
 def _nombre_de_proveedor(crudo: Any, posicion: int) -> str:
@@ -182,10 +183,16 @@ def _nombre_de_proveedor(crudo: Any, posicion: int) -> str:
     nombre = str(crudo).strip() if crudo is not None else ""
     nombre = _CODIGO_DELANTE.sub("", nombre)
     if not nombre or nombre.lower() == _SIN_PROVEEDOR:
-        return f"Proveedor {posicion + 1}"
+        return f"{_PREFIJO_PROVEEDOR}{posicion + 1}"
     if nombre.isdigit():
-        return f"Proveedor {nombre}"
+        return f"{_PREFIJO_PROVEEDOR}{nombre}"
     return nombre
+
+
+def es_proveedor_generado(nombre: str) -> bool:
+    """A name _nombre_de_proveedor generates, not one written in the document: "Proveedor N" for
+    an unnamed provider (N its position) or a vendor id (task 2.8, S5)."""
+    return nombre.startswith(_PREFIJO_PROVEEDOR) and nombre[len(_PREFIJO_PROVEEDOR):].isdigit()
 
 
 def _texto(crudo: Any) -> str:

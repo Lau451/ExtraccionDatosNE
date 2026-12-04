@@ -163,12 +163,79 @@ def test_cobertura_inverse_names_each_invented_renglon_once():
 
 
 def test_cobertura_a_numbering_gap_missing_from_the_result_is_an_error():
+    """Changed by task 2.8 (S2): one problem per gap, not one per missing number."""
     regla = validar_cobertura(_bloque(["4", "5", "8"]), _res(["4", "5", "8"]))
 
     assert regla.estado == "fail"
+    assert _campos(regla.problemas) == [("cobertura", "error", 3, "6")]
+    (problema,) = regla.problemas
+    assert "salto" in problema.detalle.lower() and "bloque 3" in problema.detalle
+    assert "faltan los renglones 6 a 7 (2) entre 5 y 8" in problema.detalle
+
+
+def test_cobertura_s2_a_gap_is_one_problem_naming_its_first_renglon_range_and_count():
+    """Task 2.8 S2: "faltan los renglones 5 a 9 (5) entre 4 y 10"."""
+    regla = validar_cobertura(_bloque(["1", "2", "3", "4", "10"]), _res(["1", "2", "3", "4", "10"]))
+
+    assert (regla.estado, regla.severidad) == ("fail", "error")
+    assert _campos(regla.problemas) == [("cobertura", "error", 3, "5")]
+    assert "faltan los renglones 5 a 9 (5) entre 4 y 10" in regla.problemas[0].detalle
+    assert "bloque 3" in regla.problemas[0].detalle
+
+
+def test_cobertura_s2_a_gap_of_one_renglon_names_it():
+    regla = validar_cobertura(_bloque(["147", "148", "150"]), _res(["147", "148", "150"]))
+
+    assert _campos(regla.problemas) == [("cobertura", "error", 3, "149")]
+    assert "falta el renglón 149 entre 148 y 150" in regla.problemas[0].detalle
+
+
+def test_cobertura_s2_a_gap_counts_only_the_renglones_neither_exempt_nor_in_the_result():
+    regla = validar_cobertura(_bloque(["4", "10"]), _res(["4", "6", "10"]), exentos={"5", "9"})
+
+    # "6" is the inverse error (a result renglon outside the parse); the gap lacks 7 and 8
     assert _campos(regla.problemas) == [("cobertura", "error", 3, "6"), ("cobertura", "error", 3, "7")]
-    assert all("salto" in p.detalle.lower() and "bloque 3" in p.detalle for p in regla.problemas)
-    assert "renglón 6" in regla.problemas[0].detalle and "renglón 7" in regla.problemas[1].detalle
+    assert "faltan los renglones 7 a 8 (2) entre 4 y 10" in regla.problemas[1].detalle
+
+
+def test_cobertura_s2_a_huge_gap_is_one_problem():
+    """Descartables (66, 8070015): 8,068,373 problems before task 2.8. Two keys only: no outlier (S3)."""
+    regla = validar_cobertura(_bloque(["66", "8070015"]), _res(["66", "8070015"]))
+
+    assert _campos(regla.problemas) == [("cobertura", "error", 3, "67")]
+    assert "faltan los renglones 67 a 8070014 (8069948) entre 66 y 8070015" in regla.problemas[0].detalle
+
+
+@pytest.mark.parametrize("atipica, antes, despues", [
+    ("8070015", 66, 67),     # Descartables
+    ("1873", 148, 149),      # Descartables
+    ("49229", 24, 25),       # IPre
+    ("1108", 4, 5),          # c10150
+])
+def test_cobertura_s3_a_parsed_key_over_ten_times_the_median_is_left_out(atipica, antes, despues):
+    parseados = _numeros(1, antes) + [atipica] + _numeros(despues, despues + 10)
+    devueltos = [n for n in parseados if n != atipica]
+
+    regla = validar_cobertura(_bloque(parseados), _res(devueltos))
+
+    assert (regla.estado, regla.problemas, regla.motivo_skip) == ("pass", [], None)
+
+
+def test_cobertura_s3_a_result_renglon_equal_to_a_left_out_key_is_no_inverse_error():
+    """IPre: "falta 2026" and the gap (24, 49229) before task 2.8."""
+    parseados = _numeros(1, 24) + ["49229", "2026"]
+
+    regla = validar_cobertura(_bloque(parseados), _res(_numeros(1, 24) + ["2026"]))
+
+    assert (regla.estado, regla.problemas) == ("pass", [])
+
+
+def test_cobertura_s3_a_key_at_ten_times_the_median_is_still_checked():
+    # median 2.5: 30 (12x) is left out, 25 (exactly 10x) is kept
+    assert validar_cobertura(_bloque(["1", "2", "3", "30"]), _res(["1", "2", "3"])).problemas == []
+    regla = validar_cobertura(_bloque(["1", "2", "3", "25"]), _res(["1", "2", "3"]))
+    assert _campos(regla.problemas) == [("cobertura", "error", 3, "25"), ("cobertura", "error", 3, "4")]
+    assert "faltan los renglones 4 a 24 (21) entre 3 y 25" in regla.problemas[1].detalle
 
 
 def test_cobertura_a_gap_renglon_in_exentos_is_not_reported():

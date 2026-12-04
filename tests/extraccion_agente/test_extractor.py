@@ -701,6 +701,18 @@ def test_provider_name_drops_a_leading_vendor_code(crudo, nombre):
     assert ex._nombre_de_proveedor(crudo, 0) == nombre
 
 
+@pytest.mark.parametrize("crudo", [None, "", "  ", "sin proveedor", "Sin Proveedor", "12206"])
+def test_generated_provider_names_are_recognized(crudo):
+    """Task 2.8 S5: the validators skip exactly the names _nombre_de_proveedor generates."""
+    assert ex.es_proveedor_generado(ex._nombre_de_proveedor(crudo, 2))
+
+
+@pytest.mark.parametrize("nombre", ["PROVIMED LA PLATA SRL", "Proveedor Delta", "proveedor 3", "Proveedor 3 SRL",
+                                    "Proveedor ", "Proveedor 3a", ""])
+def test_written_provider_names_are_not_generated(nombre):
+    assert not ex.es_proveedor_generado(nombre)
+
+
 # --- Provider out of the list in the index mode (task 1.25) ------------------------------------
 
 
