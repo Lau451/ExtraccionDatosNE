@@ -1495,6 +1495,20 @@
 - [ ] 2.8 Medición. Revisar falsos positivos del anclaje sobre el set de referencia y ajustar (con 2.2c,
       sin llamar a Gemini). La etapa se acepta con 2.0a-2.0c: errores críticos que no suben y ningún
       documento que caiga fuera de su banda de ruido.
+      - Ronda 1 (a497d37, detalle en `odd/tasks/comparativas-2-8-falsos-positivos.md`): un problema por salto
+        de numeración; claves del parseo > 10 veces la mediana del bloque fuera de cobertura (códigos y años);
+        sin anclaje para la marca "sin marca" ni para los "Proveedor N" que genera el extractor (tampoco fuera
+        de lista); un precio ancla también tal como está escrito ("3 .210,00").
+        Medición (2026-12-04, `linea_base/20261203-152010`, solo caché, `validacion.2-8a.json` 785 KB contra
+        2,9 GB), problemas / con diferencia / falso positivo, antes -> después: cobertura 8.129.474/64/8.129.410
+        -> 265/41/224; anclaje 7.223/1.316/5.907 -> 79/29/50; fuera de lista 1.841/638/1.203 -> 189/123/66;
+        duplicados 63/25/38, esquema 33/1/0, escala 197/62/135 y desplazamiento 63/9/54 sin cambios. Los
+        "con diferencia" que se perdieron eran coincidencias de renglón (el cruce es por renglón), no
+        detecciones: "sin marca" y "Proveedor N" no señalaban el error de ese renglón.
+        Falsos positivos que quedan: cobertura 066-2026 MED 119, Medicamentos JUNIO 32, Descartables 28;
+        escala Descartables 31, ANAULA 28; desplazamiento ANAULA 28, PRECIOS LICITACION 05 13; duplicados
+        Comparativa (3) 34; fuera de lista solo Faltas Ocasa 66 (nombres reales que el perfil no tiene: 123
+        con diferencia).
 - [x] 2.9 Caché por bloque solo para los scripts de medición (nunca en producción): clave = texto y
       contexto del bloque, versión del prompt base, modelo y config. Si se cambia un criterio o un
       validador, se vuelven a pedir solo los bloques cuya clave cambió (hoy una corrida completa tarda de 40
