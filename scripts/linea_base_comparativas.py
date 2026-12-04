@@ -14,7 +14,9 @@ or a validator re-asks only the calls whose request changed, and a post-process-
 replays a document with no model call. Only usable answers are kept (finish_reason STOP,
 JSON text); errors, truncated, blocked or non-JSON answers are asked again next time.
 --sin-cache neither reads nor writes it: use it for the run-to-run variation runs (2.0b),
-since the cache freezes one sample of the model. resumen.json reports "cache" (dir, hits,
+since the cache freezes one sample of the model. A cache-only mode (solo_cache, used by
+scripts/validar_corrida_comparativas.py, task 2.2c) answers hits and raises SinCacheError on a
+miss, never asking the model nor writing the cache. resumen.json reports "cache" (dir, hits,
 misses; null with --sin-cache) and "cache_hits"/"cache_misses" per file. The cache is
 installed only by this script, around the model client; production never uses it.
 
@@ -166,20 +168,32 @@ def _usable(respuesta: Any) -> Optional[str]:
     return finish_reason
 
 
+class SinCacheError(RuntimeError):
+    """Cache-only mode: the model answer is not in cache_modelo and the model is not asked."""
+
+
 class ClienteConCache:
     """Wraps a genai.Client: models.generate_content answers from the cache when it can, and
-    otherwise calls the wrapped client with the very same arguments."""
+    otherwise calls the wrapped client with the very same arguments. With solo_cache a miss (or a
+    call shape the cache does not key) raises SinCacheError and the wrapped client is never called."""
 
-    def __init__(self, cliente: Any, cache: CacheModelo):
+    def __init__(self, cliente: Any, cache: CacheModelo, solo_cache: bool = False):
         self._cliente = cliente
         self._cache = cache
+        self._solo_cache = solo_cache
         self.models = self
+
+    def _sin_cache(self, model: Any) -> SinCacheError:
+        # Worded so gemini_errors classifies it as a generic error: short retries, no rate-limit backoff.
+        return SinCacheError(f"Respuesta del modelo {model} sin caché en {self._cache.directorio} (modo solo caché)")
 
     def generate_content(self, *, model: Any, contents: Any, config: Any = None, **otros: Any) -> Any:
         kwargs = {"model": model, "contents": contents, **otros}
         if config is not None:
             kwargs["config"] = config
         if otros:   # a call shape this cache does not key: pass it through
+            if self._solo_cache:
+                raise self._sin_cache(model)
             return self._cliente.models.generate_content(**kwargs)
         clave = CacheModelo.clave(model, contents, config)
         guardado = self._cache.leer(clave)
@@ -188,6 +202,8 @@ class ClienteConCache:
                 text=guardado["text"],
                 candidates=[SimpleNamespace(finish_reason=guardado.get("finish_reason"))],
             )
+        if self._solo_cache:
+            raise self._sin_cache(model)
         respuesta = self._cliente.models.generate_content(**kwargs)
         finish_reason = _usable(respuesta)
         if finish_reason is not None:
@@ -196,15 +212,19 @@ class ClienteConCache:
 
 
 @contextlib.contextmanager
-def instalar_cache(cache: CacheModelo) -> Iterator[CacheModelo]:
+def instalar_cache(cache: CacheModelo, solo_cache: bool = False) -> Iterator[CacheModelo]:
     """Route the agent's model calls (analysis and blocks) through the cache while inside, by
-    wrapping the client each module gets from get_next_client; restored on exit."""
+    wrapping the client each module gets from get_next_client; restored on exit. With solo_cache
+    no production client is even requested: a miss raises SinCacheError."""
     from services.extraccion.comparativas_agente import analizador, extractor  # noqa: PLC0415
 
     originales = {modulo: modulo.get_next_client for modulo in (analizador, extractor)}
     try:
         for modulo, original in originales.items():
-            modulo.get_next_client = lambda original=original: ClienteConCache(original(), cache)
+            if solo_cache:
+                modulo.get_next_client = lambda: ClienteConCache(None, cache, solo_cache=True)
+            else:
+                modulo.get_next_client = lambda original=original: ClienteConCache(original(), cache)
         yield cache
     finally:
         for modulo, original in originales.items():
@@ -327,6 +347,20 @@ def _anotar_nombre(nombre: str, nombre_pipeline: str) -> dict:
     return {} if nombre == nombre_pipeline else {"nombre_en_pipeline": nombre_pipeline}
 
 
+def nombre_en_pipeline(original: Path) -> str:
+    """The name handed to the pipeline: the original's, with a stem longer than MAX_STEM cut."""
+    if len(original.stem) > MAX_STEM:
+        return original.stem[:MAX_STEM].rstrip() + original.suffix
+    return original.name
+
+
+def copia_de_trabajo(original: Path, trabajo: Path) -> Path:
+    """Copy the original into the work dir under the name the pipeline gets; the original is untouched."""
+    copia = trabajo / f"original{original.suffix.lower()}"
+    shutil.copy2(original, copia)
+    return copia
+
+
 def archivos_de(ref_dir: Path, solo: Optional[list[str]] = None) -> list[Path]:
     """Supported files at the top level of ref_dir, optionally limited to the given names."""
     archivos = sorted(
@@ -373,16 +407,13 @@ def _correr(ref_dir: Path, procesar: Optional[Procesar], ahora: Optional[datetim
     for original in archivos:
         print(f"[{len(resultados) + 1}/{len(archivos)}] {original.name}", flush=True)
         stem = original.stem
-        nombre_pipeline = original.name
-        if len(stem) > MAX_STEM:
-            nombre_pipeline = stem[:MAX_STEM].rstrip() + original.suffix
+        nombre_pipeline = nombre_en_pipeline(original)
         inicio = time.monotonic()
         cache_antes = cache.contadores() if cache is not None else (0, 0)
         ignorar = hojas_ignoradas.get(original.name)
         with tempfile.TemporaryDirectory(prefix="lb-") as tmp:
             trabajo = Path(tmp)
-            copia = trabajo / f"original{original.suffix.lower()}"
-            shutil.copy2(original, copia)
+            copia = copia_de_trabajo(original, trabajo)
             try:
                 resultado_path, csv_pipeline = procesar(copia, nombre_pipeline, trabajo)
                 filas, fuera = _leer_ofertas(resultado_path, frozenset(ignorar or ()))

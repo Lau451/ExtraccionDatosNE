@@ -759,3 +759,88 @@ def test_main_help_documenta_las_opciones_de_cache(capsys):
     assert exc.value.code == 0
     salida = capsys.readouterr().out
     assert "--sin-cache" in salida and "--cache-dir" in salida and "cache_modelo" in salida
+
+
+# ---------------------------------------------------------------------------
+# Cache-only mode (task 2.2c): a miss raises, the wrapped client is never called
+# ---------------------------------------------------------------------------
+
+
+def test_solo_cache_un_acierto_responde_sin_llamar_al_cliente(tmp_path):
+    cache_dir = tmp_path / "cache"
+    _pedir(lb.ClienteConCache(_ClienteFalso(), lb.CacheModelo(cache_dir)))
+    antes = {p: p.read_bytes() for p in _archivos_de_cache(cache_dir)}
+    interno = _ClienteFalso()
+    cache = lb.CacheModelo(cache_dir)
+
+    respuesta = _pedir(lb.ClienteConCache(interno, cache, solo_cache=True))
+
+    assert respuesta.text == RESPUESTA_OK
+    assert "STOP" in str(respuesta.candidates[0].finish_reason)
+    assert interno.llamadas == []
+    assert (cache.hits, cache.misses) == (1, 0)
+    assert {p: p.read_bytes() for p in _archivos_de_cache(cache_dir)} == antes
+
+
+def test_solo_cache_un_fallo_levanta_sin_cache_y_no_llama_ni_escribe(tmp_path):
+    interno = _ClienteFalso()
+    cache = lb.CacheModelo(tmp_path / "cache")
+    cliente = lb.ClienteConCache(interno, cache, solo_cache=True)
+
+    with pytest.raises(lb.SinCacheError, match="cache_modelo|caché"):
+        _pedir(cliente)
+    # A call shape the cache does not key is not passed through either.
+    with pytest.raises(lb.SinCacheError):
+        cliente.models.generate_content(model="m", contents="x", config=None, otro=1)
+
+    assert interno.llamadas == []
+    assert (cache.hits, cache.misses) == (0, 1)
+    assert _archivos_de_cache(tmp_path / "cache") == []
+
+
+def test_un_fallo_de_solo_cache_no_se_reintenta_como_limite_de_cuota():
+    """The agent's model calls retry errors; a cache miss must read as a generic error (short
+    retries), never as quota or rate limit (40 s backoffs)."""
+    from services.extraccion.gemini_errors import GeminiAPIError, _classify_gemini_error
+
+    assert _classify_gemini_error(lb.SinCacheError("x" * 64))[0] is GeminiAPIError
+    assert _classify_gemini_error(lb.SinCacheError(lb.SinCacheError.__doc__ or ""))[0] is GeminiAPIError
+
+
+def test_instalar_cache_solo_cache_nunca_pide_el_cliente_de_produccion(monkeypatch, tmp_path):
+    cache_dir = tmp_path / "cache"
+    _pedir(lb.ClienteConCache(_ClienteFalso(), lb.CacheModelo(cache_dir)),
+           model=extractor.MODELO_PRINCIPAL, contents="bloque guardado")
+    produccion = lambda: pytest.fail("en solo caché no se pide un cliente de producción")  # noqa: E731
+    monkeypatch.setattr(extractor, "get_next_client", produccion)
+    monkeypatch.setattr(analizador, "get_next_client", produccion)
+    cache = lb.CacheModelo(cache_dir)
+
+    with lb.instalar_cache(cache, solo_cache=True):
+        acierto = _pedir(extractor.get_next_client(), model=extractor.MODELO_PRINCIPAL, contents="bloque guardado")
+        with pytest.raises(lb.SinCacheError):
+            _pedir(analizador.get_next_client(), model=analizador.MODELO_PRINCIPAL, contents="analisis nuevo")
+
+    assert acierto.text == RESPUESTA_OK
+    assert (cache.hits, cache.misses) == (1, 1)
+    assert extractor.get_next_client is produccion
+    assert analizador.get_next_client is produccion
+
+
+def test_instalar_cache_por_defecto_sigue_leyendo_y_escribiendo(monkeypatch, tmp_path):
+    """The existing read+write mode is unchanged: a miss asks the wrapped client and keeps the answer."""
+    interno = _con_modelo_falso(monkeypatch)
+    cache = lb.CacheModelo(tmp_path / "cache")
+
+    with lb.instalar_cache(cache):
+        _pedir(extractor.get_next_client(), contents="nuevo")
+        _pedir(extractor.get_next_client(), contents="nuevo")
+
+    assert [ll["contents"] for ll in interno.llamadas] == ["nuevo"]
+    assert (cache.hits, cache.misses) == (1, 1)
+    assert len(_archivos_de_cache(tmp_path / "cache")) == 1
+
+
+def test_nombre_en_pipeline_corta_solo_los_nombres_largos():
+    assert lb.nombre_en_pipeline(Path("c.pdf")) == "c.pdf"
+    assert lb.nombre_en_pipeline(Path("L" * 100 + ".xlsx")) == "L" * lb.MAX_STEM + ".xlsx"
