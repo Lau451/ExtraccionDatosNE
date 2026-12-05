@@ -10,13 +10,24 @@ Rules:
   a regex). patron_renglon may also be a description ("Renglón N"); when it does not compile
   or matches no row of the document, the cut falls back to item-number-like cells
   (_RE_NUMERO_ITEM, same idea as robot_comparativas._RE_NUMERO_RENGLON). The renglon cell of
-  a table is its leftmost column where some row matches, so a quantity or price further right
-  never opens a renglon. A number that repeats in a column is not a renglon (task 1.33g, the
-  Embalaje "12" / "1" of Bionexo's offer sub-tables): a column, other than a table's first one
-  (which cuts as before 1.33g, user decision), where a table repeats a matching
+  a table is the column its titles label as the renglon one when some row matches there: a
+  cell of the table's header, of the active header with the same column count, or of a row that
+  looks like column titles (a sheet's titles are a data row), equal to "R", "Renglón", "Item",
+  "Nº" or "N°" (case, accents, spacing and a trailing "." or ":" ignored) or to the profile's
+  renglon column (the quoted text of columnas["renglon"], "Encabezado 'R'"), the profile's label
+  first, leftmost first. Otherwise it is the leftmost column where some row matches, so a
+  quantity or price further right never opens a renglon, skipping (S1 of
+  odd/tasks/comparativas-parser-columna-co3.md, COMP 93-458 and 066-2026 MED) a column where some
+  cell holds several space-separated numbers (pdfplumber merging a page's Excel row numbers, "3 4
+  5 6 7 8 9 10") and a column that is the next column's numbering plus the same positive
+  constant in every row where both match, two or more (a sheet's row numbers next to R). A
+  number that repeats in a column is not a renglon (task 1.33g, the
+  Embalaje "12" / "1" of Bionexo's offer sub-tables): a column where a table repeats a matching
   value, other than in consecutive rows (provider rows repeating their renglon's number), is
   never the renglon cell of any table of the document with the same header (a one-row sub-table
-  with "12" does not count either); a table where no column qualifies opens no renglones. A table
+  with "12" does not count either); a table where no column qualifies opens no renglones. A
+  table's first column is excluded that way only when another column of the table qualifies
+  (else it cuts as before 1.33g, user decision). A table
   without a header, or with a data row in its place, is checked on its own (no shared header).
   Each table is checked on its own, so numbering restarting by section still opens renglones,
   and inside one table numbering that restarts in order ("1, 2, SECCION B, 1, 2": purely numeric,
@@ -79,6 +90,7 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
@@ -110,6 +122,9 @@ _RE_NUMERO_ITEM = re.compile(
     re.IGNORECASE,
 )
 _SEPARADOR = re.compile(r"^:?-+:?$")
+_VARIOS_NUMEROS = re.compile(r"^\d+(?:\s+\d+)+$")
+_COMILLAS = re.compile(r"['\"‘’“”]([^'\"‘’“”]+)['\"‘’“”]")
+_PREFIJO_COLUMNA = re.compile(r"^(?:la\s+)?(?:columna|encabezado)\s+(?:de\s+)?", re.IGNORECASE)
 _MONTO = re.compile(r"^\$?\s*-?\d[\d.,\s]*$")
 
 _Encabezado = tuple[str, str]   # header row and separator, as written
@@ -238,7 +253,7 @@ def _sin_encabezado_falso(
     como_dato = _Tabla(None, [fila, *tabla.filas])
     if _parece_dato(celdas, activo):
         return como_dato
-    if not en_texto and _corte(inicio, celdas, _columna_de_renglon(inicio, como_dato, descartadas)):
+    if not en_texto and _corte(inicio, celdas, _columna_de_renglon(inicio, como_dato, descartadas, activo)):
         return como_dato
     return tabla
 
@@ -251,10 +266,15 @@ class _Inicio:
     """How a renglon starts: called with a cell or line, the renglon's key when it starts there.
     buscar also finds a labeled start inside a one-cell row (see the module rules)."""
 
-    def __init__(self, regex: re.Pattern, *, etiquetado: bool = False, por_grupo: bool = False) -> None:
+    def __init__(
+        self, regex: re.Pattern, *, etiquetado: bool = False, por_grupo: bool = False,
+        titulos: tuple[frozenset[str], ...] = (),
+    ) -> None:
         self._regex = regex
         self._etiquetado = etiquetado
         self._por_grupo = por_grupo
+        # Labels of the renglon column, by priority (the profile's first): _columna_de_renglon.
+        self.titulos = titulos
 
     def _clave(self, coincidencia: re.Match) -> Optional[str]:
         if self._por_grupo and self._regex.groups and coincidencia.group(1):
@@ -303,16 +323,81 @@ def _inicio_en_linea(inicio: _Inicio, linea: str) -> Optional[str]:
     return inicio(limpia) if limpia else None
 
 
+# Labels of a renglon column in a table's titles (module rules), normalized by _titulo.
+_TITULOS_RENGLON = frozenset({"r", "renglon", "item", "no", "n°"})
+
+
+def _titulo(celda: str) -> str:
+    """A title cell compared as a label: no case, accents or extra spacing, no trailing '.'/':'
+    ("Nº" is "no", "R." is "r")."""
+    sin_acentos = "".join(c for c in unicodedata.normalize("NFKD", celda) if not unicodedata.combining(c))
+    return " ".join(sin_acentos.lower().split()).rstrip(".: ")
+
+
+def _titulos_de_perfil(perfil: PerfilEstructura) -> tuple[frozenset[str], ...]:
+    """(labels of the profile's renglon column, the fixed labels): the quoted text of
+    columnas["renglon"], else the entry without a leading "columna"/"encabezado"."""
+    entrada = (perfil.columnas or {}).get("renglon") or ""
+    propias = _COMILLAS.findall(entrada) or [_PREFIJO_COLUMNA.sub("", entrada)]
+    return frozenset(t for t in (_titulo(p) for p in propias) if t), _TITULOS_RENGLON
+
+
+def _parece_titulos(celdas: list[str]) -> bool:
+    """Two or more filled cells, fewer than half with digits (a row of column titles)."""
+    llenas = [c for c in celdas if c]
+    return len(llenas) >= 2 and sum(1 for c in llenas if any(ch.isdigit() for ch in c)) * 2 < len(llenas)
+
+
+def _columnas_tituladas(
+    inicio: _Inicio, filas: list[list[str]], tabla: _Tabla, activo: Optional[_Encabezado]
+) -> list[int]:
+    """Columns its titles label as the renglon one, by label priority and then leftmost."""
+    ancho = max((len(c) for c in filas), default=0)
+    titulos = [f for f in filas if _parece_titulos(f)]
+    for encabezado in (tabla.encabezado, activo if tabla.encabezado is None else None):
+        if encabezado is not None and len(_celdas(encabezado[0])) == ancho:
+            titulos.append(_celdas(encabezado[0]))
+    columnas: list[int] = []
+    for etiquetas in inicio.titulos:
+        columnas.extend(sorted({
+            i for fila in titulos for i, c in enumerate(fila) if i not in columnas and _titulo(c) in etiquetas
+        }))
+    return columnas
+
+
+def _numeracion_corrida(inicio: _Inicio, filas: list[list[str]], columna: int) -> bool:
+    """The column is the next column's numbering plus the same positive constant, in two or more
+    rows where both match (a sheet's row numbers next to the renglon column)."""
+    diferencias = []
+    for celdas in filas:
+        propio, siguiente = _corte(inicio, celdas, columna), _corte(inicio, celdas, columna + 1)
+        if propio and siguiente and propio[1].isdecimal() and siguiente[1].isdecimal():
+            diferencias.append(int(propio[1]) - int(siguiente[1]))
+    return len(diferencias) >= 2 and len(set(diferencias)) == 1 and diferencias[0] > 0
+
+
 def _columna_de_renglon(
-    inicio: _Inicio, tabla: _Tabla, descartadas: frozenset[int] = frozenset()
+    inicio: _Inicio, tabla: _Tabla, descartadas: frozenset[int] = frozenset(),
+    activo: Optional[_Encabezado] = None,
 ) -> Optional[int]:
-    """Leftmost column, outside descartadas, where some row of the table matches."""
+    """The table's renglon column (module rules): the one its titles label, else the leftmost
+    where some row matches, skipping merged row numbers, shifted numbering and descartadas (the
+    first column only when another column qualifies)."""
     filas = [_celdas(f) for f in tabla.filas]
     ancho = max((len(c) for c in filas), default=0)
-    for columna in range(ancho):
-        if columna not in descartadas and any(_corte(inicio, c, columna) for c in filas):
+    con_inicio = [c for c in range(ancho) if any(_corte(inicio, f, c) for f in filas)]
+    for columna in _columnas_tituladas(inicio, filas, tabla, activo):
+        if columna in con_inicio:
             return columna
-    return None
+    candidatas = [
+        c for c in con_inicio
+        if not any(c < len(f) and _VARIOS_NUMEROS.match(f[c]) for f in filas)
+        and not _numeracion_corrida(inicio, filas, c)
+    ]
+    libres = [c for c in candidatas if c not in descartadas]
+    if libres:
+        return libres[0]
+    return 0 if 0 in candidatas else None
 
 
 def _grupo_y_filas(tabla: _Tabla) -> tuple[Optional[tuple[str, ...]], list[list[str]]]:
@@ -360,8 +445,9 @@ def _repite(inicio: _Inicio, filas: list[list[str]], columna: int) -> bool:
 def _columnas_repetidas(inicio: _Inicio, segmentos: list[str | _Tabla]) -> dict[int, frozenset[int]]:
     """id of each table -> its columns that cannot be the renglon cell: a table with the same
     header repeats a matching value there (_repite). A table without a header is its own group.
-    The first column is never excluded (it cuts as before 1.33g: numbering restarting on a later
-    page, or a summary with the same header, must not erase the main table's renglones)."""
+    The first column is excluded only while another column qualifies (_columna_de_renglon): else
+    it cuts as before 1.33g (numbering restarting on a later page, or a summary with the same
+    header, must not erase the main table's renglones)."""
     tablas = [s for s in segmentos if isinstance(s, _Tabla)]
     por_grupo: dict[object, set[int]] = {}
     grupos: list[object] = []
@@ -371,7 +457,7 @@ def _columnas_repetidas(inicio: _Inicio, segmentos: list[str | _Tabla]) -> dict[
         grupos.append(clave_grupo)
         repetidas = por_grupo.setdefault(clave_grupo, set())
         ancho = max((len(c) for c in filas), default=0)
-        repetidas.update(c for c in range(1, ancho) if _repite(inicio, filas, c))
+        repetidas.update(c for c in range(ancho) if _repite(inicio, filas, c))
     return {id(t): frozenset(por_grupo[g]) for t, g in zip(tablas, grupos)}
 
 
@@ -385,7 +471,9 @@ def _hay_inicios(inicio: _Inicio, segmentos: list[str | _Tabla], en_texto: bool)
     )
 
 
-def _elegir_inicio(patron: str, segmentos: list[str | _Tabla]) -> tuple[_Inicio, bool]:
+def _elegir_inicio(
+    patron: str, segmentos: list[str | _Tabla], titulos: tuple[frozenset[str], ...] = ()
+) -> tuple[_Inicio, bool]:
     """(how a renglon starts, whether text lines are the renglones)."""
     candidatos: list[_Inicio] = []
     try:
@@ -393,8 +481,8 @@ def _elegir_inicio(patron: str, segmentos: list[str | _Tabla]) -> tuple[_Inicio,
     except re.error:
         pass
     else:
-        candidatos.append(_Inicio(regex, etiquetado=_es_etiquetado(patron), por_grupo=True))
-    candidatos.append(_Inicio(_RE_NUMERO_ITEM))
+        candidatos.append(_Inicio(regex, etiquetado=_es_etiquetado(patron), por_grupo=True, titulos=titulos))
+    candidatos.append(_Inicio(_RE_NUMERO_ITEM, titulos=titulos))
     for en_texto in (False, True):
         for inicio in candidatos:
             if _hay_inicios(inicio, segmentos, en_texto):
@@ -410,7 +498,7 @@ def _elegir_inicio(patron: str, segmentos: list[str | _Tabla]) -> tuple[_Inicio,
 def _recorrer(fragmentos: list[Fragmento], perfil: PerfilEstructura) -> list[_Seccion]:
     por_fragmento = [(f, _segmentos(f.texto, f.hoja is not None)) for f in fragmentos]
     todos = [s for _, segs in por_fragmento for s in segs]
-    inicio, en_texto = _elegir_inicio(perfil.patron_renglon, todos)
+    inicio, en_texto = _elegir_inicio(perfil.patron_renglon, todos, _titulos_de_perfil(perfil))
     repetidas = {} if en_texto else _columnas_repetidas(inicio, todos)
 
     secciones: list[_Seccion] = []
@@ -451,7 +539,7 @@ def _recorrer(fragmentos: list[Fragmento], perfil: PerfilEstructura) -> list[_Se
                 continue
             descartadas = repetidas.get(id(segmento), frozenset())
             segmento = _sin_encabezado_falso(segmento, inicio, en_texto, encabezado, descartadas)
-            columna = None if en_texto else _columna_de_renglon(inicio, segmento, descartadas)
+            columna = None if en_texto else _columna_de_renglon(inicio, segmento, descartadas, encabezado)
             if segmento.encabezado is not None and not _repite_encabezado(segmento.encabezado, encabezado):
                 if columna is not None:
                     encabezado = segmento.encabezado

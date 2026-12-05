@@ -243,3 +243,132 @@ def test_repeated_numbers_in_the_first_column_cut_as_before():
     bloques = cortar_en_bloques([_pagina(1, tabla)], _perfil(), max_ofertas_por_bloque=1)
 
     assert _renglones(bloques) == [("1", "1"), ("2", "2"), ("1", "1")]
+
+
+# ---------------------------------------------------------------------------
+# A leftmost column that is not the renglon column (S1 of odd/tasks/comparativas-parser-columna-co3.md:
+# COMP 93-458-011 JUNIO 2 Y N.D. URG, COMPARATIVA 066-2026 MED)
+# ---------------------------------------------------------------------------
+
+TITULOS = ["", "R", "CANT", "DETALLE", "ALFA"]
+
+
+def _hoja(*filas: list[str], hoja: str = "Comparativa") -> Fragmento:
+    """A sheet as the parser writes it since task 1.30: a blank header over the sheet's rows."""
+    return Fragmento(paginas=None, hoja=hoja, texto=_tabla([""] * len(filas[0]), *filas))
+
+
+def _claves(bloques) -> list[str]:
+    return [clave for b in bloques for clave in b.renglones]
+
+
+def _primera_fila(bloque) -> list[str]:
+    """Cells of the block's first row that opens a renglon (after a sheet's preamble)."""
+    for linea in bloque.texto.splitlines():
+        celdas = [c.strip() for c in linea.strip()[1:-1].split("|")]
+        if len(celdas) > 1 and celdas[1] == bloque.renglon_desde:
+            return celdas
+    raise AssertionError(f"no row opens {bloque.renglon_desde!r} in {bloque.texto!r}")
+
+
+def _paginas_93_458(con_titulos: bool = True) -> list[Fragmento]:
+    """Excel row numbers merged per page in the leftmost column ("3 4 5 6 7 8 9 10" on the first
+    row of a page, then a lone "16", "21"), the real renglon in column R."""
+    titulo = ["", "", "", "COTIZACION", ""]
+    filas1 = [
+        *([TITULOS] if con_titulos else []),
+        ["3 4 5 6 7 8 9 10", "1", "750", "AMITRIPTILINA 25 MG", "$ 61,000"],
+        ["", "2", "500", "AMLODIPINA 5 MG", "$ 47,000"],
+        ["", "3", "30", "ATENOLOL 25 MG", "$ 143,000"],
+    ]
+    filas2 = [
+        *([TITULOS] if con_titulos else []),
+        ["16", "14", "90", "CLOMIPRAMINA 75 MG", ""],
+        ["17 18 19 20", "15", "0", "CLORPROMAZINA 25 MG", "76*"],
+        ["", "16", "0", "CLOTIAPINA 40 MG", "$ 2.385,000"],
+        ["21", "17", "50", "DOMPERIDONA 10 MG", "$ 4.120,000"],
+    ]
+    return [_pagina(1, _tabla(titulo, *filas1)), _pagina(2, "\n".join(_fila(*f) for f in filas2))]
+
+
+def test_excel_row_numbers_merged_per_page_never_open_renglones():
+    bloques = cortar_en_bloques(_paginas_93_458(), _perfil("proveedores_en_columnas"), max_ofertas_por_bloque=1)
+
+    assert _claves(bloques) == ["1", "2", "3", "14", "15", "16", "17"]
+    detalles = {b.renglon_desde: _primera_fila(b)[3] for b in bloques}
+    assert detalles == {
+        "1": "AMITRIPTILINA 25 MG", "2": "AMLODIPINA 5 MG", "3": "ATENOLOL 25 MG", "14": "CLOMIPRAMINA 75 MG",
+        "15": "CLORPROMAZINA 25 MG", "16": "CLOTIAPINA 40 MG", "17": "DOMPERIDONA 10 MG",
+    }
+    textos = {b.renglon_desde: b.texto for b in bloques}
+    assert "CLOMIPRAMINA" not in textos["3"] and "DOMPERIDONA" not in textos["16"]
+
+
+def test_cells_with_several_numbers_skip_the_column_without_a_titles_row():
+    bloques = cortar_en_bloques(_paginas_93_458(con_titulos=False), _perfil("proveedores_en_columnas"),
+                                max_ofertas_por_bloque=1)
+
+    assert _claves(bloques) == ["1", "2", "3", "14", "15", "16", "17"]
+    assert _primera_fila(bloques[-1])[3] == "DOMPERIDONA 10 MG"
+
+
+def _filas_066(con_titulos: bool = True) -> list[list[str]]:
+    """Sheet row numbers 3..8 in the leftmost column next to the real R column 1..6, brand second
+    lines in between."""
+    filas = [["", "", "", "CD N: 066-2026", ""], *([TITULOS] if con_titulos else [])]
+    for renglon in range(1, 7):
+        filas.append([str(renglon + 2), str(renglon), "60", f"PRODUCTO {renglon}", f"{renglon}00"])
+        filas.append(["", "", "", "", f"/MARCA {renglon}"])
+    return filas
+
+
+def test_sheet_row_numbers_next_to_the_r_column_never_open_renglones():
+    bloques = cortar_en_bloques([_hoja(*_filas_066())], _perfil("proveedores_en_columnas"), max_ofertas_por_bloque=1)
+
+    assert _claves(bloques) == ["1", "2", "3", "4", "5", "6"]
+    for bloque in bloques:
+        assert _primera_fila(bloque)[3] == f"PRODUCTO {bloque.renglon_desde}"
+        assert f"/MARCA {bloque.renglon_desde}" in bloque.texto
+
+
+def test_numbering_shifted_by_a_constant_skips_the_column_without_a_titles_row():
+    bloques = cortar_en_bloques([_hoja(*_filas_066(con_titulos=False))], _perfil("proveedores_en_columnas"),
+                                max_ofertas_por_bloque=1)
+
+    assert _claves(bloques) == ["1", "2", "3", "4", "5", "6"]
+    assert _primera_fila(bloques[2])[3] == "PRODUCTO 3"
+
+
+def test_a_leftmost_column_of_zeros_never_opens_renglones():
+    tabla = _tabla(["", "Renglon", "Descripcion", "ALFA"], ["0", "1", "Gasa", "10,00"], ["0", "2", "Venda", "5,00"],
+                   ["0", "3", "Algodon", "3,00"])
+    bloques = cortar_en_bloques([_pagina(1, tabla)], _perfil("proveedores_en_columnas"), max_ofertas_por_bloque=1)
+
+    assert _claves(bloques) == ["1", "2", "3"]
+    assert [_primera_fila(b)[2] for b in bloques] == ["Gasa", "Venda", "Algodon"]
+
+
+def test_a_leftmost_product_code_column_never_opens_renglones():
+    tabla = _tabla(["Codigo", "N°", "Descripcion", "ALFA"], ["206001", "1", "Gasa", "10,00"],
+                   ["206003", "2", "Venda", "5,00"], ["99001", "3", "Algodon", "3,00"])
+    bloques = cortar_en_bloques([_pagina(1, tabla)], _perfil("proveedores_en_columnas"), max_ofertas_por_bloque=1)
+
+    assert _claves(bloques) == ["1", "2", "3"]
+    assert [_primera_fila(b)[2] for b in bloques] == ["Gasa", "Venda", "Algodon"]
+
+
+def test_the_profile_renglon_column_label_names_the_column():
+    perfil = _perfil("proveedores_en_columnas").model_copy(update={"columnas": {"renglon": "Encabezado 'Ref' en fila 3"}})
+    tabla = _tabla(["Codigo", "Ref", "Descripcion", "ALFA"], ["5001", "1", "Gasa", "10,00"],
+                   ["5002", "2", "Venda", "5,00"])
+    bloques = cortar_en_bloques([_pagina(1, tabla)], perfil, max_ofertas_por_bloque=1)
+
+    assert _claves(bloques) == ["1", "2"]
+
+
+def test_a_repeated_first_column_gives_way_to_a_column_that_qualifies():
+    tabla = _tabla(["Grupo", "Descripcion", "Orden", "ALFA"], ["1", "Gasa", "7", "10,00"], ["2", "Venda", "8", "5,00"],
+                   ["1", "Algodon", "9", "3,00"])
+    bloques = cortar_en_bloques([_pagina(1, tabla)], _perfil("proveedores_en_columnas"), max_ofertas_por_bloque=1)
+
+    assert _claves(bloques) == ["7", "8", "9"]
