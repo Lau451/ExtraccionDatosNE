@@ -80,7 +80,7 @@ def test_criteria_and_typo_map_are_versioned_for_the_trace():
         k: v for k, v in CRITERIOS_OFERTA_V4.items() if k != "CO-3"}
     assert CRITERIOS_OFERTA_V5["CO-3"] != CRITERIOS_OFERTA_V4["CO-3"]
     assert CRITERIOS_OFERTA_VERSION == "CRITERIOS_OFERTA_V5"
-    assert MARCAS_TIPEO_VERSION == "MARCAS_TIPEO_V1"
+    assert MARCAS_TIPEO_VERSION == "MARCAS_TIPEO_V2"
     assert Traza(prompt_base="PROMPT_BASE_V1", criterios=CRITERIOS_OFERTA_VERSION).criterios == "CRITERIOS_OFERTA_V5"
 
 
@@ -151,6 +151,13 @@ def test_co3_two_prices_with_the_same_brand_keep_the_first():
 def test_co3_two_prices_with_one_brand_and_sin_marca_keep_the_first():
     assert _co3([_o(precio="10", marca="ELEA"), _o(precio="9", marca="")]) == [
         ("ELEA", "10.00", True, None), (SIN_MARCA, "9.00", False, "alt")]
+
+
+def test_co3_ui_is_no_brand_so_the_first_price_is_kept():
+    # ANAULA r108 DROGUERIA MONUMENTO: "UI" (international units) is no brand (user, 2026-12-04).
+    assert normalizar_marca("UI") == SIN_MARCA
+    assert _co3([_o(precio="1414980", marca="BIOFACTOR PM48140"), _o(precio="1300000", marca="UI")]) == [
+        ("BIOFACTOR PM48140", "1414980.00", True, None), (SIN_MARCA, "1300000.00", False, "alt")]
 
 
 def test_co3_without_a_brand_column_two_prices_keep_the_first():

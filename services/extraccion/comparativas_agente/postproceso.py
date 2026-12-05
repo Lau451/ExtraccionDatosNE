@@ -64,7 +64,7 @@ from .modelos import (
 )
 
 CRITERIOS_OFERTA_VERSION = "CRITERIOS_OFERTA_V5"
-MARCAS_TIPEO_VERSION = "MARCAS_TIPEO_V1"
+MARCAS_TIPEO_VERSION = "MARCAS_TIPEO_V2"
 
 CRITERIOS_OFERTA_V1 = {
     "CO-1": "Celda sin precio, con precio 0 o 'no cotiza': no es oferta",

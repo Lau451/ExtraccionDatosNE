@@ -1,7 +1,7 @@
 {
-  "version": "MARCAS_TIPEO_V1",
+  "version": "MARCAS_TIPEO_V2",
   "fuente": "Reglas con las que se corrigieron las marcas de los esperados del set de referencia (tareas 0.1c y 0.1b): el mapa global de la pasada de marcas de 0.1c y los mapas de tipeos de los borradores por documento. Solo nombres de marca o laboratorio; sin precios, proveedores ni clientes.",
-  "sin_marca": ["SIN MARCA", "S/M", ".", "-", "GENERICO", "N.R.", "ND"],
+  "sin_marca": ["SIN MARCA", "S/M", ".", "-", "GENERICO", "N.R.", "ND", "UI"],
   "una_marca": ["V-CARE", "AYEP/FAVE", "ACCU-CHEK", "NUTRICIA-BAGO"],
   "tipeos": {
     "EUORMIX": "EUROMIX", "EEUROMIX": "EUROMIX", "EURMIX": "EUROMIX", "EURONIX": "EUROMIX",
