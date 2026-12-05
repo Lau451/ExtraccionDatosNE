@@ -1499,6 +1499,12 @@
         la medición, pero en producción es una llamada pagada. 066-2026 MED reprocesa su hoja resumen
         (107 errores de cobertura) aunque la medición la ignore.
 - [ ] 2.4 Migración: `processing_sessions.formato_documento_id` y `processing_sessions.traza`.
+      - `supabase/migrations/0049_processing_sessions_traza.sql` (+ `.down.sql`, guard
+        `tests/extraccion/test_migracion_0049_traza.py`): las dos columnas NULL, sin FK (formatos_documento
+        es de la etapa 3). Usuario 2026-12-05: la traza va en processing_sessions como dice el design.
+        Estado de la BD antes de aplicar (solo lectura): pg_cron no está instalado (el TTL de 0003 nunca
+        corrió); schema_migrations registra hasta 0034 (0035-0048 aplicadas a mano); formato_usado_id
+        existe en la BD sin migración en el repo. Falta aplicarla en Supabase.
 - [ ] 2.5 Test + cambio: persistir la traza por sesión.
 - [ ] 2.6 Test + cambio en `presupuestacion/extraccion`: `GET /extracciones/{id}/filas` devuelve
       advertencias por renglón.
