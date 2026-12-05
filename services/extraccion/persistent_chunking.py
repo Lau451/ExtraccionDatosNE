@@ -206,7 +206,9 @@ async def cerrar_sesion(
         error_msg:  Mensaje de error opcional (solo si status != "completed").
         traza:      Traza del agente de comparativas (el mismo dict que el JSON de
                     resultado guarda bajo "traza"); va en el mismo UPDATE, a la columna
-                    processing_sessions.traza, solo si no es None (tarea 2.5).
+                    processing_sessions.traza, solo si no es None (tarea 2.5). Si ese
+                    UPDATE falla, se reintenta una vez sin la traza: perder la traza se
+                    acepta, que la sesión quede abierta no (review de 2.5, R3-001/R4-001).
     """
     client = get_client()
     if client is None:
@@ -221,15 +223,27 @@ async def cerrar_sesion(
     if traza is not None:
         payload["traza"] = traza
 
-    try:
-        await asyncio.to_thread(
-            lambda: (
-                client.table("processing_sessions")
-                .update(payload)
-                .eq("id", str(session_id))
-                .execute()
-            )
+    def _actualizar(datos: dict):
+        return (
+            client.table("processing_sessions")
+            .update(datos)
+            .eq("id", str(session_id))
+            .execute()
         )
+
+    try:
+        try:
+            await asyncio.to_thread(_actualizar, payload)
+        except Exception as exc:
+            if "traza" not in payload:
+                raise
+            logger.warning(
+                "cerrar_sesion: el UPDATE con traza falló para session_id=%s, se cierra "
+                "sin la traza — %s", session_id, exc,
+            )
+            await asyncio.to_thread(
+                _actualizar, {k: v for k, v in payload.items() if k != "traza"}
+            )
         logger.info(
             "Sesion cerrada — session_id=%s status=%s", session_id, status
         )

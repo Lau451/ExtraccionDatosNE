@@ -391,12 +391,52 @@ class TestCerrarSesionTraza:
         payload = tablas["processing_sessions"].update.call_args[0][0]
         assert payload == {"status": "failed", "completed_at": mocker.ANY, "error_msg": "x"}
 
-    @pytest.mark.asyncio
-    async def test_un_error_del_update_con_traza_no_se_propaga(self, mock_supabase_client):
-        _mock, _, tablas = mock_supabase_client
-        tablas["processing_sessions"] = MagicMock()
-        tablas["processing_sessions"].update.return_value.eq.return_value.execute.side_effect = RuntimeError("boom")
+    @staticmethod
+    def _cliente(mocker, *resultados):
+        """A client whose processing_sessions UPDATE runs execute() with these side effects in order."""
+        cliente = MagicMock()
+        tabla = cliente.table.return_value
+        tabla.update.return_value.eq.return_value.execute.side_effect = list(resultados)
+        mocker.patch("services.extraccion.persistent_chunking.get_client", return_value=cliente)
+        return cliente, tabla
 
-        await persistent_chunking.cerrar_sesion(
-            session_id=self._SESSION_ID, status="completed", traza={"capas": [1]},
-        )
+    @pytest.mark.asyncio
+    async def test_si_el_update_con_traza_falla_cierra_igual_sin_la_traza(self, mocker, caplog):
+        # Review R3-001/R4-001: a rejected traza must never leave the session open.
+        cliente, tabla = self._cliente(mocker, RuntimeError("invalid input syntax for type json"), MagicMock())
+
+        with caplog.at_level("WARNING"):
+            await persistent_chunking.cerrar_sesion(
+                session_id=self._SESSION_ID, status="partial", error_msg="x", traza={"capas": [1]},
+            )
+
+        cliente.table.assert_called_with("processing_sessions")
+        assert tabla.update.call_count == 2
+        primero, segundo = (c.args[0] for c in tabla.update.call_args_list)
+        assert primero == {"status": "partial", "completed_at": mocker.ANY, "error_msg": "x", "traza": {"capas": [1]}}
+        assert segundo == {"status": "partial", "completed_at": primero["completed_at"], "error_msg": "x"}
+        assert tabla.update.return_value.eq.return_value.execute.call_count == 2
+        assert "sin la traza" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_si_tambien_falla_el_cierre_sin_traza_no_se_propaga(self, mocker, caplog):
+        _cliente, tabla = self._cliente(mocker, RuntimeError("boom"), RuntimeError("boom 2"))
+
+        with caplog.at_level("WARNING"):
+            await persistent_chunking.cerrar_sesion(
+                session_id=self._SESSION_ID, status="completed", traza={"capas": [1]},
+            )
+
+        assert tabla.update.return_value.eq.return_value.execute.call_count == 2
+        assert "error al cerrar" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_sin_traza_un_error_no_reintenta(self, mocker, caplog):
+        # Previous behavior: one attempt, the error is logged and swallowed.
+        _cliente, tabla = self._cliente(mocker, RuntimeError("boom"))
+
+        with caplog.at_level("WARNING"):
+            await persistent_chunking.cerrar_sesion(session_id=self._SESSION_ID, status="failed", error_msg="x")
+
+        assert tabla.update.call_count == 1
+        assert "error al cerrar" in caplog.text
