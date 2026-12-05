@@ -35,6 +35,15 @@ def test_documents_both_columns():
     assert "COMMENT ON COLUMN processing_sessions.formato_documento_id IS" in sql
 
 
+def test_only_the_four_expected_statements():
+    sentencias = [s.strip() for s in _sentencias(MIGRACION).split(";") if s.strip()]
+    assert len(sentencias) == 4, sentencias
+    assert all(
+        s.startswith(("ALTER TABLE processing_sessions ADD COLUMN IF NOT EXISTS", "COMMENT ON COLUMN processing_sessions."))
+        for s in sentencias
+    )
+
+
 def test_down_drops_exactly_the_two_columns():
     down = _sentencias(DOWN)
     assert "ALTER TABLE processing_sessions DROP COLUMN IF EXISTS traza" in down
