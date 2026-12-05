@@ -431,6 +431,14 @@ class TestCerrarSesionTraza:
         assert "error al cerrar" in caplog.text
 
     @pytest.mark.asyncio
+    async def test_sin_cliente_con_traza_no_hace_nada(self, mocker):
+        get_client = mocker.patch("services.extraccion.persistent_chunking.get_client", return_value=None)
+
+        await persistent_chunking.cerrar_sesion(session_id=self._SESSION_ID, status="completed", traza={"a": 1})
+
+        get_client.assert_called_once_with()
+
+    @pytest.mark.asyncio
     async def test_sin_traza_un_error_no_reintenta(self, mocker, caplog):
         # Previous behavior: one attempt, the error is logged and swallowed.
         _cliente, tabla = self._cliente(mocker, RuntimeError("boom"))
