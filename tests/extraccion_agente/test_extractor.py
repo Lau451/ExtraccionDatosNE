@@ -946,3 +946,60 @@ def test_every_offer_carries_the_sheet_of_its_block_also_after_a_split(gemini):
     assert gemini.call_count == 4   # the sheet block truncated and was split in halves
     assert [(o.renglon, o.hoja) for o in resultado.ofertas] == [("1", "Hoja2"), ("2", "Hoja2"), ("3", None)]
     assert [o.hoja for r in resultado.resultados for o in r.ofertas] == ["Hoja2", "Hoja2", None]
+
+
+# --- Reprocess (task 2.3, odd/tasks/comparativas-2-3-reproceso.md S4, S5) ------------------------
+
+from services.extraccion.comparativas_agente.modelos import Problema  # noqa: E402
+from services.extraccion.comparativas_agente.prompt_builder import construir_prompt  # noqa: E402
+
+FALTA_2 = Problema(tipo="cobertura", severidad="error", bloque=1, renglon="2",
+                   detalle="Falta el renglón 2 del bloque 1 en el resultado")
+
+
+def test_without_problems_the_request_text_is_the_first_pass_prompt(gemini):
+    gemini.side_effect = lambda cliente, prompt, **kw: _por_renglon(prompt)
+    bloques = [_bloque(0, 1), _bloque(1, 2)]
+
+    resultado = ex.extraer_bloques(bloques, _perfil(), "Algo")
+
+    assert sorted(_prompts(gemini)) == sorted(construir_prompt(_perfil(), b, "Algo").texto for b in bloques)
+    assert [r.ronda for r in resultado.resultados] == [0, 0]
+
+
+def test_a_re_extraction_sends_each_blocks_problems_in_layer_6_and_sets_the_round(gemini):
+    gemini.side_effect = lambda cliente, prompt, **kw: _por_renglon(prompt)
+    bloque = _bloque(1, 2)
+
+    resultado = ex.extraer_bloques([bloque], _perfil(), None, problemas={1: [FALTA_2]}, ronda=1)
+
+    (prompt,) = _prompts(gemini)
+    assert prompt == construir_prompt(_perfil(), bloque, None, [FALTA_2]).texto
+    assert "- Previous attempt, cobertura (error), renglon 2: Falta el renglón 2" in prompt
+    assert resultado.capas == (1, 2, 6)
+    assert [(r.bloque, r.ronda) for r in resultado.resultados] == [(1, 1)]
+    assert [o.renglon for o in resultado.ofertas] == ["2"]
+
+
+def test_a_truncated_re_extraction_keeps_the_problems_in_both_halves(gemini):
+    def responder(cliente, prompt, **kwargs):
+        if len(_renglones_del_prompt(prompt)) > 1:
+            return _respuesta('{"renglones": [', finish_reason="FinishReason.MAX_TOKENS")
+        return _por_renglon(prompt)
+
+    gemini.side_effect = responder
+
+    ex.extraer_bloques([_bloque(1, 2, 3)], _perfil(), None, problemas={1: [FALTA_2]}, ronda=2)
+
+    assert len(_prompts(gemini)) == 3
+    assert all("Previous attempt, cobertura (error), renglon 2" in p for p in _prompts(gemini))
+
+
+def test_a_re_extracted_block_numbers_its_empty_renglones_from_its_document_position(gemini):
+    gemini.return_value = _respuesta({"renglones": [{"renglon": "", "ofertas": [_oferta(0, "4")]}]})
+
+    resultado = ex.extraer_bloques([_bloque(1, 2)], _perfil(), None, problemas={1: [FALTA_2]}, ronda=1,
+                                   posiciones={1: 3})
+
+    assert [o.renglon for o in resultado.ofertas] == ["4"]
+    assert [r.renglones for r in resultado.resultados] == [[""]]

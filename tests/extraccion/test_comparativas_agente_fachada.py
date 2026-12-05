@@ -244,6 +244,7 @@ _JSON_AGENTE = {
         "problemas": [{"tipo": "bloque_sin_extraer", "severidad": "error", "bloque": 1, "renglon": None,
                        "detalle": "No se pudo extraer (página 2): respuesta truncada"}],
         "rondas": {},
+        "reprocesos": [],  # task 2.3: per block and round, errors, problems and decision
         "columna_de_marca": True,
         "precios_perdidos": {},  # task 1.33a: pages whose prices the parser lost
         "adjudicaciones": [],  # task 1.31: rows of the sheet's adjudication block

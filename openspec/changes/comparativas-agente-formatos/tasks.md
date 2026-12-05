@@ -1481,8 +1481,9 @@
         renglones (Descartables 8.078.958, "falta el 1872 entre 148 y 1873"; IPre 49.202 con "2026"); (b) anclaje
         de la marca "sin marca" que devuelve el modelo; (c) proveedores anónimos "Proveedor N" en anclaje y
         fuera de lista (PEDIDO 2099); (d) precios con espacios internos ("3 .210,00", "5 99,00", Faltas Ocasa).
-- [ ] 2.3 Test + orquestador: reproceso solo de bloques con problemas, máximo 2 rondas, problema
+- [x] 2.3 Test + orquestador: reproceso solo de bloques con problemas, máximo 2 rondas, problema
       incluido en la capa 6.
+      - Hecho (detalle y medición en `odd/tasks/comparativas-2-3-reproceso.md`).
       - La segunda extracción reemplaza a la primera solo si baja la cantidad de errores sin agregar
         problemas nuevos; si no, queda la primera. La traza guarda las dos y la decisión.
       - El aviso de la capa 6 pide releer el bloque señalando el problema; nunca pide que los números

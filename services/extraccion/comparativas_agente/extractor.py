@@ -62,7 +62,7 @@ import re
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Optional, Sequence
+from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from google.genai import types
 
@@ -364,10 +364,13 @@ class _Lectura:
     precios_ilegibles: list[OfertaExtraida] = field(default_factory=list)
 
 
-def _extraer_partes(bloque: Bloque, perfil: PerfilEstructura, instrucciones: Optional[str]) -> _Lectura:
+def _extraer_partes(
+    bloque: Bloque, perfil: PerfilEstructura, instrucciones: Optional[str], problemas: Sequence[Problema] = (),
+) -> _Lectura:
     """Extract a block, splitting it in halves on truncation down to one renglon. A part that
-    still truncates or fails is a problem; its siblings are kept."""
-    prompt = construir_prompt(perfil, bloque, instrucciones)
+    still truncates or fails is a problem; its siblings are kept. problemas (a reprocess, task 2.3)
+    go to layer 6 of every part's prompt."""
+    prompt = construir_prompt(perfil, bloque, instrucciones, problemas)
     try:
         texto = _llamar_gemini(prompt.texto, abierto=proveedor_abierto(perfil))
         renglones, ilegibles = _renglones_de(texto, perfil, bloque.indice)
@@ -383,7 +386,7 @@ def _extraer_partes(bloque: Bloque, perfil: PerfilEstructura, instrucciones: Opt
             logger.warning("Bloque %d (%s) truncado y sin dividir: parte sin extraer", bloque.indice, _rango(bloque))
             return _Lectura([], [_sin_extraer(bloque, f"respuesta truncada: {exc}", parte=True)], prompt.capas, 0)
         logger.info("Bloque %d (%s) truncado: dividiendo en 2", bloque.indice, _rango(bloque))
-        primera, segunda = (_extraer_partes(m, perfil, instrucciones) for m in mitades)
+        primera, segunda = (_extraer_partes(m, perfil, instrucciones, problemas) for m in mitades)
         return _Lectura(
             primera.renglones + segunda.renglones,
             primera.problemas + segunda.problemas,
@@ -396,10 +399,12 @@ def _extraer_partes(bloque: Bloque, perfil: PerfilEstructura, instrucciones: Opt
         return _Lectura([], [_sin_extraer(bloque, str(exc), parte=True)], prompt.capas, 0)
 
 
-def _extraer_bloque(bloque: Bloque, perfil: PerfilEstructura, instrucciones: Optional[str]) -> _Lectura:
+def _extraer_bloque(
+    bloque: Bloque, perfil: PerfilEstructura, instrucciones: Optional[str], problemas: Sequence[Problema] = (),
+) -> _Lectura:
     if bloque.proveedores is not None:   # the sheet's own names (task 1.32): prompt and "p" agree
         perfil = perfil.model_copy(update={"proveedores": bloque.proveedores})
-    lectura = _extraer_partes(bloque, perfil, instrucciones)
+    lectura = _extraer_partes(bloque, perfil, instrucciones, problemas)
     if lectura.partes_ok == 0:
         motivos = [p.detalle.split(": ", 1)[-1] for p in lectura.problemas]
         detalle = motivos[0] if len(motivos) == 1 else f"ninguna de sus {len(motivos)} partes ({motivos[0]})"
@@ -407,11 +412,14 @@ def _extraer_bloque(bloque: Bloque, perfil: PerfilEstructura, instrucciones: Opt
     return lectura
 
 
-def _numerar_por_posicion(lecturas: list[_Lectura]) -> None:
+def _numerar_por_posicion(lecturas: list[_Lectura], inicios: Sequence[Optional[int]]) -> None:
     """Renglones without item number take their position among every renglon of the document
-    (1-based, block order, also those without offers)."""
+    (1-based, block order, also those without offers). inicios: the renglones before each block in
+    the document when known (a reprocess of some blocks, task 2.3); None counts on from the previous."""
     posicion = 0
-    for lectura in lecturas:
+    for lectura, inicio in zip(lecturas, inicios):
+        if inicio is not None:
+            posicion = inicio
         for renglon in lectura.renglones:
             posicion += 1
             if not renglon.numero:
@@ -422,22 +430,34 @@ def extraer_bloques(
     bloques: Sequence[Bloque],
     perfil: PerfilEstructura,
     instrucciones_cliente: Optional[str] = None,
+    problemas: Optional[Mapping[int, Sequence[Problema]]] = None,
+    ronda: int = 0,
+    posiciones: Optional[Mapping[int, int]] = None,
 ) -> ResultadoExtraccion:
     """Extract every block (in parallel, results in block order) and join them.
 
     Never raises for a block: a block that could not be extracted is a ResultadoBloque without
     offers and a bloque_sin_extraer problem.
+
+    A reprocess (task 2.3) passes the blocks to extract again with problemas (block index -> that
+    block's problems, for layer 6), ronda (1 or 2, set on each ResultadoBloque) and posiciones (block
+    index -> renglones before it in the document, for the positional numbering). Without problemas
+    every prompt is the first pass's, byte for byte.
     """
+    problemas = problemas or {}
+    posiciones = posiciones or {}
     lecturas: list[_Lectura] = []
     if bloques:
         with ThreadPoolExecutor(max_workers=min(_MAX_BLOQUES_EN_PARALELO, len(bloques))) as pool:
-            lecturas = list(pool.map(lambda b: _extraer_bloque(b, perfil, instrucciones_cliente), bloques))
+            lecturas = list(pool.map(
+                lambda b: _extraer_bloque(b, perfil, instrucciones_cliente, problemas.get(b.indice, ())), bloques))
     # The numbers the model returned, before the positional numbering (validators, task 2.1).
     numeros = [[r.numero for r in lectura.renglones] if lectura.partes_ok else None for lectura in lecturas]
-    _numerar_por_posicion(lecturas)
+    _numerar_por_posicion(lecturas, [posiciones.get(bloque.indice) for bloque in bloques])
     resultados = [
         ResultadoBloque(
             bloque=bloque.indice,
+            ronda=ronda,
             ofertas=[o for r in lectura.renglones for o in r.ofertas],
             problemas=lectura.problemas,
             renglones=renglones,

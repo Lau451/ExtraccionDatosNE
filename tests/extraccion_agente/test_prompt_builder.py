@@ -437,3 +437,61 @@ def test_open_mode_has_no_unlisted_provider_text():
 
     assert "PROVEEDOR_FUERA_DE_LISTA" in dir(pb)
     assert pb.PROVEEDOR_FUERA_DE_LISTA not in capa
+
+
+# ---------------------------------------------------------------------------
+# Reprocess (task 2.3, odd/tasks/comparativas-2-3-reproceso.md S5)
+# ---------------------------------------------------------------------------
+
+# sha256 of the prompts before task 2.3: a first pass (no problems) must stay byte-identical, the
+# measurement model cache keys on the request text (task 2.9).
+PRIMERA_PASADA = [
+    (dict(), "20eeb1915eb50ecd5bfa37ae52c674571902989e88a2cd6643acbcbfb165f8fc"),
+    (dict(ambiguedades=["La marca puede estar en la descripción"], instrucciones="Usar precio unitario"),
+     "ee100d8e23edd10748255313a64d50702328f5c3b74d99fff242f74b2731b452"),
+]
+
+
+@pytest.mark.parametrize("cambios, huella", PRIMERA_PASADA)
+def test_a_first_pass_prompt_is_byte_identical_to_before_task_2_3(cambios, huella):
+    import hashlib
+
+    cambios = dict(cambios)
+    instrucciones = cambios.pop("instrucciones", None)
+    texto = pb.construir_prompt(_perfil(**cambios), _bloque(), instrucciones).texto
+
+    assert hashlib.sha256(texto.encode()).hexdigest() == huella
+
+
+REPROCESO = [
+    Problema(tipo="cobertura", severidad="error", bloque=0, renglon="R2", detalle="Falta el renglón R2 del bloque 0"),
+    Problema(tipo="anclaje", severidad="advertencia", bloque=0, renglon="R1",
+             detalle="El precio '10,05' del proveedor ALFA en el renglón R1 no aparece en el texto del bloque 0"),
+]
+# Any ask that the numbers add up, match a total or are consistent (S1: never "cierren").
+PEDIDO_DE_CIERRE = re.compile(
+    r"cierr|cuadr|sum|total|add(s)? up|match|consisten|coheren|balanc|reconcil", re.IGNORECASE)
+
+
+def test_a_reprocess_asks_to_re_read_the_block_pointing_at_each_problem():
+    armado = pb.construir_prompt(_perfil(), _bloque(), problemas=REPROCESO)
+
+    capa = _seccion(armado.texto, pb.TITULO_CAPA_6)
+    assert armado.capas == (1, 2, 6)
+    assert "Re-read the BLOCK TEXT" in capa
+    assert "- Previous attempt, cobertura (error), renglon R2: Falta el renglón R2 del bloque 0" in capa
+    assert "- Previous attempt, anclaje (advertencia), renglon R1: El precio '10,05'" in capa
+
+
+def test_the_reprocess_wording_never_asks_that_the_numbers_add_up():
+    capa = _seccion(pb.construir_prompt(_perfil(), _bloque(), problemas=REPROCESO).texto, pb.TITULO_CAPA_6)
+    instruccion = [linea for linea in capa.splitlines() if not linea.startswith("- Previous attempt")]
+
+    assert "Re-read the BLOCK TEXT" in "\n".join(instruccion)
+    assert PEDIDO_DE_CIERRE.search("\n".join(instruccion)) is None
+
+
+def test_ambiguities_alone_do_not_ask_to_re_read():
+    armado = pb.construir_prompt(_perfil(ambiguedades=["La marca puede estar en la descripción"]), _bloque())
+
+    assert "Re-read" not in armado.texto

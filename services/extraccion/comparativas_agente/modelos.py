@@ -153,6 +153,26 @@ class Precio5(BaseModel):
     alt: bool = False                 # the cell is on an ALT row of the renglon
 
 
+class ProblemaRonda(BaseModel):
+    """A problem as the per-round trace keeps it: no detail, no offers (task 2.3 S6)."""
+
+    tipo: TipoProblema
+    severidad: Literal["error", "advertencia"]
+    renglon: Optional[str] = None
+
+
+class RondaBloque(BaseModel):
+    """One reading of a reprocessed block (design 3.8, task 2.3): ronda 0 is the first pass, 1 and 2
+    the re-extractions. errores counts the severity "error" problems of that reading; decision says
+    whether the re-extraction replaced the kept reading (None for ronda 0)."""
+
+    bloque: int = Field(ge=0)
+    ronda: int = Field(ge=0, le=MAX_RONDAS_REPROCESO)
+    errores: int = Field(ge=0)
+    problemas: list[ProblemaRonda] = Field(default_factory=list)
+    decision: Optional[Literal["reemplaza", "conserva"]] = None
+
+
 class Traza(BaseModel):
     """What one extraction used and found, stored in processing_sessions.traza (design 4)."""
 
@@ -163,6 +183,8 @@ class Traza(BaseModel):
     lecciones: list[str] = Field(default_factory=list)   # ids of the lessons used
     problemas: list[Problema] = Field(default_factory=list)
     rondas: dict[int, int] = Field(default_factory=dict)  # block index -> reprocessing rounds
+    # Every reading of each reprocessed block, by block then round (task 2.3): only blocks in rondas.
+    reprocesos: list[RondaBloque] = Field(default_factory=list)
     # Brand decision of the post-process: the parser saw a Marca/Laboratorio/Observaciones header
     # cell (SenalesParser.columna_de_marca, tasks 1.21 and 1.29). Stored so re-applying the
     # post-process on the result decides the same; None in results stored before task 1.29.

@@ -90,7 +90,10 @@ def _escenario() -> dict:
 class _AgenteFalso:
     """Fake steps of the orchestrator, by document name, installed on its module-level names. The
     fake extraction asks the model (through extractor.get_next_client, as the agent does) for each
-    text of "modelo" and, like the real extractor, swallows a failed call."""
+    text of "modelo" and, like the real extractor, swallows a failed call. The orchestrator's
+    validators and reprocess (task 2.3) are the real ones: a reprocess round r asks the model for
+    the texts of "modelo_reproceso"[r] and answers "reproceso"[r] (default: the first reading of
+    the requested blocks again); "postproceso" maps the raw offers (default: "ofertas")."""
 
     def __init__(self, monkeypatch, escenarios: dict):
         self.escenarios = escenarios
@@ -102,8 +105,13 @@ class _AgenteFalso:
         monkeypatch.setattr(orquestador, "analizar_estructura", self._analizar)
         monkeypatch.setattr(orquestador, "cortar_en_bloques", lambda fragmentos, perfil: list(self._e()["bloques"]))
         monkeypatch.setattr(orquestador, "extraer_bloques", self._extraer)
-        monkeypatch.setattr(orquestador, "aplicar_postproceso", lambda ofertas, perfil, **kw: list(self._e()["ofertas"]))
+        monkeypatch.setattr(orquestador, "aplicar_postproceso", self._postproceso)
         self.pasos = {nombre: getattr(orquestador, nombre) for nombre in PASOS}
+        self.rondas = []
+
+    def _postproceso(self, ofertas, perfil, **kw):
+        postproceso = self._e().get("postproceso")
+        return postproceso(ofertas) if postproceso else list(self._e()["ofertas"])
 
     def _e(self) -> dict:
         escenario = self.escenarios[self.actual]
@@ -115,7 +123,22 @@ class _AgenteFalso:
         senales = SimpleNamespace(columna_de_marca=None, adjudicaciones=[], precios_5=[])
         return SimpleNamespace(perfil=self._e()["perfil"], senales=senales, huella="h")
 
-    def _extraer(self, bloques, perfil, instrucciones=None):
+    def _extraer(self, bloques, perfil, instrucciones=None, problemas=None, ronda=0, posiciones=None):
+        self.rondas.append((ronda, [b.indice for b in bloques]))
+        if ronda:
+            for texto in self._e().get("modelo_reproceso", {}).get(ronda, []):
+                try:
+                    extractor.get_next_client().models.generate_content(
+                        model=extractor.MODELO_PRINCIPAL, contents=texto, config=extractor._JSON_CONFIG)
+                except Exception as exc:  # noqa: BLE001
+                    self.errores_del_modelo.append(exc)
+            pedidos = {b.indice for b in bloques}
+            resultados = self._e().get("reproceso", {}).get(ronda) or [
+                r.model_copy(update={"ronda": ronda}) for r in self._e()["resultados"] if r.bloque in pedidos]
+            return ResultadoExtraccion(
+                resultados=resultados, ofertas=[o for r in resultados for o in r.ofertas],
+                problemas=[], capas=(), version_prompt="PROMPT_BASE_V0",
+            )
         for texto in self._e().get("modelo", []):
             try:
                 extractor.get_next_client().models.generate_content(
@@ -181,10 +204,14 @@ def _por_regla(problemas) -> list[tuple]:
 def test_capturar_guarda_perfil_bloques_resultados_y_ofertas_y_restaura(monkeypatch):
     agente = _AgenteFalso(monkeypatch, {"a.pdf": _escenario()})
     agente.actual = "a.pdf"
+    produccion = orquestador.validar_y_reprocesar
 
     with vc.capturar() as captura:
-        assert all(getattr(orquestador, n) is not agente.pasos[n] for n in PASOS)
+        assert orquestador.validar_y_reprocesar is not produccion
+        assert all(getattr(orquestador, n) is agente.pasos[n] for n in PASOS)
         orquestador.ejecutar(Path("a.pdf"))
+
+    assert orquestador.validar_y_reprocesar is produccion
 
     escenario = _escenario()
     assert captura.perfil == escenario["perfil"]
@@ -196,12 +223,73 @@ def test_capturar_guarda_perfil_bloques_resultados_y_ofertas_y_restaura(monkeypa
 
 def test_capturar_restaura_los_pasos_tambien_con_error(monkeypatch):
     agente = _AgenteFalso(monkeypatch, {"a.pdf": _escenario()})
+    produccion = orquestador.validar_y_reprocesar
 
     with pytest.raises(RuntimeError, match="roto"):
         with vc.capturar():
             raise RuntimeError("roto")
 
     assert all(getattr(orquestador, n) is agente.pasos[n] for n in PASOS)
+    assert orquestador.validar_y_reprocesar is produccion
+
+
+# ---------------------------------------------------------------------------
+# Reprocess (task 2.3, odd/tasks/comparativas-2-3-reproceso.md, parent L4): the final state is validated
+# ---------------------------------------------------------------------------
+
+
+def _procesar(ofertas) -> list[OfertaProcesada]:
+    return [_p(o.renglon, o.proveedor, o.precio, o.marca) for o in ofertas]
+
+
+BLOQUE_1_2 = Bloque(indice=0, renglones=["1", "2"], contexto="ALFA BETA",
+                    texto="| 1 | ALFA | 10,00 | Marca Uno |\n| 2 | ALFA | 20,00 | Marca Dos |")
+PRIMERA = ResultadoBloque(bloque=0, renglones=["1"], ofertas=[_o("1", "ALFA", "10,00", "Marca Uno")])
+
+
+def _escenario_reproceso(segunda: ResultadoBloque, **otros) -> dict:
+    """The first reading misses renglon 2 (a cobertura error): block 0 is re-extracted."""
+    return {"perfil": _perfil(), "bloques": [BLOQUE_1_2], "resultados": [PRIMERA], "ofertas": [],
+            "postproceso": _procesar, "reproceso": {1: [segunda]}, **otros}
+
+
+def test_la_repeticion_valida_la_lectura_que_reemplazo_el_reproceso(monkeypatch, tmp_path):
+    ref, run_dir = _corrida(tmp_path, [_doc_medicion("a")], resumen=[{"archivo": "a.pdf", "estado": "ok", "ofertas": 2}])
+    _original(ref, "a.pdf")
+    segunda = ResultadoBloque(bloque=0, ronda=1, renglones=["1", "2"], ofertas=[
+        _o("1", "ALFA", "10,00", "Marca Uno"), _o("2", "ALFA", "20,00", "Marca Dos")])
+    agente = _AgenteFalso(monkeypatch, {"a.pdf": _escenario_reproceso(segunda)})
+    agente.actual = "a.pdf"
+
+    with vc.capturar() as captura:
+        orquestador.ejecutar(Path("a.pdf"))
+    [doc] = _validar(run_dir, ref, agente)["documentos"]
+
+    assert agente.rondas[:2] == [(0, [0]), (1, [0])]
+    assert captura.resultados == [segunda]
+    assert [o.renglon for o in captura.ofertas] == ["1", "2"]
+    assert (doc["estado"], doc["ofertas_repeticion"], doc["desfasada"], doc["problemas"]) == ("ok", 2, False, [])
+
+
+def test_la_repeticion_no_captura_una_lectura_descartada_por_el_reproceso(monkeypatch, tmp_path):
+    """Round 1 finds renglon 2 at a price not in the text (a new anclaje warning): the first reading
+    stays, and neither the rejected results nor their post-processed offers are validated."""
+    ref, run_dir = _corrida(tmp_path, [_doc_medicion("a")], resumen=[{"archivo": "a.pdf", "estado": "ok", "ofertas": 1}])
+    _original(ref, "a.pdf")
+    descartada = ResultadoBloque(bloque=0, ronda=1, renglones=["1", "2"], ofertas=[
+        _o("1", "ALFA", "10,00", "Marca Uno"), _o("2", "ALFA", "99,00", "Marca Dos")])
+    agente = _AgenteFalso(monkeypatch, {"a.pdf": _escenario_reproceso(descartada)})
+    agente.actual = "a.pdf"
+
+    with vc.capturar() as captura:
+        orquestador.ejecutar(Path("a.pdf"))
+    [doc] = _validar(run_dir, ref, agente)["documentos"]
+
+    assert (0, [0]) in agente.rondas and (1, [0]) in agente.rondas
+    assert captura.resultados == [PRIMERA]
+    assert [(o.renglon, o.precio) for o in captura.ofertas] == [("1", "10,00")]
+    assert (doc["estado"], doc["ofertas_repeticion"], doc["desfasada"]) == ("ok", 1, False)
+    assert _por_regla(doc["problemas"]) == [("cobertura", "2", "falso_positivo")]
 
 
 def test_capturar_sin_pasos_instalados_restaura_los_de_produccion():
@@ -514,6 +602,23 @@ def test_un_fallo_de_cache_deja_el_documento_sin_cache_sin_llamar_al_modelo(monk
     # Only ok documents count in the totals.
     assert reporte["totales"]["cobertura"]["problemas"] == 2
     assert extractor.get_next_client is produccion and analizador.get_next_client is produccion
+
+
+def test_un_reproceso_sin_cache_deja_el_documento_sin_cache(monkeypatch, tmp_path):
+    ref, run_dir = _corrida(tmp_path, [_doc_medicion("a")])
+    _original(ref, "a.pdf")
+    cache_dir = tmp_path / "cache"
+    _guardar_respuesta(cache_dir, "bloque guardado")
+    segunda = ResultadoBloque(bloque=0, ronda=1, renglones=["1", "2"], ofertas=[
+        _o("1", "ALFA", "10,00", "Marca Uno"), _o("2", "ALFA", "20,00", "Marca Dos")])
+    agente = _AgenteFalso(monkeypatch, {"a.pdf": _escenario_reproceso(
+        segunda, modelo=["bloque guardado"], modelo_reproceso={1: ["reproceso del bloque 0"]})})
+
+    [doc] = _validar(run_dir, ref, agente, cache_dir=cache_dir)["documentos"]
+
+    assert (doc["estado"], doc["cache_hits"], doc["cache_misses"]) == ("sin_cache", 1, 1)
+    assert [type(e) for e in agente.errores_del_modelo] == [lb.SinCacheError]
+    assert (doc["problemas"], doc["reglas"]) == ([], {})
 
 
 def test_un_fallo_de_cache_que_corta_el_documento_tambien_es_sin_cache(monkeypatch, tmp_path):

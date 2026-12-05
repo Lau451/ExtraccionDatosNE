@@ -152,6 +152,11 @@ MARCA_TRUNCADO = "\n[... truncated: this section exceeded its limit of {tope} to
 TITULO_CAPA_2 = "=== DOCUMENT STRUCTURE ==="
 TITULO_CAPA_3 = "=== CLIENT INSTRUCTIONS ==="
 TITULO_CAPA_6 = "=== WARNINGS ==="
+# Reprocess (task 2.3): re-read the block, pointing at the problem; never ask that the numbers "cierren".
+RELEER_BLOQUE = (
+    "Re-read the BLOCK TEXT checking each point of the previous attempt below; write every renglon, "
+    "provider, price and brand exactly as the text shows them."
+)
 TITULO_CONTEXTO = "=== BLOCK CONTEXT ==="
 TITULO_TEXTO = "=== BLOCK TEXT ==="
 FIN_BLOQUE = "=== END OF BLOCK ==="
@@ -263,7 +268,11 @@ def _capa_estructura(perfil: PerfilEstructura) -> tuple[str, str]:
 
 
 def _capa_avisos(perfil: PerfilEstructura, problemas: list[Problema]) -> str:
+    """Layer 6: the profile's ambiguities and, in a reprocess (task 2.3), the ask to re-read the block
+    with each problem of the previous attempt. Never ask that numbers add up (tasks.md 2.3)."""
     lineas = [f"- {a}" for a in perfil.ambiguedades if a.strip()]
+    if problemas:
+        lineas.append(RELEER_BLOQUE)
     for p in problemas:
         renglon = f", renglon {p.renglon}" if p.renglon else ""
         lineas.append(f"- Previous attempt, {p.tipo} ({p.severidad}){renglon}: {p.detalle}")

@@ -12,8 +12,10 @@ $COMPARATIVAS_REFERENCIA_DIR goes through the agent (COMPARATIVAS_AGENTE forced 
 pipeline name and copy as the run) with the model cache of task 2.9 in cache-only mode. The
 parser regenerates the blocks (no AI); every model answer must come from the cache (default
 <ref>/cache_modelo/, or --cache-dir): a miss never calls Gemini and leaves the document in
-"sin_cache". The orchestrator's steps are wrapped while it runs to capture the profile, the
-blocks, the per-block results and the post-processed offers; services/ is not changed.
+"sin_cache", also a reprocess prompt (task 2.3) the run's cache lacks. The orchestrator's
+validar_y_reprocesar step is wrapped while it runs to capture the profile, the blocks and the final
+state after reprocessing: the kept reading of each block (re-extracted ones merged in) and its
+post-processed offers, never a reading the reprocess rejected; services/ is not changed.
 
 Per document: validar_bloque and validar_advertencias_bloque on each block with its result and
 the document context (validadores.contexto_documento of the blocks, results and post-processed
@@ -78,7 +80,7 @@ SALIDA = "validacion.json"
 REGLAS: tuple[str, ...] = get_args(Regla)
 DIFERENCIAS = ("faltantes", "inventadas", "precio_distinto", "marca_distinta", "columna_corrida")
 ESTADOS = ("ok", "sin_cache", "sin_original", "error")
-_PASOS = ("analizar_estructura", "cortar_en_bloques", "extraer_bloques", "aplicar_postproceso")
+_PASO = "validar_y_reprocesar"
 
 
 # ---------------------------------------------------------------------------
@@ -88,50 +90,35 @@ _PASOS = ("analizar_estructura", "cortar_en_bloques", "extraer_bloques", "aplica
 
 @dataclass
 class Captura:
-    """What the orchestrator computed for one document; None for a step that did not run."""
+    """What the orchestrator computed for one document, after reprocessing; None when it did not get there."""
 
     perfil: Optional[PerfilEstructura] = None
     bloques: Optional[list[Bloque]] = None
-    resultados: Optional[list[ResultadoBloque]] = None
-    ofertas: Optional[list[OfertaProcesada]] = None   # included and excluded
+    resultados: Optional[list[ResultadoBloque]] = None   # the kept reading of each block
+    ofertas: Optional[list[OfertaProcesada]] = None      # included and excluded, of the kept readings
 
 
 @contextlib.contextmanager
 def capturar() -> Iterator[Captura]:
-    """Wrap the orchestrator's module-level steps while inside to record their outputs; restored on
-    exit, also on error (same technique as linea_base_comparativas.instalar_cache)."""
+    """Wrap the orchestrator's validar_y_reprocesar while inside to record its input (blocks, profile)
+    and its final state (task 2.3); restored on exit, also on error (same technique as
+    linea_base_comparativas.instalar_cache)."""
     from services.extraccion.comparativas_agente import orquestador  # noqa: PLC0415
 
     captura = Captura()
-    originales = {nombre: getattr(orquestador, nombre) for nombre in _PASOS}
+    original = getattr(orquestador, _PASO)
 
-    def analizar(*args: Any, **kwargs: Any) -> Any:
-        analisis = originales["analizar_estructura"](*args, **kwargs)
-        captura.perfil = analisis.perfil
-        return analisis
+    def validar_y_reprocesar(bloques: Any, perfil: Any, *args: Any, **kwargs: Any) -> Any:
+        captura.bloques, captura.perfil = list(bloques), perfil
+        final = original(bloques, perfil, *args, **kwargs)
+        captura.resultados, captura.ofertas = list(final.resultados), list(final.ofertas)
+        return final
 
-    def cortar(*args: Any, **kwargs: Any) -> Any:
-        captura.bloques = originales["cortar_en_bloques"](*args, **kwargs)
-        return captura.bloques
-
-    def extraer(*args: Any, **kwargs: Any) -> Any:
-        extraccion = originales["extraer_bloques"](*args, **kwargs)
-        captura.resultados = list(extraccion.resultados)
-        return extraccion
-
-    def postproceso(*args: Any, **kwargs: Any) -> Any:
-        captura.ofertas = originales["aplicar_postproceso"](*args, **kwargs)
-        return captura.ofertas
-
-    envolturas = {"analizar_estructura": analizar, "cortar_en_bloques": cortar,
-                  "extraer_bloques": extraer, "aplicar_postproceso": postproceso}
     try:
-        for nombre, envoltura in envolturas.items():
-            setattr(orquestador, nombre, envoltura)
+        setattr(orquestador, _PASO, validar_y_reprocesar)
         yield captura
     finally:
-        for nombre, original in originales.items():
-            setattr(orquestador, nombre, original)
+        setattr(orquestador, _PASO, original)
 
 
 def _procesar_agente(copia: Path, nombre_original: str, trabajo: Path) -> tuple[Path, Path]:

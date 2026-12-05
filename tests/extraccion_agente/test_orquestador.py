@@ -1,6 +1,6 @@
 """Minimal orchestrator (openspec comparativas-agente-formatos, task 1.11, design 1 and 3.8):
-parse -> analyze -> cut -> extract -> post-process, with the trace. No validators, reprocessing
-or memory yet (stages 2 and 3).
+parse -> analyze -> cut -> extract -> post-process, with the trace; validators and reprocess of the
+blocks with errors (task 2.3, at the end). No memory yet (stage 3).
 
 Every collaborator is mocked: no test parses a real file or calls Gemini.
 """
@@ -48,7 +48,9 @@ ANALISIS = ResultadoAnalisis(
     perfil=PERFIL, huella="abc123",
     senales=SenalesParser(columnas_por_tabla={}, encabezado_repetido=False, fragmentos_sin_tabla=[]),
 )
-BLOQUES = [Bloque(indice=0, paginas=(1, 1), texto="| 1 |", contexto="ctx"),
+# Block 0's text anchors the offers the tests read from it (task 2.3: anclaje warnings reach advertencias).
+BLOQUES = [Bloque(indice=0, paginas=(1, 1), texto="| 1 | Producto | 10 | 57* | 9 | ELEA |\n| 2 | Producto | 12,5 |",
+                  contexto="| Renglon | Descripcion | ALFA | BETA | Marca |"),
            Bloque(indice=1, paginas=(2, 2), texto="| 2 |", contexto="ctx")]
 PERDIDO = Problema(tipo="bloque_sin_extraer", severidad="error", bloque=1,
                    detalle="No se pudo extraer (página 2): respuesta truncada")
@@ -344,3 +346,244 @@ def test_an_analysis_failure_propagates(pasos):
     with pytest.raises(AnalisisEstructuraError):
         agente.ejecutar(RUTA)
     pasos.extraer.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Reprocess (task 2.3, odd/tasks/comparativas-2-3-reproceso.md S1-S6): the validators are the real
+# ones; extraer_bloques answers each round from its side_effect.
+# ---------------------------------------------------------------------------
+
+from services.extraccion.comparativas_agente.extractor import unir_resultados  # noqa: E402
+from services.extraccion.comparativas_agente.modelos import (  # noqa: E402
+    MAX_RONDAS_REPROCESO,
+    ProblemaRonda,
+    RondaBloque,
+)
+
+
+def _bloque_n(indice: int, *renglones: str) -> Bloque:
+    """A block whose text anchors ALFA/BETA offers at 10 with brand ELEA on each renglon."""
+    renglones = renglones or (str(indice + 1),)
+    filas = "\n".join(f"| {r} | Producto {r} | 10 | 10 | ELEA |" for r in renglones)
+    return Bloque(indice=indice, paginas=(indice + 1, indice + 1), texto=filas,
+                  contexto="| Renglon | Descripcion | ALFA | BETA | Marca |", renglones=list(renglones))
+
+
+DIEZ = [_bloque_n(i) for i in range(10)]
+
+
+def _leido(bloque: Bloque, *renglones: str, ronda: int = 0, precio: str = "10", problemas=()) -> ResultadoBloque:
+    """The block's reading with one ALFA offer per renglon (all its renglones by default)."""
+    renglones = bloque.renglones if not renglones else [r for r in renglones if r]
+    return ResultadoBloque(bloque=bloque.indice, ronda=ronda, renglones=list(renglones), problemas=list(problemas),
+                           ofertas=[_o(renglon=r, precio=precio) for r in renglones])
+
+
+def _faltante(bloque: Bloque, ronda: int = 0) -> ResultadoBloque:
+    """A reading of the block that missed every renglon (a cobertura error each)."""
+    return ResultadoBloque(bloque=bloque.indice, ronda=ronda, renglones=[])
+
+
+def _ext(resultados, bloques) -> ResultadoExtraccion:
+    return ResultadoExtraccion(
+        resultados=list(resultados),
+        ofertas=unir_resultados(resultados, bloques, PERFIL),
+        problemas=[p for r in resultados for p in r.problemas],
+        capas=(1, 2) if all(r.ronda == 0 for r in resultados) else (1, 2, 6),
+        version_prompt="PROMPT_BASE_V1",
+    )
+
+
+def _ronda(bloques, *resultados) -> ResultadoExtraccion:
+    return _ext(resultados, [b for b in bloques if b.indice in {r.bloque for r in resultados}])
+
+
+def _documento(pasos, bloques, primera, *rondas, perfil=PERFIL):
+    pasos.cortar.return_value = bloques
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=perfil, huella="abc123", senales=ANALISIS.senales)
+    pasos.extraer.return_value = None
+    pasos.extraer.side_effect = [_ext(primera, bloques), *rondas]
+
+
+def _reextraidos(pasos) -> list[list[int]]:
+    """Block indices of every extraer_bloques call after the first pass."""
+    return [[b.indice for b in llamada.args[0]] for llamada in pasos.extraer.call_args_list[1:]]
+
+
+def test_spec_example_only_the_block_with_a_coverage_error_is_extracted_again(pasos):
+    """spec.md Reproceso: 10 blocks, a cobertura error in block 4 -> only block 4 goes to the model again."""
+    primera = [_leido(b) if b.indice != 4 else _faltante(b) for b in DIEZ]
+    _documento(pasos, DIEZ, primera, _ronda(DIEZ, _leido(DIEZ[4], ronda=1)))
+
+    resultado = agente.ejecutar(RUTA, "Usar precio unitario")
+
+    assert pasos.extraer.call_count == 2
+    pasos.extraer.assert_any_call(DIEZ, PERFIL, "Usar precio unitario")
+    llamada = pasos.extraer.call_args_list[1]
+    assert llamada.args == ([DIEZ[4]], PERFIL, "Usar precio unitario")
+    assert llamada.kwargs["ronda"] == 1
+    assert [(p.tipo, p.severidad, p.renglon) for p in llamada.kwargs["problemas"][4]] == [("cobertura", "error", "5")]
+    assert list(llamada.kwargs["problemas"]) == [4]
+    assert sorted(int(o.renglon) for o in resultado.ofertas) == list(range(1, 11))
+
+
+def test_a_re_extraction_with_fewer_errors_and_no_new_problem_replaces_the_first(pasos):
+    bloques = [_bloque_n(0, "1", "2", "3")]
+    _documento(pasos, bloques, [_leido(bloques[0], "1")], _ronda(bloques, _leido(bloques[0], "1", "2", ronda=1)),
+               _ronda(bloques, _leido(bloques[0], "1", "2", "3", ronda=2)))
+
+    resultado = agente.ejecutar(RUTA)
+
+    assert [o.renglon for o in resultado.ofertas] == ["1", "2", "3"]
+    assert [(r.ronda, r.errores, r.decision) for r in resultado.traza.reprocesos] == [
+        (0, 2, None), (1, 1, "reemplaza"), (2, 0, "reemplaza")]
+
+
+def test_fewer_errors_with_a_new_problem_keeps_the_first_reading(pasos):
+    bloques = [_bloque_n(0, "1", "2", "3")]
+    # Round 1 finds renglon 2 but with a price not in the text: one error less, one anclaje warning new.
+    nueva = _leido(bloques[0], "1", "2", ronda=1).model_copy(update={"ofertas": [
+        _o(renglon="1"), _o(renglon="2", precio="99")]})
+    _documento(pasos, bloques, [_leido(bloques[0], "1")], _ronda(bloques, nueva),
+               _ronda(bloques, _faltante(bloques[0], ronda=2)))
+
+    resultado = agente.ejecutar(RUTA)
+
+    assert [o.renglon for o in resultado.ofertas] == ["1"]
+    assert [(r.ronda, r.errores, r.decision) for r in resultado.traza.reprocesos] == [
+        (0, 2, None), (1, 1, "conserva"), (2, 3, "conserva")]
+    assert ProblemaRonda(tipo="anclaje", severidad="advertencia", renglon="2") in resultado.traza.reprocesos[1].problemas
+
+
+def test_a_re_extraction_with_as_many_errors_keeps_the_first_reading(pasos):
+    bloques = [_bloque_n(0, "1", "2")]
+    otra = _leido(bloques[0], "2", ronda=1)   # renglon 2 instead of 1: one cobertura error, another key
+    _documento(pasos, bloques, [_leido(bloques[0], "1")], _ronda(bloques, otra),
+               _ronda(bloques, _leido(bloques[0], "1", ronda=2)))
+
+    resultado = agente.ejecutar(RUTA)
+
+    assert [o.renglon for o in resultado.ofertas] == ["1"]
+    assert [(r.ronda, r.errores, r.decision) for r in resultado.traza.reprocesos] == [
+        (0, 1, None), (1, 1, "conserva"), (2, 1, "conserva")]
+
+
+def test_at_most_two_re_extractions_per_block(pasos):
+    bloques = [_bloque_n(0, "1", "2")]
+    _documento(pasos, bloques, [_leido(bloques[0], "1")], *[
+        _ronda(bloques, _leido(bloques[0], "1", ronda=r)) for r in (1, 2)])
+
+    resultado = agente.ejecutar(RUTA)
+
+    assert MAX_RONDAS_REPROCESO == 2
+    assert _reextraidos(pasos) == [[0], [0]]
+    assert [llamada.kwargs["ronda"] for llamada in pasos.extraer.call_args_list[1:]] == [1, 2]
+    assert resultado.traza.rondas == {0: 2}
+
+
+def test_a_block_whose_kept_reading_has_no_errors_stops(pasos):
+    bloques = [_bloque_n(i) for i in range(4)]
+    primera = [_leido(bloques[0]), _faltante(bloques[1]), _leido(bloques[2]), _faltante(bloques[3])]
+    _documento(pasos, bloques, primera,
+               _ronda(bloques, _leido(bloques[1], ronda=1), _faltante(bloques[3], ronda=1)),
+               _ronda(bloques, _leido(bloques[3], ronda=2)))
+
+    resultado = agente.ejecutar(RUTA)
+
+    assert _reextraidos(pasos) == [[1, 3], [3]]
+    assert resultado.traza.rondas == {1: 1, 3: 2}
+    assert sorted(o.renglon for o in resultado.ofertas) == ["1", "2", "3", "4"]
+
+
+def test_an_unextracted_block_is_reprocessed_with_its_problem(pasos):
+    bloques = [_bloque_n(0), _bloque_n(1)]
+    perdido = PERDIDO.model_copy(update={"detalle": "No se pudo extraer (página 2): respuesta truncada"})
+    primera = [_leido(bloques[0]), ResultadoBloque(bloque=1, problemas=[perdido])]
+    _documento(pasos, bloques, primera, _ronda(bloques, _leido(bloques[1], ronda=1)))
+
+    resultado = agente.ejecutar(RUTA)
+
+    assert _reextraidos(pasos) == [[1]]
+    assert pasos.extraer.call_args_list[1].kwargs["problemas"] == {1: [perdido]}
+    assert resultado.advertencias == []
+    assert [o.renglon for o in resultado.ofertas] == ["1", "2"]
+
+
+def test_warnings_alone_never_trigger_a_reprocess_and_go_to_the_trace(pasos):
+    bloques = [_bloque_n(0)]
+    _documento(pasos, bloques, [_leido(bloques[0], precio="99")])   # anclaje: 99 is not in the text
+
+    resultado = agente.ejecutar(RUTA)
+
+    pasos.extraer.assert_called_once()
+    assert resultado.traza.rondas == {}
+    assert resultado.traza.reprocesos == []
+    assert [p.detalle for p in resultado.traza.problemas] == [
+        "El precio '99' del proveedor ALFA en el renglón 1 no aparece en el texto del bloque 0"]
+
+
+def test_validator_findings_alone_change_neither_the_advertencias_nor_the_status(pasos):
+    """Parent L4: 2.3 keeps the advertencias contract (the extractor's problems; non-empty is partial).
+    A cobertura error left after both rounds and an anclaje warning go to the trace only."""
+    bloques = [_bloque_n(0, "1", "2")]
+    _documento(pasos, bloques, [_leido(bloques[0], "1", precio="99")], *[
+        _ronda(bloques, _leido(bloques[0], "1", ronda=r, precio="99")) for r in (1, 2)])
+
+    resultado = agente.ejecutar(RUTA)
+
+    assert resultado.advertencias == []
+    assert [(p.tipo, p.severidad, p.renglon) for p in resultado.traza.problemas] == [
+        ("cobertura", "error", "2"), ("anclaje", "advertencia", "1")]
+    assert [o.incluida for o in resultado.ofertas] == [True]
+
+
+def test_a_price_scale_warning_never_triggers_a_reprocess_and_goes_to_the_trace(pasos):
+    perfil = PERFIL.model_copy(update={"proveedores": ["ALFA", "BETA", "GAMMA"]})
+    bloque = Bloque(indice=0, paginas=(1, 1), texto="| 1 | Producto | 10 | 11 | 1000 | ELEA |",
+                    contexto="| Renglon | Descripcion | ALFA | BETA | GAMMA | Marca |", renglones=["1"])
+    leido = ResultadoBloque(bloque=0, renglones=["1"], ofertas=[
+        _o(), _o(proveedor="BETA", precio="11"), _o(proveedor="GAMMA", precio="1000")])
+    _documento(pasos, [bloque], [leido], perfil=perfil)
+
+    resultado = agente.ejecutar(RUTA)
+
+    pasos.extraer.assert_called_once()
+    assert resultado.traza.reprocesos == []
+    assert resultado.advertencias == []
+    [escala] = resultado.traza.problemas
+    assert escala.tipo == "escala_precio"
+    assert "El precio 1000.00 del proveedor GAMMA" in escala.detalle and "mediana" in escala.detalle
+
+
+def test_the_trace_keeps_every_reading_and_decision_of_each_reprocessed_block(pasos):
+    primera = [_leido(b) if b.indice != 4 else _faltante(b) for b in DIEZ]
+    _documento(pasos, DIEZ, primera, _ronda(DIEZ, _leido(DIEZ[4], ronda=1)))
+
+    traza = agente.ejecutar(RUTA).traza
+
+    assert traza.rondas == {4: 1}
+    assert traza.reprocesos == [
+        RondaBloque(bloque=4, ronda=0, errores=1,
+                    problemas=[ProblemaRonda(tipo="cobertura", severidad="error", renglon="5")]),
+        RondaBloque(bloque=4, ronda=1, errores=0, problemas=[], decision="reemplaza"),
+    ]
+    assert traza.capas == [1, 2, 6]
+    guardada = json.loads(json.dumps(traza.model_dump(mode="json")))
+    assert Traza.model_validate(guardada) == traza
+    del guardada["reprocesos"]   # a trace stored before task 2.3
+    assert Traza.model_validate(guardada).reprocesos == []
+
+
+@pytest.mark.parametrize("confianza", [0.0, 1.0])
+def test_the_profiles_confidence_does_not_decide_reprocesses(pasos, confianza):
+    perfil = PERFIL.model_copy(update={"confianza": confianza})
+    bloques = [_bloque_n(0), _bloque_n(1, "2", "3")]
+    _documento(pasos, bloques, [_leido(bloques[0]), _leido(bloques[1], "2")],
+               _ronda(bloques, _leido(bloques[1], ronda=1)), perfil=perfil)
+
+    resultado = agente.ejecutar(RUTA)
+
+    assert _reextraidos(pasos) == [[1]]
+    assert [(r.bloque, r.ronda, r.errores, r.decision) for r in resultado.traza.reprocesos] == [
+        (1, 0, 1, None), (1, 1, 0, "reemplaza")]
+
