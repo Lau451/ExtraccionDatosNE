@@ -429,6 +429,21 @@ class TestTraza:
         }
 
     @pytest.mark.asyncio
+    async def test_persistir_none_tras_reintentos_cierra_failed_con_la_traza(self, kwargs_base, mocker):
+        persistir, cerrar = self._mockear(mocker, kwargs_base)
+        persistir.return_value = None
+
+        await _retry_persist(**kwargs_base, traza=self._TRAZA, attempt=0, max_attempts=3)
+
+        assert persistir.await_count == 3
+        assert "traza" not in persistir.await_args.kwargs
+        cerrar.assert_awaited_once()
+        assert cerrar.await_args.kwargs == {
+            "session_id": kwargs_base["session_id"], "status": "failed",
+            "error_msg": "persistir_output_final retorno None sin excepcion", "traza": self._TRAZA,
+        }
+
+    @pytest.mark.asyncio
     async def test_reintento_conserva_la_traza(self, kwargs_base, mocker):
         persistir, cerrar = self._mockear(
             mocker, kwargs_base, side_effect=[RuntimeError("temporal"), kwargs_base["extraction_id"]],
