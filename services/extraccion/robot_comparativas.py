@@ -1173,12 +1173,15 @@ def _mover_a_procesados(ruta_archivo: Path, nombre_base: str, extension: str, cl
 @dataclass
 class ResultadoComparativa:
     """CSV written by procesar_comparativa plus the parts of the document that could not be
-    extracted (fixed Spanish messages, empty when nothing was lost) and the full-result
-    JSON (see _escribir_resultado_json; None if it could not be written)."""
+    extracted (fixed Spanish messages, empty when nothing was lost), the full-result
+    JSON (see _escribir_resultado_json; None if it could not be written) and the agent's
+    trace: the same dict the JSON keeps under "traza", which main.py hands to cerrar_sesion
+    for processing_sessions.traza (task 2.5). None in the previous flow."""
 
     csv_path: Path
     advertencias: list[str] = field(default_factory=list)
     resultado_path: Optional[Path] = None
+    traza: Optional[dict] = None
 
 
 # Full-result JSON written by the agent (_procesar_con_agente): version 1 plus excluded offers
@@ -1218,6 +1221,8 @@ def _procesar_con_agente(
       "ofertas" (included) and "excluidas" (with motivo_exclusion) in reading order, and
       "traza" (Traza plus the typo map version and the fingerprint). A write error is logged
       and gives resultado_path None, as before.
+    - traza: the same dict as the JSON's "traza" (JSON-ready: int keys become strings), even
+      when the JSON could not be written; main.py stores it in processing_sessions.traza.
     - advertencias: the agent's, one per block part it could not extract (partial).
 
     Not done here, unlike the previous flow: the per-chunk partial results in Supabase
@@ -1234,6 +1239,11 @@ def _procesar_con_agente(
         cliente,
     )
     csv_path = _escribir_csv(rows, nombre_base, cliente)
+    traza = {
+        **resultado.traza.model_dump(mode="json"),
+        "marcas_tipeo": resultado.marcas_tipeo,
+        "huella": resultado.huella,
+    }
     resultado_path = _guardar_resultado_json(
         {
             "version": RESULTADO_JSON_VERSION_AGENTE,
@@ -1244,11 +1254,7 @@ def _procesar_con_agente(
             "advertencias": resultado.advertencias,
             "ofertas": [_oferta_json_agente(o) for o in incluidas],
             "excluidas": [_oferta_json_agente(o) for o in resultado.ofertas if not o.incluida],
-            "traza": {
-                **resultado.traza.model_dump(mode="json"),
-                "marcas_tipeo": resultado.marcas_tipeo,
-                "huella": resultado.huella,
-            },
+            "traza": traza,
         },
         csv_path,
     )
@@ -1259,6 +1265,7 @@ def _procesar_con_agente(
         csv_path=csv_path,
         advertencias=list(resultado.advertencias),
         resultado_path=resultado_path,
+        traza=traza,
     )
 
 

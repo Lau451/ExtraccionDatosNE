@@ -353,3 +353,107 @@ class TestResultadoPath:
         await _retry_persist(**kwargs_base, resultado_path=resultado_path, attempt=0, max_attempts=3)
 
         assert [c.kwargs["resultado_path"] for c in mock_persistir.await_args_list] == [resultado_path] * 2
+
+
+class TestTraza:
+    """Tarea 2.5 (comparativas-agente-formatos): la traza del agente viaja con el resultado
+    hasta cerrar_sesion (completed, partial y failed tras fallar la persistencia), también en
+    los reintentos. Sin traza, cerrar_sesion no recibe la clave."""
+
+    _TRAZA = {"prompt_base": "PROMPT_BASE_V1", "capas": [1, 2, 3], "rondas": {"1": 2}}
+
+    def _mockear(self, mocker, kwargs_base, side_effect=None):
+        persistir = mocker.patch(
+            "services.extraccion.background_tasks.persistir_output_final",
+            new_callable=AsyncMock,
+            return_value=kwargs_base["extraction_id"],
+            side_effect=side_effect,
+        )
+        mocker.patch("services.extraccion.background_tasks.asyncio.sleep", new_callable=AsyncMock)
+        mocker.patch("services.extraccion.background_tasks.marcar_extraccion_fallida", new_callable=AsyncMock)
+        cerrar = mocker.patch("services.extraccion.background_tasks.cerrar_sesion", new_callable=AsyncMock)
+        return persistir, cerrar
+
+    @pytest.mark.asyncio
+    async def test_schedule_persist_output_pasa_la_traza(self, kwargs_base):
+        bg_mock = MagicMock(spec=BackgroundTasks)
+
+        await schedule_persist_output(bg_mock, **kwargs_base, traza=self._TRAZA)
+
+        assert bg_mock.add_task.call_args.kwargs["traza"] == self._TRAZA
+
+    @pytest.mark.asyncio
+    async def test_schedule_persist_output_sin_traza_pasa_none(self, kwargs_base):
+        bg_mock = MagicMock(spec=BackgroundTasks)
+
+        await schedule_persist_output(bg_mock, **kwargs_base)
+
+        assert bg_mock.add_task.call_args.kwargs["traza"] is None
+
+    @pytest.mark.asyncio
+    async def test_completed_cierra_con_la_traza(self, kwargs_base, mocker):
+        _persistir, cerrar = self._mockear(mocker, kwargs_base)
+
+        await _retry_persist(**kwargs_base, traza=self._TRAZA, attempt=0, max_attempts=3)
+
+        cerrar.assert_awaited_once()
+        assert cerrar.await_args.kwargs == {
+            "session_id": kwargs_base["session_id"], "status": "completed", "traza": self._TRAZA,
+        }
+
+    @pytest.mark.asyncio
+    async def test_partial_cierra_con_la_traza(self, kwargs_base, mocker):
+        _persistir, cerrar = self._mockear(mocker, kwargs_base)
+        advertencias = ["No se pudo extraer el bloque 2 de 3."]
+
+        await _retry_persist(**kwargs_base, advertencias=advertencias, traza=self._TRAZA, attempt=0, max_attempts=3)
+
+        assert cerrar.await_args.kwargs == {
+            "session_id": kwargs_base["session_id"],
+            "status": "partial",
+            "error_msg": "Extracción incompleta. No se pudo extraer el bloque 2 de 3.",
+            "traza": self._TRAZA,
+        }
+
+    @pytest.mark.asyncio
+    async def test_failed_tras_agotar_reintentos_cierra_con_la_traza(self, kwargs_base, mocker):
+        persistir, cerrar = self._mockear(mocker, kwargs_base, side_effect=RuntimeError("Error de BD"))
+
+        await _retry_persist(**kwargs_base, traza=self._TRAZA, attempt=0, max_attempts=3)
+
+        assert persistir.await_count == 3
+        cerrar.assert_awaited_once()
+        assert cerrar.await_args.kwargs == {
+            "session_id": kwargs_base["session_id"], "status": "failed", "error_msg": "Error de BD",
+            "traza": self._TRAZA,
+        }
+
+    @pytest.mark.asyncio
+    async def test_reintento_conserva_la_traza(self, kwargs_base, mocker):
+        persistir, cerrar = self._mockear(
+            mocker, kwargs_base, side_effect=[RuntimeError("temporal"), kwargs_base["extraction_id"]],
+        )
+
+        await _retry_persist(**kwargs_base, traza=self._TRAZA, attempt=0, max_attempts=3)
+
+        assert persistir.await_count == 2
+        assert cerrar.await_args.kwargs["status"] == "completed"
+        assert cerrar.await_args.kwargs["traza"] == self._TRAZA
+
+    @pytest.mark.asyncio
+    async def test_failed_sin_traza_no_manda_la_clave(self, kwargs_base, mocker):
+        _persistir, cerrar = self._mockear(mocker, kwargs_base, side_effect=RuntimeError("Error de BD"))
+
+        await _retry_persist(**kwargs_base, attempt=0, max_attempts=3)
+
+        assert cerrar.await_args.kwargs == {
+            "session_id": kwargs_base["session_id"], "status": "failed", "error_msg": "Error de BD",
+        }
+
+    @pytest.mark.asyncio
+    async def test_la_traza_no_llega_a_persistir_output_final(self, kwargs_base, mocker):
+        persistir, _cerrar = self._mockear(mocker, kwargs_base)
+
+        await _retry_persist(**kwargs_base, traza=self._TRAZA, attempt=0, max_attempts=3)
+
+        assert "traza" not in persistir.await_args.kwargs

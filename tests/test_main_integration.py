@@ -772,6 +772,135 @@ class TestProcesarComparativaConBloquesFallidos:
         assert mock_schedule.await_args.kwargs["resultado_path"] is None
 
 
+class TestProcesarComparativaTraza:
+    """Tarea 2.5 (comparativas-agente-formatos): la traza del agente que trae
+    ResultadoComparativa llega hasta cerrar_sesion; si el agente falla no hay traza, y los
+    otros tipos de documento nunca la mandan."""
+
+    _TRAZA = {"prompt_base": "PROMPT_BASE_V1", "capas": [1, 2, 3], "rondas": {"1": 2}, "precios_perdidos": {}}
+
+    def _mockear_entorno(self, mocker, session_uuid):
+        mocker.patch("services.extraccion.main.calcular_sha256", return_value="f" * 64)
+        mocker.patch("services.extraccion.main.buscar_duplicado_con_lock", new_callable=AsyncMock, return_value=None)
+        mocker.patch("services.extraccion.main.crear_sesion", new_callable=AsyncMock, return_value=session_uuid)
+        mocker.patch("services.extraccion.main.crear_extraction_processing", new_callable=AsyncMock,
+                     return_value=uuid.uuid4())
+        persistir = mocker.patch("services.extraccion.background_tasks.persistir_output_final",
+                                 new_callable=AsyncMock, return_value=uuid.uuid4())
+        cerrar_bg = mocker.patch("services.extraccion.background_tasks.cerrar_sesion", new_callable=AsyncMock)
+        cerrar_main = mocker.patch("services.extraccion.main.cerrar_sesion", new_callable=AsyncMock)
+        return persistir, cerrar_bg, cerrar_main
+
+    def _subir(self, client, headers_json, tipo, nombre, contenido, mime):
+        return client.post(
+            "/procesar",
+            data={"tipo": tipo},
+            files={"archivo": (nombre, io.BytesIO(contenido), mime)},
+            headers=headers_json,
+        )
+
+    def test_la_traza_de_la_comparativa_llega_a_cerrar_sesion(
+        self, client, headers_json, xlsx_bytes, tmp_path, mocker
+    ):
+        session_uuid = uuid.uuid4()
+        persistir, cerrar_bg, cerrar_main = self._mockear_entorno(mocker, session_uuid)
+        mocker.patch(
+            "services.extraccion.main.procesar_comparativa",
+            return_value=ResultadoComparativa(csv_path=_mock_csv_output(tmp_path), traza=self._TRAZA),
+        )
+
+        response = self._subir(client, headers_json, "comparativas", "comparativa.xlsx", xlsx_bytes,
+                               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+        assert response.status_code == 202
+        persistir.assert_awaited_once()
+        assert "traza" not in persistir.await_args.kwargs
+        cerrar_bg.assert_awaited_once()
+        assert cerrar_bg.await_args.kwargs == {
+            "session_id": session_uuid, "status": "completed", "traza": self._TRAZA,
+        }
+        cerrar_main.assert_not_awaited()
+
+    def test_la_traza_de_la_comparativa_llega_a_schedule_persist_output(
+        self, client, headers_json, xlsx_bytes, tmp_path, mocker
+    ):
+        self._mockear_entorno(mocker, uuid.uuid4())
+        mock_schedule = mocker.patch("services.extraccion.main.schedule_persist_output", new_callable=AsyncMock)
+        mocker.patch(
+            "services.extraccion.main.procesar_comparativa",
+            return_value=ResultadoComparativa(csv_path=_mock_csv_output(tmp_path), traza=self._TRAZA),
+        )
+
+        response = self._subir(client, headers_json, "comparativas", "comparativa.xlsx", xlsx_bytes,
+                               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+        assert response.status_code == 202
+        assert mock_schedule.await_args.kwargs["traza"] == self._TRAZA
+
+    def test_comparativa_sin_traza_cierra_sin_la_clave(
+        self, client, headers_json, xlsx_bytes, tmp_path, mocker
+    ):
+        session_uuid = uuid.uuid4()
+        _persistir, cerrar_bg, _cerrar_main = self._mockear_entorno(mocker, session_uuid)
+        mocker.patch(
+            "services.extraccion.main.procesar_comparativa",
+            return_value=ResultadoComparativa(csv_path=_mock_csv_output(tmp_path)),
+        )
+
+        response = self._subir(client, headers_json, "comparativas", "comparativa.xlsx", xlsx_bytes,
+                               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+        assert response.status_code == 202
+        assert cerrar_bg.await_args.kwargs == {"session_id": session_uuid, "status": "completed"}
+
+    def test_si_el_agente_falla_la_sesion_cierra_sin_traza(
+        self, client, headers_json, xlsx_bytes, mocker
+    ):
+        session_uuid = uuid.uuid4()
+        persistir, cerrar_bg, cerrar_main = self._mockear_entorno(mocker, session_uuid)
+        mocker.patch("services.extraccion.main.marcar_extraccion_fallida", new_callable=AsyncMock)
+        mocker.patch(
+            "services.extraccion.main.procesar_comparativa",
+            side_effect=RuntimeError("el agente explotó"),
+        )
+
+        response = self._subir(client, headers_json, "comparativas", "comparativa.xlsx", xlsx_bytes,
+                               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+        assert response.status_code == 202
+        persistir.assert_not_awaited()
+        cerrar_bg.assert_not_awaited()
+        cerrar_main.assert_awaited_once()
+        assert cerrar_main.await_args.kwargs == {
+            "session_id": session_uuid, "status": "failed", "error_msg": "Error interno del servidor",
+        }
+
+    def test_licitacion_nunca_manda_traza(
+        self, client, headers_json, pdf_bytes, tmp_path, mocker
+    ):
+        session_uuid = uuid.uuid4()
+        _persistir, cerrar_bg, _cerrar_main = self._mockear_entorno(mocker, session_uuid)
+        mocker.patch("services.extraccion.main.procesar_archivo", return_value=str(_mock_csv_output(tmp_path)))
+
+        response = self._subir(client, headers_json, "licitaciones", "licitacion.pdf", pdf_bytes,
+                               "application/pdf")
+
+        assert response.status_code == 202
+        assert cerrar_bg.await_args.kwargs == {"session_id": session_uuid, "status": "completed"}
+
+    def test_orden_de_compra_nunca_manda_traza(
+        self, client, headers_json, pdf_bytes, tmp_path, mocker
+    ):
+        session_uuid = uuid.uuid4()
+        _persistir, cerrar_bg, _cerrar_main = self._mockear_entorno(mocker, session_uuid)
+        mocker.patch("services.extraccion.main.procesar_orden_compra", return_value=str(_mock_csv_output(tmp_path)))
+
+        response = self._subir(client, headers_json, "ordenes", "orden.pdf", pdf_bytes, "application/pdf")
+
+        assert response.status_code == 202
+        assert cerrar_bg.await_args.kwargs == {"session_id": session_uuid, "status": "completed"}
+
+
 # ---------------------------------------------------------------------------
 # SC-23 — licitacion_id válido → propagado a schedule_persist_output
 # ---------------------------------------------------------------------------

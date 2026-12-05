@@ -58,6 +58,7 @@ async def _retry_persist(
     grupo_id: str | None = None,
     advertencias: list[str] | None = None,
     resultado_path: Path | None = None,
+    traza: dict | None = None,
     attempt: int = 0,
     max_attempts: int = _MAX_ATTEMPTS,
 ) -> None:
@@ -84,9 +85,14 @@ async def _retry_persist(
         advertencias:    Partes que el robot no pudo extraer; con alguna, la fila y la
                           sesion quedan en 'partial'.
         resultado_path:  JSON con el resultado completo de la comparativa (o None).
+        traza:           Traza del agente de comparativas (o None); va a cerrar_sesion al
+                          cerrar la sesion (completed, partial o failed), nunca a
+                          persistir_output_final (tarea 2.5).
         attempt:         Numero de intento actual (base 0, uso interno).
         max_attempts:    Maximo de intentos permitidos.
     """
+    # Solo con traza: sin ella cerrar_sesion recibe los mismos kwargs que antes.
+    extra_cierre = {"traza": traza} if traza is not None else {}
     try:
         resultado = await asyncio.wait_for(
             persistir_output_final(
@@ -122,9 +128,10 @@ async def _retry_persist(
                         session_id=session_id,
                         status="partial",
                         error_msg=mensaje_extraccion_incompleta(advertencias),
+                        **extra_cierre,
                     )
                 else:
-                    await cerrar_sesion(session_id=session_id, status="completed")
+                    await cerrar_sesion(session_id=session_id, status="completed", **extra_cierre)
             return
 
         # persistir_output_final retorno None sin exception (error interno logueado ahi)
@@ -160,6 +167,7 @@ async def _retry_persist(
                     session_id=session_id,
                     status="failed",
                     error_msg=str(exc),
+                    **extra_cierre,
                 )
             return  # NUNCA propagar
 
@@ -192,6 +200,7 @@ async def _retry_persist(
             grupo_id=grupo_id,
             advertencias=advertencias,
             resultado_path=resultado_path,
+            traza=traza,
             attempt=siguiente_intento,
             max_attempts=max_attempts,
         )
@@ -213,6 +222,7 @@ async def schedule_persist_output(
     grupo_id: str | None = None,
     advertencias: list[str] | None = None,
     resultado_path: Path | None = None,
+    traza: dict | None = None,
 ) -> None:
     """
     Registra la persistencia del resultado final como BackgroundTask de FastAPI.
@@ -242,6 +252,7 @@ async def schedule_persist_output(
         source_sha256:   SHA256 calculado del archivo original.
         advertencias:    Partes que el robot no pudo extraer (ver _retry_persist).
         resultado_path:  JSON con el resultado completo de la comparativa (o None).
+        traza:           Traza del agente de comparativas (o None, ver _retry_persist).
     """
     bg.add_task(
         _retry_persist,
@@ -258,6 +269,7 @@ async def schedule_persist_output(
         grupo_id=grupo_id,
         advertencias=advertencias,
         resultado_path=resultado_path,
+        traza=traza,
         attempt=0,
         max_attempts=_MAX_ATTEMPTS,
     )

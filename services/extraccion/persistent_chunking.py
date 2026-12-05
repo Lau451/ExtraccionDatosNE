@@ -195,6 +195,7 @@ async def cerrar_sesion(
     session_id: UUID,
     status: str,
     error_msg: str | None = None,
+    traza: dict | None = None,
 ) -> None:
     """
     Actualiza el status de una sesión y registra la fecha de cierre.
@@ -203,6 +204,9 @@ async def cerrar_sesion(
         session_id: UUID de la sesión a cerrar.
         status:     Estado final: "completed" | "partial" | "failed".
         error_msg:  Mensaje de error opcional (solo si status != "completed").
+        traza:      Traza del agente de comparativas (el mismo dict que el JSON de
+                    resultado guarda bajo "traza"); va en el mismo UPDATE, a la columna
+                    processing_sessions.traza, solo si no es None (tarea 2.5).
     """
     client = get_client()
     if client is None:
@@ -214,6 +218,8 @@ async def cerrar_sesion(
     }
     if error_msg is not None:
         payload["error_msg"] = error_msg
+    if traza is not None:
+        payload["traza"] = traza
 
     try:
         await asyncio.to_thread(

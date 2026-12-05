@@ -1508,7 +1508,9 @@
         aprobado (review-6fd945250aab64c0, 4 observaciones no bloqueantes). Aplicada a mano por el usuario
         en Supabase (SQL Editor) el 2026-12-05; verificado en la BD: traza jsonb NULL y
         formato_documento_id uuid NULL, sin default (los COMMENT quedaron con un salto de línea del copiado).
-- [ ] 2.5 Test + cambio: persistir la traza por sesión.
+- [x] 2.5 Test + cambio: persistir la traza por sesión.
+      - Ver `odd/tasks/comparativas-2-5-traza-sesion.md`: la traza del JSON viaja en `ResultadoComparativa` y
+        `cerrar_sesion` la escribe en `processing_sessions.traza` en el UPDATE de cierre (solo si existe).
 - [ ] 2.6 Test + cambio en `presupuestacion/extraccion`: `GET /extracciones/{id}/filas` devuelve
       advertencias por renglón.
 - [ ] 2.7 Frontend: advertencias visibles por renglón en `validar-extraccion`.

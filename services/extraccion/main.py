@@ -354,6 +354,7 @@ async def _procesar_documento_background(
 
         advertencias: list[str] = []
         resultado_path: Path | None = None  # full-result JSON, only comparativas write it
+        traza: dict | None = None  # agent trace, only comparativas with the agent (task 2.5)
         async with _GEMINI_SEMAPHORE:
             if tipo == "comparativas":
                 resultado_comparativa = await asyncio.to_thread(
@@ -365,6 +366,7 @@ async def _procesar_documento_background(
                 csv_generado = resultado_comparativa.csv_path
                 advertencias = resultado_comparativa.advertencias
                 resultado_path = resultado_comparativa.resultado_path
+                traza = resultado_comparativa.traza
             elif tipo == "ordenes":
                 csv_generado = await asyncio.to_thread(
                     procesar_orden_compra, destino, nombre_original,
@@ -410,6 +412,7 @@ async def _procesar_documento_background(
             grupo_id=grupo_id,
             advertencias=advertencias,
             resultado_path=resultado_path,
+            traza=traza,
         )
         await persist_bg()
 

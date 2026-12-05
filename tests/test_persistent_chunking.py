@@ -342,3 +342,61 @@ class TestCerrarSesion:
             status="failed",
             error_msg="Error de prueba",
         )
+
+
+class TestCerrarSesionTraza:
+    """Tarea 2.5 (comparativas-agente-formatos): la traza del agente va en el mismo UPDATE
+    que cierra la sesión, solo cuando hay una."""
+
+    _SESSION_ID = UUID("12345678-1234-5678-1234-567812345678")
+
+    @pytest.mark.asyncio
+    async def test_con_traza_la_manda_en_el_update_de_cierre(self, mock_supabase_client, mocker):
+        _mock, _, tablas = mock_supabase_client
+        traza = {"prompt_base": "PROMPT_BASE_V1", "rondas": {"1": 2}, "precios_perdidos": {"3": 4}}
+
+        await persistent_chunking.cerrar_sesion(
+            session_id=self._SESSION_ID, status="partial", error_msg="Extracción incompleta.", traza=traza,
+        )
+
+        tabla = tablas["processing_sessions"]
+        tabla.update.assert_called_once()
+        payload = tabla.update.call_args[0][0]
+        assert payload == {
+            "status": "partial",
+            "completed_at": mocker.ANY,
+            "error_msg": "Extracción incompleta.",
+            "traza": traza,
+        }
+        tabla.update.return_value.eq.assert_called_once_with("id", str(self._SESSION_ID))
+
+    @pytest.mark.asyncio
+    async def test_sin_traza_el_payload_queda_como_antes(self, mock_supabase_client, mocker):
+        _mock, _, tablas = mock_supabase_client
+
+        await persistent_chunking.cerrar_sesion(session_id=self._SESSION_ID, status="completed")
+
+        payload = tablas["processing_sessions"].update.call_args[0][0]
+        assert payload == {"status": "completed", "completed_at": mocker.ANY}
+        assert "traza" not in payload
+
+    @pytest.mark.asyncio
+    async def test_traza_none_no_agrega_la_clave(self, mock_supabase_client, mocker):
+        _mock, _, tablas = mock_supabase_client
+
+        await persistent_chunking.cerrar_sesion(
+            session_id=self._SESSION_ID, status="failed", error_msg="x", traza=None,
+        )
+
+        payload = tablas["processing_sessions"].update.call_args[0][0]
+        assert payload == {"status": "failed", "completed_at": mocker.ANY, "error_msg": "x"}
+
+    @pytest.mark.asyncio
+    async def test_un_error_del_update_con_traza_no_se_propaga(self, mock_supabase_client):
+        _mock, _, tablas = mock_supabase_client
+        tablas["processing_sessions"] = MagicMock()
+        tablas["processing_sessions"].update.return_value.eq.return_value.execute.side_effect = RuntimeError("boom")
+
+        await persistent_chunking.cerrar_sesion(
+            session_id=self._SESSION_ID, status="completed", traza={"capas": [1]},
+        )

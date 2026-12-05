@@ -280,6 +280,7 @@ def test_flag_on_writes_the_included_offers_to_the_csv_by_renglon_and_price(agen
         csv_path=agente["salida_cliente"] / "CLI_comparativa.csv",
         advertencias=["No se pudo extraer (página 2): respuesta truncada"],
         resultado_path=agente["salida_cliente"] / "CLI_comparativa.json",
+        traza=_JSON_AGENTE["traza"],
     )
     assert resultado.csv_path.read_bytes() == _CSV_AGENTE
 
@@ -320,6 +321,49 @@ def test_flag_on_an_agent_failure_writes_and_moves_nothing(agente):
 
     assert not agente["salida_cliente"].exists()
     agente["mover"].assert_not_called()
+
+
+# --- Task 2.5: the trace travels with the result to the session close -------------------------
+
+
+def test_flag_on_the_result_carries_the_same_trace_as_the_json(agente):
+    resultado = rc.procesar_comparativa(agente["archivo"], "CLI_comparativa.pdf")
+
+    assert resultado.traza == _JSON_AGENTE["traza"]
+    assert resultado.traza == json.loads(resultado.resultado_path.read_text(encoding="utf-8"))["traza"]
+
+
+def test_flag_on_the_trace_survives_a_json_write_error(agente):
+    agente["salida_cliente"].mkdir(parents=True)
+    (agente["salida_cliente"] / "CLI_comparativa.json").mkdir()
+
+    resultado = rc.procesar_comparativa(agente["archivo"], "CLI_comparativa.pdf")
+
+    assert resultado.resultado_path is None
+    assert resultado.traza == _JSON_AGENTE["traza"]
+
+
+def test_flag_on_the_trace_serializes_for_jsonb_with_string_keys(agente):
+    original = _resultado_agente()
+    original.traza.rondas = {2: 1}
+    original.traza.precios_perdidos = {14: 3}
+    agente["ejecutar"].return_value = original
+
+    resultado = rc.procesar_comparativa(agente["archivo"], "CLI_comparativa.pdf")
+
+    assert resultado.traza["rondas"] == {"2": 1}
+    assert resultado.traza["precios_perdidos"] == {"14": 3}
+    assert json.loads(json.dumps(resultado.traza)) == resultado.traza
+    assert resultado.traza == json.loads(resultado.resultado_path.read_text(encoding="utf-8"))["traza"]
+
+
+@pytest.mark.parametrize("valor", _off_values())
+def test_flag_off_the_result_has_no_trace(anterior, monkeypatch, valor):
+    _set_flag(monkeypatch, valor)
+
+    resultado = rc.procesar_comparativa(anterior["archivo"], "CLI_comparativa.pdf")
+
+    assert resultado.traza is None
 
 
 def test_filas_csv_edge_cases_unchanged():
