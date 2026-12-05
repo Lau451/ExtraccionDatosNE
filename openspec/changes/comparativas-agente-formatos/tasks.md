@@ -1530,6 +1530,16 @@
         las ofertas que el post-proceso excluye como `alt`. Medición `validacion.2-8c.json`: duplicados
         63/25/38; el resto igual a la ronda 2 (cobertura 141/24/117, anclaje 47/11/36, fuera de lista
         189/123/66, esquema 33/1/0, escala 197/62/135 informativa, desplazamiento 0/0/0).
+        Corrección: de los 9 duplicados "reales" de arriba solo 2 eran desacuerdos de CO-3 (624.26 r15, CP 30-26
+        r10); 4 coincidían con el esperado. Parser de columna de renglón (c9df990), CO-3 la marca más barata
+        (40b6161) y "UI" sin marca (4d8afd1), odd/tasks/comparativas-parser-columna-co3.md: corrida
+        `linea_base/20261205-094028` (COMPARATIVAS_AGENTE=on, 26/26 del caché, 0 llamadas a Gemini: el texto de
+        los bloques no cambió). Medición igual a 20261203-152010 medida contra los esperados corregidos en todos
+        los documentos (15974/16210 ofertas, 97.7% marcas; ningún documento fuera de la banda 2.0b).
+        Validadores (`validacion.json`): cobertura 115/17/98 (COMP 93-458-011 21 -> 0; 066-2026 MED 112 -> 107,
+        el bloque 2 sigue dando claves 1-107), duplicados 63/23/40 (624.26 r15 y CP 30-26 r10 ya coinciden con
+        el esperado), el resto igual (anclaje 47/11/36, fuera de lista 189/123/66, esquema 33/1/0, escala
+        197/62/135 informativa, desplazamiento 0/0/0).
 - [x] 2.9 Caché por bloque solo para los scripts de medición (nunca en producción): clave = texto y
       contexto del bloque, versión del prompt base, modelo y config. Si se cambia un criterio o un
       validador, se vuelven a pedir solo los bloques cuya clave cambió (hoy una corrida completa tarda de 40

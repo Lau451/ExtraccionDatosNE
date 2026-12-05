@@ -12,9 +12,11 @@ Two extraction fixes the 2.8 measurement surfaced, done before wiring the valida
 
 ## Tasks
 
-- [ ] T1 (S1) Test-first parser fix in `bloques.py`. Route: worker A (parallel with T2, disjoint surfaces). Commit: fix(comparativas-agente).
+- [x] T1 (S1) Test-first parser fix in `bloques.py`. Route: worker A (parallel with T2, disjoint surfaces). Commit: fix(comparativas-agente) c9df990.
+- [x] T1b (S2, L5) "UI" is no brand: `marcas_tipeo.json` sin_marca + MARCAS_TIPEO_V2. Route: parent inline. Commit: 4d8afd1.
 - [x] T2 (S2) Test-first CO-3 cheapest brand in `postproceso.py` + spec.md row. Route: worker B (parallel with T1). Commit: fix(comparativas-agente).
-- [ ] T3 (S5) Measure (parent, background): linea_base with cache + Gemini misses, medir, validators. Record in tasks.md (new 2.8 entry or a 2.2d-adjacent note) with the correction of the wrong 2.8 claim (only 2 of the 9 duplicados hits were CO-3 disagreements; 4 agreed with the expected file). Commit: docs(comparativas).
+- [ ] T4 (S1) 066-2026 MED block 2 still parses keys 1-107 (L8): diagnose and fix test-first in `bloques.py`. Route: explore for the root cause, then inline.
+- [x] T3 (S5) Measure (parent, background): linea_base with cache + Gemini misses, medir, validators. Record in tasks.md (new 2.8 entry or a 2.2d-adjacent note) with the correction of the wrong 2.8 claim (only 2 of the 9 duplicados hits were CO-3 disagreements; 4 agreed with the expected file). Commit: docs(comparativas).
 
 ## Log
 
@@ -22,3 +24,7 @@ Two extraction fixes the 2.8 measurement surfaced, done before wiring the valida
 - L2 (user, 2026-12-04, answers): Parser "Arreglo real en el parser, medir con caché + Gemini (Rec.)"; CO-3 "EN EL CASO QUE COTICEN DOS MARCAR Y NO SE REFIERA A UNA ALTERNATIVA VA LA MAS BARATA"; CP 30-26 r10 "EL OFERENTE COTIZÓ DOS MARCAS, NOS QUEDAMOS CON LA MAS BARATA"; Descartables "Anotarlo y hacerlo con la próxima corrida completa (Rec.)"; expected files "Sí, con respaldo (Rec.)".
 - L3 (explore, 2026-12-04): parser root cause above (evidence from old markdown dumps: COMP 93-458 column 0 holds Excel row numbers merged per page; 066 MED column 0 holds sheet row numbers 3-38). Keys are read only by the validators, but the column choice drives block cuts, preamble and the offer estimate, so block text may change. Post-process: of 111 alt exclusions in the run, 105 agree with expected; 6 disagree: 624.26 r15 (CO-3), CP 30-26 r10 (CO-3, kept the wrong one per expected), Descartables r1-r3 and 05-26 r129 (CO-2, model flag). ANAULA r108 has "UI" (not a brand) 1300000 vs BIOFACTOR 1414980: watch it under S2.
 - L4 (parent): expected files corrected with backups (S3); diffs checked (624.26 line 93 removed; CP 30-26 line 96 4995.00 -> 2929.00).
+- L5 (user, 2026-12-04, recorded in the test comment): ANAULA r108 DROGUERIA MONUMENTO "UI" (international units) is no brand.
+- L6 (parent, 2026-12-05): T1 left uncommitted on 2026-12-04, tests already written. `pytest tests/extraccion_agente`: 763 passed, 2 failed (the RED tests of L5, map not updated); after adding "UI" to sin_marca and bumping MARCAS_TIPEO_V2: 765 passed. Commits c9df990 (T1) and 4d8afd1 (L5). Native assess on 40b6161..HEAD: medium, review not due.
+- L7 (parent, 2026-12-05): first T3 run `linea_base/20261205-092946` is invalid: launched without `COMPARATIVAS_AGENTE=on` (default off), so every document ran the previous flow (cache_hits 0 / cache_misses 0 everywhere; c10150_sept, medicamentos OCTUBRE and F-LPR-034-26 raised NoProvidersDetectedError). Not measured; rerun with `COMPARATIVAS_AGENTE=on`.
+- L8 (parent, 2026-12-05): T3 run `linea_base/20261205-094028` (agent on): 26/26 cache hits, 0 Gemini calls. medir equal per document to 20261203-152010 re-measured against the corrected expected files (15974/16210, 97.7% brands); no document outside the 2.0b band. S2 examples hold (624.26 r15 LAFEDAR 304.75 kept, MEGALABS alt; CP 30-26 r10 2929.00 kept, 4995.00 alt; ANAULA r248 SEVOCRIS kept, ABBVIE 301935 alt; r108 UI -> sin marca alt, BIOFACTOR kept). Validators: cobertura 141/24/117 -> 115/17/98 (COMP 93-458 21 -> 0; 066 MED 112 -> 107: block 2 still parses keys 1-107, S1 not met for that block; blocks 3-6 clean), duplicados 63/25/38 -> 63/23/40, other rules unchanged. Recorded in tasks.md 2.8.
