@@ -444,34 +444,50 @@ def test_fewer_errors_with_a_new_problem_keeps_the_first_reading(pasos):
     # Round 1 finds renglon 2 but with a price not in the text: one error less, one anclaje warning new.
     nueva = _leido(bloques[0], "1", "2", ronda=1).model_copy(update={"ofertas": [
         _o(renglon="1"), _o(renglon="2", precio="99")]})
-    _documento(pasos, bloques, [_leido(bloques[0], "1")], _ronda(bloques, nueva),
-               _ronda(bloques, _faltante(bloques[0], ronda=2)))
+    _documento(pasos, bloques, [_leido(bloques[0], "1")], _ronda(bloques, nueva))
 
     resultado = agente.ejecutar(RUTA)
 
     assert [o.renglon for o in resultado.ofertas] == ["1"]
     assert [(r.ronda, r.errores, r.decision) for r in resultado.traza.reprocesos] == [
-        (0, 2, None), (1, 1, "conserva"), (2, 3, "conserva")]
+        (0, 2, None), (1, 1, "conserva")]
     assert ProblemaRonda(tipo="anclaje", severidad="advertencia", renglon="2") in resultado.traza.reprocesos[1].problemas
 
 
 def test_a_re_extraction_with_as_many_errors_keeps_the_first_reading(pasos):
     bloques = [_bloque_n(0, "1", "2")]
     otra = _leido(bloques[0], "2", ronda=1)   # renglon 2 instead of 1: one cobertura error, another key
-    _documento(pasos, bloques, [_leido(bloques[0], "1")], _ronda(bloques, otra),
-               _ronda(bloques, _leido(bloques[0], "1", ronda=2)))
+    _documento(pasos, bloques, [_leido(bloques[0], "1")], _ronda(bloques, otra))
 
     resultado = agente.ejecutar(RUTA)
 
     assert [o.renglon for o in resultado.ofertas] == ["1"]
     assert [(r.ronda, r.errores, r.decision) for r in resultado.traza.reprocesos] == [
-        (0, 1, None), (1, 1, "conserva"), (2, 1, "conserva")]
+        (0, 1, None), (1, 1, "conserva")]
 
 
-def test_at_most_two_re_extractions_per_block(pasos):
+def test_a_block_whose_round_conserves_is_not_extracted_again(pasos):
+    """S8: after a "conserva" round the next request would be identical (same reading, same problems)."""
     bloques = [_bloque_n(0, "1", "2")]
     _documento(pasos, bloques, [_leido(bloques[0], "1")], *[
         _ronda(bloques, _leido(bloques[0], "1", ronda=r)) for r in (1, 2)])
+
+    resultado = agente.ejecutar(RUTA)
+
+    assert pasos.extraer.call_count == 2   # first pass + round 1
+    assert _reextraidos(pasos) == [[0]]
+    assert resultado.traza.rondas == {0: 1}
+    assert [(r.bloque, r.ronda, r.errores, r.decision) for r in resultado.traza.reprocesos] == [
+        (0, 0, 1, None), (0, 1, 1, "conserva")]
+
+
+def test_at_most_two_re_extractions_per_block(pasos):
+    """A block that replaces with errors left in both rounds stops after round 2."""
+    bloques = [_bloque_n(0, "1", "2", "3", "4")]
+    _documento(pasos, bloques, [_leido(bloques[0], "1")],
+               _ronda(bloques, _leido(bloques[0], "1", "2", ronda=1)),
+               _ronda(bloques, _leido(bloques[0], "1", "2", "3", ronda=2)),
+               _ronda(bloques, _leido(bloques[0], ronda=2)))   # a round 3 would get it, never asked
 
     resultado = agente.ejecutar(RUTA)
 
@@ -479,20 +495,41 @@ def test_at_most_two_re_extractions_per_block(pasos):
     assert _reextraidos(pasos) == [[0], [0]]
     assert [llamada.kwargs["ronda"] for llamada in pasos.extraer.call_args_list[1:]] == [1, 2]
     assert resultado.traza.rondas == {0: 2}
+    assert [(r.ronda, r.errores, r.decision) for r in resultado.traza.reprocesos] == [
+        (0, 3, None), (1, 2, "reemplaza"), (2, 1, "reemplaza")]
+    assert [o.renglon for o in resultado.ofertas] == ["1", "2", "3"]
 
 
 def test_a_block_whose_kept_reading_has_no_errors_stops(pasos):
-    bloques = [_bloque_n(i) for i in range(4)]
+    bloques = [_bloque_n(i) for i in range(3)] + [_bloque_n(3, "4", "5")]
     primera = [_leido(bloques[0]), _faltante(bloques[1]), _leido(bloques[2]), _faltante(bloques[3])]
     _documento(pasos, bloques, primera,
-               _ronda(bloques, _leido(bloques[1], ronda=1), _faltante(bloques[3], ronda=1)),
+               _ronda(bloques, _leido(bloques[1], ronda=1), _leido(bloques[3], "4", ronda=1)),
                _ronda(bloques, _leido(bloques[3], ronda=2)))
 
     resultado = agente.ejecutar(RUTA)
 
     assert _reextraidos(pasos) == [[1, 3], [3]]
     assert resultado.traza.rondas == {1: 1, 3: 2}
-    assert sorted(o.renglon for o in resultado.ofertas) == ["1", "2", "3", "4"]
+    assert sorted(o.renglon for o in resultado.ofertas) == ["1", "2", "3", "4", "5"]
+
+
+def test_round_2_calls_the_model_only_for_the_block_that_replaced_with_errors_left(pasos):
+    """S8: block 0 conserves in round 1 and stops; block 1 replaces with an error left and goes on."""
+    bloques = [_bloque_n(0, "1", "2"), _bloque_n(1, "3", "4", "5")]
+    _documento(pasos, bloques, [_leido(bloques[0], "1"), _leido(bloques[1], "3")],
+               _ronda(bloques, _leido(bloques[0], "1", ronda=1), _leido(bloques[1], "3", "4", ronda=1)),
+               _ronda(bloques, _leido(bloques[1], ronda=2)))
+
+    resultado = agente.ejecutar(RUTA)
+
+    assert _reextraidos(pasos) == [[0, 1], [1]]
+    assert list(pasos.extraer.call_args_list[2].kwargs["problemas"]) == [1]
+    assert resultado.traza.rondas == {0: 1, 1: 2}
+    assert [(r.bloque, r.ronda, r.errores, r.decision) for r in resultado.traza.reprocesos] == [
+        (0, 0, 1, None), (0, 1, 1, "conserva"),
+        (1, 0, 2, None), (1, 1, 1, "reemplaza"), (1, 2, 0, "reemplaza")]
+    assert sorted(o.renglon for o in resultado.ofertas) == ["1", "3", "4", "5"]
 
 
 def test_an_unextracted_block_is_reprocessed_with_its_problem(pasos):
@@ -526,8 +563,8 @@ def test_validator_findings_alone_change_neither_the_advertencias_nor_the_status
     """Parent L4: 2.3 keeps the advertencias contract (the extractor's problems; non-empty is partial).
     A cobertura error left after both rounds and an anclaje warning go to the trace only."""
     bloques = [_bloque_n(0, "1", "2")]
-    _documento(pasos, bloques, [_leido(bloques[0], "1", precio="99")], *[
-        _ronda(bloques, _leido(bloques[0], "1", ronda=r, precio="99")) for r in (1, 2)])
+    _documento(pasos, bloques, [_leido(bloques[0], "1", precio="99")],
+               _ronda(bloques, _leido(bloques[0], "1", ronda=1, precio="99")))
 
     resultado = agente.ejecutar(RUTA)
 

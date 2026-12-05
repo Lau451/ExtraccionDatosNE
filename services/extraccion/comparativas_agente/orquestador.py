@@ -8,8 +8,9 @@ what was used. No format memory (3.x) yet, and the trace is returned, not persis
   rules (validar_bloque, with the document context) and the per-block warnings run on every block.
   A block with a severity "error" problem (cobertura, duplicado, esquema, or the extractor's
   bloque_sin_extraer) is extracted again with its problems in prompt layer 6, at most
-  MAX_RONDAS_REPROCESO times; only blocks still with errors in their kept reading go to the next
-  round. A re-extraction replaces the kept reading only when it has fewer errors and no new
+  MAX_RONDAS_REPROCESO times. Only a block whose round replaced its reading and that still has
+  errors goes to the next round: after a "conserva" round the next request would be identical (same
+  kept reading, same problems), so the block stops (task 2.3 S8). A re-extraction replaces the kept reading only when it has fewer errors and no new
   problem (a (tipo, renglon) absent from the kept reading, escala_precio aside); otherwise the
   kept reading stays. After a replacement the union, post-process and document context are
   rebuilt. Warnings and the informative rules (REGLAS_INFORMATIVAS) never trigger a reprocess, and
@@ -252,8 +253,10 @@ def validar_y_reprocesar(
     por_indice = {bloque.indice: bloque for bloque in bloques}
     actual = _evaluar(por_indice, list(resultados), postprocesar(crudas), perfil)
     reproceso = Reproceso(actual, set(), {}, [])
+    candidatos: Optional[set[int]] = None   # blocks allowed in this round; None: every block (round 1)
     for ronda in range(1, MAX_RONDAS_REPROCESO + 1):
-        con_errores = [r.bloque for r in actual.resultados if _errores(actual.problemas[r.bloque])]
+        con_errores = [r.bloque for r in actual.resultados if _errores(actual.problemas[r.bloque])
+                       and (candidatos is None or r.bloque in candidatos)]
         if not con_errores:
             break
         if ronda == 1:
@@ -275,6 +278,7 @@ def validar_y_reprocesar(
             reproceso.rondas[indice] = ronda
             if mejora and indice in nuevos:
                 reemplazos[indice] = nuevos[indice]
+        candidatos = set(reemplazos)   # a "conserva" block would repeat the same request (S8)
         if len(reemplazos) == len(con_errores):
             actual = candidata
         elif reemplazos:
