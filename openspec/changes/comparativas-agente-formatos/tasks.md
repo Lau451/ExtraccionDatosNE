@@ -1540,6 +1540,10 @@
         el bloque 2 sigue dando claves 1-107), duplicados 63/23/40 (624.26 r15 y CP 30-26 r10 ya coinciden con
         el esperado), el resto igual (anclaje 47/11/36, fuera de lista 189/123/66, esquema 33/1/0, escala
         197/62/135 informativa, desplazamiento 0/0/0).
+        066-2026 MED: el bloque 2 es la hoja resumen "COMPA KAIROS " (con espacio final; Referencia 1-107,
+        datos hasta 36) y los bloques 3-6 hojas auxiliares OP/OP 2/OP 3/Par: el parser está bien. Por decisión
+        del usuario (2026-12-05) la hoja se ignora en la medición (`hojas_ignoradas.json`, nombre exacto).
+        `validacion.t4.json`: cobertura 8/0/8 (nov_26 3, F-LPR-034-26 2, c10150 2, IPre 1); el resto igual.
 - [x] 2.9 Caché por bloque solo para los scripts de medición (nunca en producción): clave = texto y
       contexto del bloque, versión del prompt base, modelo y config. Si se cambia un criterio o un
       validador, se vuelven a pedir solo los bloques cuya clave cambió (hoy una corrida completa tarda de 40
