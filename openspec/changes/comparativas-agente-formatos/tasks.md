@@ -1490,6 +1490,14 @@
         "cierren" (en DocExtract ese pedido produjo resultados coherentes pero equivocados).
       - `PerfilEstructura.confianza` no decide reprocesos: la confianza que declara el modelo no está
         calibrada; deciden los validadores.
+      - Medición (b86871b, corrida `linea_base/20261205-131217`, 39 llamadas a Gemini): 39 bloques
+        reprocesados en 14 documentos, 77 rondas; 76 "conserva" y 1 "reemplaza" (34-26 bloque 0, 1 -> 0
+        errores). Ningún reproceso cambió la cantidad de errores salvo ese. medir: solo cambia 34-26 (689 ->
+        693 correctas, -5 inventadas, +1 precio distinto, +1 crítico); total 15978/16210, marcas 97.7%.
+        Validadores: cobertura 8/0/8, duplicados 62/22/40, esquema 33/1/0, resto igual. La ronda 2 después de
+        un "conserva" repite el pedido de la ronda 1 (misma lectura y mismos problemas): salió del caché en
+        la medición, pero en producción es una llamada pagada. 066-2026 MED reprocesa su hoja resumen
+        (107 errores de cobertura) aunque la medición la ignore.
 - [ ] 2.4 Migración: `processing_sessions.formato_documento_id` y `processing_sessions.traza`.
 - [ ] 2.5 Test + cambio: persistir la traza por sesión.
 - [ ] 2.6 Test + cambio en `presupuestacion/extraccion`: `GET /extracciones/{id}/filas` devuelve
