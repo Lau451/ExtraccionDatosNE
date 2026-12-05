@@ -1498,13 +1498,16 @@
         un "conserva" repite el pedido de la ronda 1 (misma lectura y mismos problemas): salió del caché en
         la medición, pero en producción es una llamada pagada. 066-2026 MED reprocesa su hoja resumen
         (107 errores de cobertura) aunque la medición la ignore.
-- [ ] 2.4 Migración: `processing_sessions.formato_documento_id` y `processing_sessions.traza`.
+- [x] 2.4 Migración: `processing_sessions.formato_documento_id` y `processing_sessions.traza`.
       - `supabase/migrations/0049_processing_sessions_traza.sql` (+ `.down.sql`, guard
         `tests/extraccion/test_migracion_0049_traza.py`): las dos columnas NULL, sin FK (formatos_documento
         es de la etapa 3). Usuario 2026-12-05: la traza va en processing_sessions como dice el design.
         Estado de la BD antes de aplicar (solo lectura): pg_cron no está instalado (el TTL de 0003 nunca
         corrió); schema_migrations registra hasta 0034 (0035-0048 aplicadas a mano); formato_usado_id
-        existe en la BD sin migración en el repo. Falta aplicarla en Supabase.
+        existe en la BD sin migración en el repo. Verificación independiente: pasa con notas; review nativo
+        aprobado (review-6fd945250aab64c0, 4 observaciones no bloqueantes). Aplicada a mano por el usuario
+        en Supabase (SQL Editor) el 2026-12-05; verificado en la BD: traza jsonb NULL y
+        formato_documento_id uuid NULL, sin default (los COMMENT quedaron con un salto de línea del copiado).
 - [ ] 2.5 Test + cambio: persistir la traza por sesión.
 - [ ] 2.6 Test + cambio en `presupuestacion/extraccion`: `GET /extracciones/{id}/filas` devuelve
       advertencias por renglón.
