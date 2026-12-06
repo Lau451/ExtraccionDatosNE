@@ -198,6 +198,16 @@ class MiembroGrupo(BaseModel):
     source_filename: str
 
 
+class ProblemaFila(BaseModel):
+    """A problem the comparativas agent found (`traza.problemas` of the result JSON), as the
+    validation screen shows it (comparativas-agente-formatos 2.6)."""
+
+    tipo: str
+    severidad: Literal["error", "advertencia"]
+    bloque: int | None = None
+    detalle: str
+
+
 class FilasExtraccionOut(BaseModel):
     extraction_id: str
     document_type: DocumentType
@@ -224,6 +234,12 @@ class FilasExtraccionOut(BaseModel):
     # presupuestador-v1 T3: the proceso a validated licitación/directa created,
     # so the screen can offer its matching. None until validated, and for an OC.
     proceso_comercial_id: str | None = None
+    # comparativas-agente-formatos 2.6: the agent's problems (errors and warnings)
+    # keyed by normalized renglón, also for renglones without a visible row; the
+    # ones without renglón in advertencias_generales. Empty for other document
+    # types and when the result JSON has no usable trace.
+    advertencias_por_renglon: dict[str, list[ProblemaFila]] = Field(default_factory=dict)
+    advertencias_generales: list[ProblemaFila] = Field(default_factory=list)
 
 
 # -- Resolución de cliente (D3 / D3.1 / D3.2, Phase 3) -----------------------

@@ -1511,8 +1511,11 @@
 - [x] 2.5 Test + cambio: persistir la traza por sesión.
       - Ver `odd/tasks/comparativas-2-5-traza-sesion.md`: la traza del JSON viaja en `ResultadoComparativa` y
         `cerrar_sesion` la escribe en `processing_sessions.traza` en el UPDATE de cierre (solo si existe).
-- [ ] 2.6 Test + cambio en `presupuestacion/extraccion`: `GET /extracciones/{id}/filas` devuelve
+- [x] 2.6 Test + cambio en `presupuestacion/extraccion`: `GET /extracciones/{id}/filas` devuelve
       advertencias por renglón.
+      - Ver `odd/tasks/comparativas-2-6-advertencias-filas.md`: `advertencias_por_renglon` (renglón normalizado ->
+        problemas de `traza.problemas`, errores y advertencias, también renglones sin fila visible) y
+        `advertencias_generales` (sin renglón); vacíos si no hay JSON o traza utilizable, nunca falla.
 - [ ] 2.7 Frontend: advertencias visibles por renglón en `validar-extraccion`.
 - [ ] 2.8 Medición. Revisar falsos positivos del anclaje sobre el set de referencia y ajustar (con 2.2c,
       sin llamar a Gemini). La etapa se acepta con 2.0a-2.0c: errores críticos que no suben y ningún

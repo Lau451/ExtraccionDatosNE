@@ -1,4 +1,5 @@
 import csv
+import json
 import logging
 import re
 import uuid
@@ -7,6 +8,7 @@ from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from typing import Any
 
 from postgrest.exceptions import APIError
+from pydantic import ValidationError as PydanticValidationError
 from supabase import Client
 
 from services.presupuestacion.core.audit import registrar_cambio, registrar_evento_ciclo_vida
@@ -30,6 +32,7 @@ from services.presupuestacion.extraccion.models import (
     MiembroGrupo,
     NuevoProcesoIn,
     OrdenCompraOverride,
+    ProblemaFila,
     ResultadoValidarExtraccion,
 )
 from services.presupuestacion.matching.service import registrar_matching, resolver_matching
@@ -89,6 +92,55 @@ def _precio_para_orden(fila: dict[str, str]) -> Decimal:
         # El extractor solo escribe precios válidos; un CSV tocado a mano no
         # rompe la lectura, la fila queda al final de su renglón.
         return Decimal("Infinity")
+
+
+def _normalizar_renglon(renglon: Any) -> str:
+    """Same rule as the comparativas extractor's `normalizar_renglon`: "1", "1.0",
+    " 1 " and "01" are "1"; other numbers ("3.1", "12-A") as written."""
+    texto = str(renglon).strip()
+    entero = re.fullmatch(r"(\d+)(?:\.0+)?", texto)
+    return str(int(entero.group(1))) if entero else texto
+
+
+def _advertencias_del_resultado(
+    resultado_path: str | None,
+) -> tuple[dict[str, list[ProblemaFila]], list[ProblemaFila]]:
+    """comparativas-agente-formatos 2.6: the agent's problems (`traza.problemas` of the
+    result JSON), by normalized renglón plus the ones without renglón, in JSON order.
+    Never fails: no path, an unreadable or invalid file, or a JSON without a usable
+    trace give nothing; a malformed problem is skipped. The JSON's flat `advertencias`
+    strings are not used: they are already in `traza.problemas`."""
+    por_renglon: dict[str, list[ProblemaFila]] = {}
+    generales: list[ProblemaFila] = []
+    if not resultado_path:
+        return por_renglon, generales
+    try:
+        with open(resultado_path, encoding="utf-8") as archivo:
+            resultado = json.load(archivo)
+    except (OSError, ValueError) as exc:
+        logger.warning(
+            "advertencias por renglón: no se pudo leer el resultado %s — %s: %s",
+            resultado_path, type(exc).__name__, exc,
+        )
+        return por_renglon, generales
+
+    traza = resultado.get("traza") if isinstance(resultado, dict) else None
+    problemas = traza.get("problemas") if isinstance(traza, dict) else None
+    if not isinstance(problemas, list):
+        return por_renglon, generales
+    for crudo in problemas:
+        if not isinstance(crudo, dict):
+            continue
+        try:
+            problema = ProblemaFila.model_validate(crudo)
+        except PydanticValidationError:
+            continue
+        renglon = crudo.get("renglon")
+        if renglon is None or not str(renglon).strip():
+            generales.append(problema)
+        else:
+            por_renglon.setdefault(_normalizar_renglon(renglon), []).append(problema)
+    return por_renglon, generales
 
 
 def _top_3_por_renglon(filas: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -266,11 +318,17 @@ def leer_filas_extraccion(
         )
 
     columnas, filas_completas = _leer_filas_csv_con_columnas(extraction["csv_disk_path"])
+    advertencias_por_renglon: dict[str, list[ProblemaFila]] = {}
+    advertencias_generales: list[ProblemaFila] = []
     if document_type == "comparativa":
         # PA-1 opción B: se muestran las 3 más baratas por renglón. La pantalla
         # las agrupa por renglón y pagina de a MAX_FILAS_EDITABLES (0.11), así que
         # el tope no bloquea la edición de comparativas.
         filas_completas = _top_3_por_renglon(filas_completas)
+        # 2.6: los problemas del agente, también de renglones sin fila visible.
+        advertencias_por_renglon, advertencias_generales = _advertencias_del_resultado(
+            extraction.get("resultado_path")
+        )
     filas_leidas = len(filas_completas)
     editable = document_type == "comparativa" or filas_leidas <= MAX_FILAS_EDITABLES
 
@@ -292,6 +350,8 @@ def leer_filas_extraccion(
         # listar_extracciones (D11).
         orden_compra_id=_resolver_orden_compra_id(client, extraction_id=extraction["id"]),
         proceso_comercial_id=extraction.get("proceso_comercial_id"),
+        advertencias_por_renglon=advertencias_por_renglon,
+        advertencias_generales=advertencias_generales,
     )
 
 

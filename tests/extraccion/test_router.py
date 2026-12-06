@@ -1,3 +1,4 @@
+import json
 import secrets
 import uuid
 from unittest.mock import MagicMock
@@ -367,6 +368,32 @@ def test_obtener_filas_extraccion_comparativa_tipa_por_document_type(
     assert resultado.document_type == "comparativa"
     assert resultado.columnas == ["renglon", "proveedor", "marca", "precio"]
     assert resultado.filas[0]["proveedor"] == "Proveedor A"
+
+
+@pytest.mark.integration
+def test_obtener_filas_extraccion_comparativa_devuelve_advertencias_por_renglon(
+    service_client, seed_drogueria, seed_proceso_comercial, seed_extraction_result_factory,
+    seed_usuario_sistema, tmp_path,
+):
+    # Task 2.6 S6: the router's select brings resultado_path, so the JSON's problems arrive.
+    resultado_path = tmp_path / "resultado.json"
+    resultado_path.write_text(json.dumps({"version": 2, "traza": {"problemas": [
+        {"tipo": "anclaje", "severidad": "advertencia", "bloque": 0, "renglon": "1", "detalle": "x"},
+    ]}}), encoding="utf-8")
+    extraction = seed_extraction_result_factory(
+        "comparativa",
+        filas=[{"renglon": "1", "proveedor": "Proveedor A", "marca": "ELEA", "precio": "12.50"}],
+        columnas=["renglon", "proveedor", "marca", "precio"],
+        resultado_path=str(resultado_path),
+    )
+
+    resultado = router.obtener_filas_extraccion_endpoint(
+        extraction["id"],
+        usuario=_usuario(id=seed_usuario_sistema["id"], drogueria_id=seed_drogueria["id"]),
+        user_client=service_client,
+    )
+
+    assert [p.detalle for p in resultado.advertencias_por_renglon["1"]] == ["x"]
 
 
 @pytest.mark.integration
