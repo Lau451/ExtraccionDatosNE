@@ -17,7 +17,9 @@ import { NuevoProcesoForm, type ClaseProceso } from './components/NuevoProcesoFo
 import { OrdenCompraSelector } from './components/OrdenCompraSelector'
 import { PaginacionRenglones } from './components/PaginacionRenglones'
 import { ProcesoComercialSelector } from './components/ProcesoComercialSelector'
+import { ResumenAdvertencias } from './components/ResumenAdvertencias'
 import { TablaEditable } from './components/TablaEditable'
+import { problemasDeRenglon, problemasSinGrupo } from './advertenciasComparativa'
 import { MAX_FILAS_EDITABLES } from './constants'
 import { agruparPorRenglon, paginarPorRenglon } from './paginacionComparativa'
 import { useFilasEditables } from './useFilasEditables'
@@ -287,14 +289,23 @@ export function ValidarExtraccionDetalle({ extractionId, rowCountHint }: Props) 
     .slice(0, paginaActual)
     .reduce((total, gruposAnteriores) => total + gruposAnteriores.reduce((n, g) => n + g.filas.length, 0), 0)
   const filasConError = new Set(Object.keys(hook.erroresPorCelda).map((clave) => clave.split(':')[0]))
+  // Comparativas 2.7 -- problemas del agente (2.6): solo informan, nunca
+  // bloquean "Confirmar validación" (S2). Ausentes en extracciones viejas.
+  const porRenglon = (esComparativa && filasQuery.data.advertencias_por_renglon) || {}
+  const generales = (esComparativa && filasQuery.data.advertencias_generales) || []
   const resumenPaginas = paginas.map((grupos) => {
     const renglones = grupos.flatMap((grupo) => (grupo.renglon === null ? [] : [grupo.renglon]))
     return {
       primerRenglon: renglones[0] ?? null,
       ultimoRenglon: renglones[renglones.length - 1] ?? null,
       tieneErrores: grupos.some((grupo) => grupo.filas.some((fila) => filasConError.has(fila._id))),
+      tieneAdvertencias: grupos.some((grupo) => problemasDeRenglon(porRenglon, grupo.renglon).length > 0),
     }
   })
+  const sinGrupo = problemasSinGrupo(
+    porRenglon,
+    paginas.flatMap((grupos) => grupos.flatMap((grupo) => (grupo.renglon === null ? [] : [grupo.renglon]))),
+  )
 
   const motivo = esOrdenCompra ? null : motivoSinConfirmar()
   const puedeConfirmar = esOrdenCompra
@@ -353,6 +364,7 @@ export function ValidarExtraccionDetalle({ extractionId, rowCountHint }: Props) 
 
       {esComparativa ? (
         <div className="space-y-3">
+          <ResumenAdvertencias generales={generales} sinGrupo={sinGrupo} />
           {paginas.length > 1 && (
             <PaginacionRenglones paginas={resumenPaginas} actual={paginaActual} onCambiar={setPagina} />
           )}
@@ -361,6 +373,7 @@ export function ValidarExtraccionDetalle({ extractionId, rowCountHint }: Props) 
             filas={filasPagina}
             grupos={gruposPagina}
             indiceInicial={filasAntesDePagina}
+            advertenciasPorRenglon={porRenglon}
             erroresPorCelda={hook.erroresPorCelda}
             onActualizarCelda={hook.actualizarCelda}
             onRevertirCelda={hook.revertirCelda}

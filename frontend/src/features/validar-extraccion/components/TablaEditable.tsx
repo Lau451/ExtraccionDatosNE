@@ -1,8 +1,11 @@
 import { useRef } from 'react'
 import clsx from 'clsx'
+import type { ProblemaFila } from '@/lib/api/extracciones'
+import { problemasDeRenglon } from '../advertenciasComparativa'
 import type { GrupoRenglon } from '../paginacionComparativa'
 import { importeNoCoincide, type CampoConfig, type FilaEditable } from '../useFilasEditables'
 import { CeldaEditable } from './CeldaEditable'
+import { ProblemasRenglon } from './ProblemasRenglon'
 
 const ETIQUETA_CAMPO: Record<string, string> = {
   item: 'Item',
@@ -64,6 +67,9 @@ interface Props {
   grupos?: GrupoRenglon[]
   /** Filas de páginas anteriores, para numerar "fila N" sobre el total. */
   indiceInicial?: number
+  /** Comparativas 2.7 -- problemas del agente por renglón normalizado; se
+   * muestran en el encabezado de cada grupo. Sin la prop, nada cambia. */
+  advertenciasPorRenglon?: Record<string, ProblemaFila[]>
 }
 
 function tituloGrupo({ renglon, filas }: GrupoRenglon): string {
@@ -84,6 +90,7 @@ export function TablaEditable({
   onAgregarFila,
   grupos,
   indiceInicial = 0,
+  advertenciasPorRenglon,
 }: Props) {
   // "Borrar" es un toggle (`_borrada: !fila._borrada` en el hook), no una baja
   // definitiva -- si la fila desaparece de la tabla apenas se la marca, ese
@@ -220,6 +227,7 @@ export function TablaEditable({
                   className="px-3 py-1.5 text-left text-xs font-semibold text-slate-600"
                 >
                   {tituloGrupo(grupo)}
+                  <ProblemasRenglon problemas={problemasDeRenglon(advertenciasPorRenglon ?? {}, grupo.renglon)} />
                 </th>
               </tr>
               {grupo.filas.map((fila) => renderFila(fila, posicion.get(fila._id) ?? 0))}

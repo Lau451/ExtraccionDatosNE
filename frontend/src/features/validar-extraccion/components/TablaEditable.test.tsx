@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { CampoConfig, FilaEditable } from '../useFilasEditables'
 import { TablaEditable } from './TablaEditable'
@@ -221,5 +221,61 @@ describe('TablaEditable — layout ancho por columna (T3)', () => {
     const celda = boton.closest('td')
     expect(celda?.className).toMatch(/sticky/)
     expect(celda?.className).toMatch(/right-0/)
+  })
+})
+
+describe('TablaEditable — problemas por renglón en el encabezado del grupo (2.7)', () => {
+  const CAMPOS_COMPARATIVA: CampoConfig[] = [
+    { campo: 'renglon', tipo: 'texto' },
+    { campo: 'proveedor', tipo: 'texto' },
+    { campo: 'precio', tipo: 'decimal-positivo' },
+  ]
+  const filasRenglon01: FilaEditable[] = [
+    { _id: 'original-0', _nueva: false, _borrada: false, renglon: '01', proveedor: 'A', precio: '1' },
+    { _id: 'original-1', _nueva: false, _borrada: false, renglon: '01', proveedor: 'B', precio: '2' },
+  ]
+  const grupos = [{ renglon: '01', filas: filasRenglon01 }]
+
+  function propsComparativa() {
+    return { ...props(filasRenglon01), campos: CAMPOS_COMPARATIVA, grupos }
+  }
+
+  it('el grupo "01" toma los problemas de la clave "1" y mantiene su título', () => {
+    render(
+      <TablaEditable
+        {...propsComparativa()}
+        advertenciasPorRenglon={{
+          '1': [
+            { tipo: 'duplicado', severidad: 'error', bloque: 1, detalle: 'Proveedor A repetido' },
+            { tipo: 'escala_precio', severidad: 'advertencia', bloque: null, detalle: 'Precio x1000' },
+          ],
+        }}
+      />,
+    )
+
+    const encabezado = screen.getByRole('rowheader', { name: /^renglón 01 · 2 ofertas/i })
+    expect(encabezado).toHaveTextContent(/^Renglón 01 · 2 ofertas/)
+    const boton = within(encabezado).getByRole('button', { name: /1 error.*1 advertencia/ })
+    fireEvent.click(boton)
+    expect(within(encabezado).getByText(/Proveedor A repetido/)).toBeInTheDocument()
+  })
+
+  it('sin la prop no hay botón de problemas y el encabezado queda igual', () => {
+    render(<TablaEditable {...propsComparativa()} />)
+
+    const encabezado = screen.getByRole('rowheader', { name: 'Renglón 01 · 2 ofertas' })
+    expect(encabezado.innerHTML).toBe('Renglón 01 · 2 ofertas')
+    expect(within(encabezado).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('con la prop pero sin problemas del renglón, el encabezado queda igual', () => {
+    render(
+      <TablaEditable
+        {...propsComparativa()}
+        advertenciasPorRenglon={{ '2': [{ tipo: 'cobertura', severidad: 'error', bloque: null, detalle: 'x' }] }}
+      />,
+    )
+
+    expect(screen.getByRole('rowheader', { name: 'Renglón 01 · 2 ofertas' }).innerHTML).toBe('Renglón 01 · 2 ofertas')
   })
 })

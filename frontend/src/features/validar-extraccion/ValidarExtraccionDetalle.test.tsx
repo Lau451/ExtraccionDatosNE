@@ -1081,3 +1081,140 @@ describe('ValidarExtraccionDetalle — comparativa agrupada por renglón y pagin
     expect(vi.mocked(validarExtraccion).mock.calls[0][1]).toEqual({ proceso_comercial_id: 'proc-1', filas: esperadas })
   }, 30000)
 })
+
+describe('ValidarExtraccionDetalle — problemas del agente por renglón (comparativas 2.7)', () => {
+  const FILAS = [
+    { renglon: '01', proveedor: 'Proveedor A', marca: '', precio: '1' },
+    { renglon: '01', proveedor: 'Proveedor B', marca: '', precio: '2' },
+    { renglon: '2', proveedor: 'Proveedor A', marca: '', precio: '3' },
+  ]
+  const CON_PROBLEMAS = {
+    advertencias_por_renglon: {
+      '1': [
+        { tipo: 'duplicado', severidad: 'error' as const, bloque: 1, detalle: 'Proveedor A repetido' },
+        { tipo: 'escala_precio', severidad: 'advertencia' as const, bloque: 1, detalle: 'Precio x1000' },
+      ],
+      '9': [{ tipo: 'cobertura', severidad: 'advertencia' as const, bloque: null, detalle: 'El renglón 9 no tiene ofertas' }],
+    },
+    advertencias_generales: [
+      { tipo: 'bloque_sin_extraer', severidad: 'error' as const, bloque: 3, detalle: 'No se extrajo la página 3' },
+    ],
+  }
+
+  function mockComparativaCon(filas: Record<string, string>[], extra: object = {}) {
+    vi.mocked(listarProcesosComerciales).mockResolvedValue([
+      { id: 'proc-1', nombre: 'Hospital Sayago - LIC 14/2026', clase: 'licitacion', estado: 'abierto' },
+    ])
+    vi.mocked(obtenerFilasExtraccion).mockResolvedValue({
+      extraction_id: 'abc',
+      document_type: 'comparativa',
+      row_count: filas.length,
+      filas_leidas: filas.length,
+      editable: true,
+      columnas: ['renglon', 'proveedor', 'marca', 'precio'],
+      filas,
+      ...extra,
+    })
+  }
+
+  async function elegirProceso() {
+    const selector = (await screen.findAllByRole('combobox'))[0]
+    await within(selector).findByRole('option', { name: 'Hospital Sayago - LIC 14/2026' })
+    fireEvent.change(selector, { target: { value: 'proc-1' } })
+  }
+
+  const botonConfirmar = () => screen.getByRole('button', { name: /^confirmar validación$/i })
+
+  it('panel arriba de la tabla con los generales y el renglón sin filas; badges en el grupo visible', async () => {
+    mockComparativaCon(FILAS, CON_PROBLEMAS)
+    renderConQueryClient(<ValidarExtraccionDetalle extractionId="abc" rowCountHint={0} />)
+
+    const panel = await screen.findByRole('region', { name: 'Problemas detectados fuera de la tabla' })
+    expect(within(panel).getByText('General')).toBeInTheDocument()
+    expect(within(panel).getByText(/No se extrajo la página 3/)).toBeInTheDocument()
+    expect(within(panel).getByText('Renglón 9')).toBeInTheDocument()
+    expect(within(panel).getByText(/El renglón 9 no tiene ofertas/)).toBeInTheDocument()
+    expect(within(panel).queryByText('Renglón 1')).not.toBeInTheDocument()
+
+    const encabezado = screen.getByRole('rowheader', { name: /^renglón 01 · 2 ofertas/i })
+    const boton = within(encabezado).getByRole('button', { name: /1 error.*1 advertencia/ })
+    fireEvent.click(boton)
+    expect(within(encabezado).getByText(/Proveedor A repetido/)).toBeInTheDocument()
+    expect(within(screen.getByRole('rowheader', { name: /^renglón 2 · 1 oferta/i })).queryByRole('button')).toBeNull()
+    // el panel va antes que la tabla
+    expect(panel.compareDocumentPosition(encabezado) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('los problemas no bloquean "Confirmar validación" (mismo estado que sin problemas)', async () => {
+    mockComparativaCon(FILAS, CON_PROBLEMAS)
+    renderConQueryClient(<ValidarExtraccionDetalle extractionId="abc" rowCountHint={0} />)
+    await screen.findByRole('region', { name: 'Problemas detectados fuera de la tabla' })
+    expect(botonConfirmar()).toBeDisabled()
+    expect(screen.getByText('Elegí el proceso comercial')).toBeInTheDocument()
+
+    await elegirProceso()
+
+    expect(botonConfirmar()).toBeEnabled()
+    expect(screen.queryByText('Elegí el proceso comercial')).not.toBeInTheDocument()
+  })
+
+  it('sin los campos (mocks/extracciones viejas): ni panel ni badges', async () => {
+    mockComparativaCon(FILAS)
+    renderConQueryClient(<ValidarExtraccionDetalle extractionId="abc" rowCountHint={0} />)
+
+    const encabezado = await screen.findByRole('rowheader', { name: 'Renglón 01 · 2 ofertas' })
+    expect(within(encabezado).queryByRole('button')).toBeNull()
+    expect(screen.queryByRole('region', { name: /problemas detectados/i })).not.toBeInTheDocument()
+
+    await elegirProceso()
+    expect(botonConfirmar()).toBeEnabled()
+  })
+
+  it('campos vacíos: ni panel ni badges', async () => {
+    mockComparativaCon(FILAS, { advertencias_por_renglon: {}, advertencias_generales: [] })
+    renderConQueryClient(<ValidarExtraccionDetalle extractionId="abc" rowCountHint={0} />)
+
+    const encabezado = await screen.findByRole('rowheader', { name: 'Renglón 01 · 2 ofertas' })
+    expect(within(encabezado).queryByRole('button')).toBeNull()
+    expect(screen.queryByRole('region', { name: /problemas detectados/i })).not.toBeInTheDocument()
+  })
+
+  it('marca en ámbar la página que tiene un renglón con problemas', async () => {
+    const filas = Array.from({ length: 167 }, (_, i) =>
+      ['A', 'B', 'C'].map((proveedor, oferta) => ({
+        renglon: String(i + 1),
+        proveedor: `Proveedor ${proveedor}`,
+        marca: '',
+        precio: String(oferta + 1),
+      })),
+    ).flat()
+    mockComparativaCon(filas, {
+      advertencias_por_renglon: {
+        '167': [{ tipo: 'anclaje', severidad: 'advertencia', bloque: 5, detalle: 'Renglón anclado dudoso' }],
+      },
+    })
+    renderConQueryClient(<ValidarExtraccionDetalle extractionId="abc" rowCountHint={0} />)
+
+    const paginacion = await screen.findByRole('navigation', { name: /páginas/i })
+    expect(within(paginacion).getByRole('button', { name: 'Ir a la página 2 (tiene problemas detectados)' })).toBeInTheDocument()
+    expect(within(paginacion).getByRole('button', { name: 'Ir a la página 1' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: /problemas detectados/i })).not.toBeInTheDocument()
+  }, 20000)
+
+  it('licitación con campos de problemas: no muestra panel ni badges', async () => {
+    vi.mocked(obtenerFilasExtraccion).mockResolvedValue({
+      extraction_id: 'abc',
+      document_type: 'licitacion',
+      row_count: 1,
+      filas_leidas: 1,
+      editable: true,
+      columnas: ['item', 'cantidad', 'descripcion'],
+      filas: [{ item: '1', cantidad: '1', descripcion: 'Uno' }],
+      ...CON_PROBLEMAS,
+    })
+    renderConQueryClient(<ValidarExtraccionDetalle extractionId="abc" rowCountHint={1} />)
+
+    expect(await screen.findByRole('textbox', { name: 'Descripción fila 1' })).toHaveValue('Uno')
+    expect(screen.queryByRole('region', { name: /problemas detectados/i })).not.toBeInTheDocument()
+  })
+})

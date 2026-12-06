@@ -56,6 +56,15 @@ export interface MiembroGrupo {
   source_filename: string
 }
 
+/** Comparativas 2.6 -- un problema que el agente detectó al extraer una
+ * comparativa (`ProblemaFila` del backend). `bloque` no se muestra (2.7). */
+export interface ProblemaFila {
+  tipo: string
+  severidad: 'error' | 'advertencia'
+  bloque: number | null
+  detalle: string
+}
+
 export interface FilasExtraccionOut {
   extraction_id: string
   document_type: DocumentType
@@ -84,6 +93,11 @@ export interface FilasExtraccionOut {
   // presupuestador-v1 T3: proceso a validated licitación/directa created
   // (`FilasExtraccionOut.proceso_comercial_id`); the screen offers its matching.
   proceso_comercial_id?: string | null
+  // Comparativas 2.6: problemas del agente por renglón (clave = renglón
+  // normalizado) y sin renglón. Opcionales por retrocompat con mocks y
+  // extracciones viejas (mismo criterio que `advertencias_cabecera`).
+  advertencias_por_renglon?: Record<string, ProblemaFila[]>
+  advertencias_generales?: ProblemaFila[]
 }
 
 /** Mismos nombres de columna que `services/presupuestacion/extraccion/models.py`
