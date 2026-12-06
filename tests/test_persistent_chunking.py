@@ -13,6 +13,7 @@ from uuid import UUID
 from unittest.mock import MagicMock
 
 import pytest
+from postgrest.exceptions import APIError
 
 import services.extraccion.supabase_client as sc_module
 from services.extraccion import persistent_chunking
@@ -400,12 +401,17 @@ class TestCerrarSesionTraza:
         mocker.patch("services.extraccion.persistent_chunking.get_client", return_value=cliente)
         return cliente, tabla
 
+    @staticmethod
+    def _rechazo(mensaje="invalid input syntax for type json"):
+        """A server-side rejection, as postgrest raises it for a non-2xx response."""
+        return APIError({"message": mensaje, "code": "22P02", "hint": None, "details": None})
+
     @pytest.mark.asyncio
     async def test_si_el_update_con_traza_falla_cierra_igual_sin_la_traza(self, mocker, caplog):
         # Review R3-001/R4-001: a rejected traza must never leave the session open.
-        cliente, tabla = self._cliente(mocker, RuntimeError("invalid input syntax for type json"), MagicMock())
+        cliente, tabla = self._cliente(mocker, self._rechazo(), MagicMock())
 
-        with caplog.at_level("WARNING"):
+        with caplog.at_level("INFO"):
             await persistent_chunking.cerrar_sesion(
                 session_id=self._SESSION_ID, status="partial", error_msg="x", traza={"capas": [1]},
             )
@@ -417,10 +423,32 @@ class TestCerrarSesionTraza:
         assert segundo == {"status": "partial", "completed_at": primero["completed_at"], "error_msg": "x"}
         assert tabla.update.return_value.eq.return_value.execute.call_count == 2
         assert "sin la traza" in caplog.text
+        assert "APIError" in caplog.text
+        # Review of 2.5 (R3-002): the retry closes the session.
+        assert "Sesion cerrada" in caplog.text
+        assert "error al cerrar" not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_un_error_de_transporte_con_traza_no_reintenta_sin_la_traza(self, mocker, caplog):
+        # Review of 2.5 (R3-001/R4-001 follow-up): only a server-side rejection is about the
+        # traza; a transport error keeps the previous behavior (one attempt, logged, swallowed).
+        _cliente, tabla = self._cliente(mocker, TimeoutError("read timed out"))
+
+        with caplog.at_level("INFO"):
+            await persistent_chunking.cerrar_sesion(
+                session_id=self._SESSION_ID, status="completed", traza={"capas": [1]},
+            )
+
+        assert tabla.update.call_count == 1
+        assert "traza" in tabla.update.call_args[0][0]
+        assert "sin la traza" not in caplog.text
+        assert "Sesion cerrada" not in caplog.text
+        assert "error al cerrar" in caplog.text
+        assert "TimeoutError" in caplog.text
 
     @pytest.mark.asyncio
     async def test_si_tambien_falla_el_cierre_sin_traza_no_se_propaga(self, mocker, caplog):
-        _cliente, tabla = self._cliente(mocker, RuntimeError("boom"), RuntimeError("boom 2"))
+        _cliente, tabla = self._cliente(mocker, self._rechazo(), RuntimeError("boom 2"))
 
         with caplog.at_level("WARNING"):
             await persistent_chunking.cerrar_sesion(
@@ -429,6 +457,7 @@ class TestCerrarSesionTraza:
 
         assert tabla.update.return_value.eq.return_value.execute.call_count == 2
         assert "error al cerrar" in caplog.text
+        assert "RuntimeError" in caplog.text
 
     @pytest.mark.asyncio
     async def test_sin_cliente_con_traza_no_hace_nada(self, mocker):

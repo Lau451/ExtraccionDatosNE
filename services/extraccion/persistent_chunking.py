@@ -16,6 +16,8 @@ import logging
 from datetime import datetime, timezone
 from uuid import UUID
 
+from postgrest.exceptions import APIError
+
 from services.extraccion.supabase_client import get_client
 
 logger = logging.getLogger(__name__)
@@ -206,9 +208,12 @@ async def cerrar_sesion(
         error_msg:  Mensaje de error opcional (solo si status != "completed").
         traza:      Traza del agente de comparativas (el mismo dict que el JSON de
                     resultado guarda bajo "traza"); va en el mismo UPDATE, a la columna
-                    processing_sessions.traza, solo si no es None (tarea 2.5). Si ese
-                    UPDATE falla, se reintenta una vez sin la traza: perder la traza se
-                    acepta, que la sesión quede abierta no (review de 2.5, R3-001/R4-001).
+                    processing_sessions.traza, solo si no es None (tarea 2.5). Si el
+                    servidor rechaza ese UPDATE (APIError de postgrest), se reintenta una
+                    vez sin la traza: perder la traza se acepta, que la sesión quede
+                    abierta no (review de 2.5, R3-001/R4-001). Un error de transporte
+                    (timeout, conexión) no tiene que ver con la traza: un solo intento,
+                    como sin traza.
     """
     client = get_client()
     if client is None:
@@ -234,12 +239,12 @@ async def cerrar_sesion(
     try:
         try:
             await asyncio.to_thread(_actualizar, payload)
-        except Exception as exc:
+        except APIError as exc:
             if "traza" not in payload:
                 raise
             logger.warning(
-                "cerrar_sesion: el UPDATE con traza falló para session_id=%s, se cierra "
-                "sin la traza — %s", session_id, exc,
+                "cerrar_sesion: el servidor rechazó el UPDATE con traza para session_id=%s, "
+                "se cierra sin la traza — %s: %s", session_id, type(exc).__name__, exc,
             )
             await asyncio.to_thread(
                 _actualizar, {k: v for k, v in payload.items() if k != "traza"}
@@ -249,5 +254,6 @@ async def cerrar_sesion(
         )
     except Exception as exc:
         logger.warning(
-            "cerrar_sesion: error al cerrar session_id=%s — %s", session_id, exc
+            "cerrar_sesion: error al cerrar session_id=%s — %s: %s",
+            session_id, type(exc).__name__, exc,
         )
