@@ -17,7 +17,9 @@ validar_y_reprocesar step is wrapped while it runs to capture the profile, the b
 state after reprocessing: the kept reading of each block (re-extracted ones merged in) and its
 post-processed offers, never a reading the reprocess rejected; services/ is not changed.
 
-Per document: validar_bloque and validar_advertencias_bloque on each block with its result and
+Per document: validar_bloque, validar_advertencias_bloque and validar_columnas_corridas (task 2.2d, not
+wired into the orchestrator: measured here only; with the profile, no document context) on each block
+with its result and
 the document context (validadores.contexto_documento of the blocks, results and post-processed
 offers outside the ignored sheets, and the profile; task 2.8 round 2), validar_advertencias_ofertas on the post-processed offers (included and excluded) with
 (hoja, renglon) -> block index from the per-block results; exentos is not passed. Blocks and
@@ -31,13 +33,23 @@ differences and no problem. "desfasada" is true when the replay's included offer
 ignored sheets) differ from the run's (resumen.json "ofertas", or medicion.json correct + price
 differs + invented): the code changed since the run; it is reported, not fatal.
 
+Simulated correction (task 2.2d): each columna_corrida offer whose price is in the column of
+exactly one other provider of its renglon (validadores.columnas_corridas, destino) would move to that
+provider. Per document ("correccion") and in total: marcadas (flagged offers), corregibles (with a
+destino), and against <ref>/esperado/<documento>.csv, matched as medir_comparativas (renglon, provider
+key, price in cents): correctas_antes (the flagged offer was already right), correctas_despues and
+incorrectas_despues (moved offers that become right or stay wrong; a destino with a 5% column is also
+right at its 5% cell, as the post-process gives it that price, CO-12). Without the expected
+file those three are null.
+
 Document states: ok, sin_cache, sin_original (no original with that stem), error (with mensaje,
 also for documents the measurement could not measure or the run has no output for).
 
 Output: --salida (default RUN_DIR/validacion.json) and a table per rule with problems,
 con_diferencia, falso_positivo, precision (con_diferencia / problems with renglon) and informativa
 ("sí" for validadores.REGLAS_INFORMATIVAS, warnings that never trigger reprocessing; also an
-"informativa" flag in each rule's JSON totals). Exit code 0
+"informativa" flag in each rule's JSON totals), then the simulated correction, in total and per
+document with flagged offers. Exit code 0
 when the script ran, also with documents in sin_cache; 2 when RUN_DIR, its medicion.json, the
 reference folder or a requested document is missing.
 """
@@ -55,7 +67,7 @@ from pathlib import Path
 from typing import Any, Iterator, Optional, get_args
 
 from scripts import linea_base_comparativas as lb
-from scripts.medir_comparativas import norm_renglon
+from scripts.medir_comparativas import leer_ofertas, norm_proveedor, norm_renglon, precio_centavos
 from services.extraccion.comparativas_agente.extractor import normalizar_renglon
 from services.extraccion.comparativas_agente.modelos import (
     Bloque,
@@ -67,10 +79,12 @@ from services.extraccion.comparativas_agente.validadores import (
     REGLAS_INFORMATIVAS,
     Regla,
     ResultadoRegla,
+    columnas_corridas,
     contexto_documento,
     validar_advertencias_bloque,
     validar_advertencias_ofertas,
     validar_bloque,
+    validar_columnas_corridas,
 )
 
 ENV_VAR = lb.ENV_VAR
@@ -80,6 +94,8 @@ SALIDA = "validacion.json"
 REGLAS: tuple[str, ...] = get_args(Regla)
 DIFERENCIAS = ("faltantes", "inventadas", "precio_distinto", "marca_distinta", "columna_corrida")
 ESTADOS = ("ok", "sin_cache", "sin_original", "error")
+ESPERADO_DIR = "esperado"
+CONTEOS_CORRECCION = ("marcadas", "corregibles", "correctas_antes", "correctas_despues", "incorrectas_despues")
 _PASO = "validar_y_reprocesar"
 
 
@@ -149,19 +165,60 @@ def _bloque_por_renglon(resultados: list[ResultadoBloque]) -> dict[tuple[Optiona
     return mapa
 
 
-def _correr_validadores(captura: Captura, ignorar: frozenset[str]) -> list[ResultadoRegla]:
+def _bloques_y_resultados(captura: Captura, ignorar: frozenset[str]) -> tuple[list[Bloque], list[ResultadoBloque]]:
+    """Each kept result outside the ignored sheets with its block, in result order."""
     por_indice = {bloque.indice: bloque for bloque in captura.bloques or []}
-    reglas: list[ResultadoRegla] = []
     resultados = [r for r in captura.resultados or []
                   if r.bloque in por_indice and por_indice[r.bloque].hoja not in ignorar]
+    return [por_indice[r.bloque] for r in resultados], resultados
+
+
+def _correr_validadores(captura: Captura, ignorar: frozenset[str]) -> list[ResultadoRegla]:
+    reglas: list[ResultadoRegla] = []
+    bloques, resultados = _bloques_y_resultados(captura, ignorar)
     ofertas = [o for o in captura.ofertas or [] if o.hoja not in ignorar]
-    bloques = [por_indice[r.bloque] for r in resultados]
     documento = contexto_documento(bloques, resultados, ofertas, captura.perfil)
     for bloque, resultado in zip(bloques, resultados):
         reglas += validar_bloque(bloque, resultado, captura.perfil, documento=documento)
         reglas += validar_advertencias_bloque(bloque, resultado, captura.perfil, documento=documento)
+        reglas.append(validar_columnas_corridas(bloque, resultado, captura.perfil))
     reglas += validar_advertencias_ofertas(ofertas, captura.perfil, _bloque_por_renglon(resultados))
     return reglas
+
+
+def _clave_esperada(renglon: str, proveedor: str, precio: str) -> Optional[tuple[str, str, int]]:
+    centavos = precio_centavos(precio.replace("*", ""))
+    return None if centavos is None else (norm_renglon(renglon), norm_proveedor(proveedor), centavos)
+
+
+def correccion_simulada(captura: Captura, ignorar: frozenset[str], esperado: Optional[Path]) -> dict:
+    """What moving each columna_corrida offer to its destino would do (module doc)."""
+    claves: Optional[set] = None
+    if esperado is not None:
+        claves = {(o["_clave"][0], o["_clave"][1], o["_centavos"]) for o in leer_ofertas(esperado)[0]}
+    ofertas = []
+    for bloque, resultado in zip(*_bloques_y_resultados(captura, ignorar)):
+        for corrida in columnas_corridas(bloque, resultado, captura.perfil) or []:
+            oferta = corrida.oferta
+            antes = _clave_esperada(oferta.renglon, oferta.proveedor, oferta.precio)
+            # The moved offer: the offered price, or the destino's 5% cell (CO-12 gives it its 5% price).
+            despues = {_clave_esperada(oferta.renglon, corrida.destino, precio)
+                       for precio in (oferta.precio, *corrida.celdas_5_destino) if precio.strip()} if corrida.destino else set()
+            ofertas.append({
+                "bloque": resultado.bloque, "renglon": corrida.renglon, "proveedor": oferta.proveedor,
+                "precio": oferta.precio, "destino": corrida.destino,
+                "correcta_antes": None if claves is None else antes in claves,
+                "correcta_despues": None if claves is None or not corrida.destino else bool(despues & claves),
+            })
+    movidas = [o for o in ofertas if o["destino"]]
+    return {
+        "esperado": esperado.name if esperado is not None else None,
+        "marcadas": len(ofertas), "corregibles": len(movidas),
+        "correctas_antes": None if claves is None else sum(o["correcta_antes"] for o in ofertas),
+        "correctas_despues": None if claves is None else sum(o["correcta_despues"] for o in movidas),
+        "incorrectas_despues": None if claves is None else sum(not o["correcta_despues"] for o in movidas),
+        "ofertas": ofertas,
+    }
 
 
 def _diferencias_por_renglon(doc_medicion: dict) -> dict[str, list[dict]]:
@@ -221,12 +278,12 @@ def _documento(documento: str, estado: str, mensaje: Optional[str] = None, **otr
         "documento": documento, "archivo": None, "estado": estado, "mensaje": mensaje,
         "desfasada": None, "ofertas_corrida": None, "ofertas_repeticion": None,
         "cache_hits": None, "cache_misses": None, "reglas": {}, "problemas": [], "no_detectados": [],
-        **otros,
+        "correccion": None, **otros,
     }
 
 
 def _repetir(original: Path, doc_medicion: dict, procesar: lb.Procesar, cache: lb.CacheModelo,
-             ignorar: frozenset[str], ofertas_corrida: Optional[int]) -> dict:
+             ignorar: frozenset[str], ofertas_corrida: Optional[int], esperado: Optional[Path] = None) -> dict:
     documento = doc_medicion["documento"]
     antes = cache.contadores()
     error: Optional[Exception] = None
@@ -253,6 +310,7 @@ def _repetir(original: Path, doc_medicion: dict, procesar: lb.Procesar, cache: l
         documento, "ok", **{**base, "ofertas_repeticion": repeticion},
         desfasada=ofertas_corrida is not None and repeticion != ofertas_corrida,
         reglas=conteo, problemas=problemas, no_detectados=no_detectados,
+        correccion=correccion_simulada(captura, ignorar, esperado),
     )
 
 
@@ -271,6 +329,14 @@ def _totales(documentos: list[dict]) -> dict:
             total["problemas"] += 1
             total[problema["clasificacion"]] += 1
     return totales
+
+
+def _total_correccion(documentos: list[dict]) -> dict:
+    total = dict.fromkeys(CONTEOS_CORRECCION, 0)
+    for doc in documentos:
+        for clave in CONTEOS_CORRECCION:
+            total[clave] += (doc.get("correccion") or {}).get(clave) or 0
+    return total
 
 
 def _leer_json(path: Path) -> Any:
@@ -304,8 +370,10 @@ def validar(run_dir: Path, ref_dir: Path, cache_dir: Path, documentos: Optional[
                 resultado.append(_documento(documento, "sin_original", f"No hay original de {documento} en {ref_dir}"))
                 continue
             ignorar = frozenset(hojas_ignoradas.get(original.name) or ())
+            esperado = ref_dir / ESPERADO_DIR / f"{documento}.csv"
             resultado.append(_repetir(original, doc, procesar, cache, ignorar,
-                                      _ofertas_de_la_corrida(documento, resumen, doc)))
+                                      _ofertas_de_la_corrida(documento, resumen, doc),
+                                      esperado if esperado.is_file() else None))
         for documento in medicion.get("sin_salida") or []:
             if pedidos is None or documento in pedidos:
                 resultado.append(_documento(documento, "error", "la corrida no tiene salida para este documento"))
@@ -313,7 +381,7 @@ def validar(run_dir: Path, ref_dir: Path, cache_dir: Path, documentos: Optional[
     return {
         "corrida": str(run_dir), "cache_dir": str(cache_dir),
         "version_medicion": medicion.get("version_medicion"),
-        "documentos": resultado, "totales": _totales(resultado),
+        "documentos": resultado, "totales": _totales(resultado), "correccion": _total_correccion(resultado),
     }
 
 
@@ -334,7 +402,19 @@ def tabla(reporte: dict) -> str:
     desfasadas = [doc["documento"] for doc in reporte["documentos"] if doc["desfasada"]]
     if desfasadas:
         lineas.append(f"desfasadas: {', '.join(desfasadas)}")
+    if "correccion" in reporte:
+        lineas.append(f"corrección simulada (columna_corrida): {_conteos(reporte['correccion'])}")
+        lineas += [f"  {doc['documento']}: {_conteos(doc['correccion'])}" for doc in reporte["documentos"]
+                   if (doc.get("correccion") or {}).get("marcadas")]
     return "\n".join(lineas)
+
+
+def _conteos(correccion: dict) -> str:
+    def valor(clave: str) -> str:
+        return "-" if correccion.get(clave) is None else str(correccion[clave])
+    return (f"{valor('marcadas')} marcadas, {valor('corregibles')} corregibles, {valor('correctas_despues')} "
+            f"correctas después, {valor('incorrectas_despues')} incorrectas después, {valor('correctas_antes')} "
+            f"correctas antes")
 
 
 def main(argv: Optional[list[str]] = None) -> int:

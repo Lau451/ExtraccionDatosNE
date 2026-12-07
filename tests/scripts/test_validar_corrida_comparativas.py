@@ -30,7 +30,7 @@ from services.extraccion.comparativas_agente.validadores import ContextoDocument
 ENV = "COMPARATIVAS_REFERENCIA_DIR"
 PASOS = ("analizar_estructura", "cortar_en_bloques", "extraer_bloques", "aplicar_postproceso")
 REGLAS = ["cobertura", "duplicados", "esquema", "anclaje", "proveedor_fuera_de_lista", "escala_precio",
-          "desplazamiento"]
+          "desplazamiento", "columna_corrida"]
 
 
 # ---------------------------------------------------------------------------
@@ -336,6 +336,7 @@ def test_validar_cruza_los_problemas_con_las_diferencias_de_la_medicion(monkeypa
         "proveedor_fuera_de_lista": {"pass": 1, "fail": 0, "skip": 0},
         "escala_precio": {"pass": 0, "fail": 0, "skip": 1},
         "desplazamiento": {"pass": 1, "fail": 0, "skip": 0},
+        "columna_corrida": {"pass": 0, "fail": 0, "skip": 1},   # task 2.2d: no provider header in the text
     }
     assert _por_regla(doc["problemas"]) == [
         ("cobertura", "2", "con_diferencia"),
@@ -404,6 +405,9 @@ def test_los_validadores_reciben_lo_que_pide_la_spec(monkeypatch, tmp_path):
     monkeypatch.setattr(vc, "validar_bloque", registrar("bloque", "cobertura"))
     monkeypatch.setattr(vc, "validar_advertencias_bloque", registrar("advertencias_bloque", "anclaje"))
     monkeypatch.setattr(vc, "validar_advertencias_ofertas", registrar("advertencias_ofertas", "escala_precio"))
+    monkeypatch.setattr(vc, "validar_columnas_corridas", lambda *args, **kwargs: (
+        llamadas.append(("columnas_corridas", args, kwargs))
+        or ResultadoRegla(regla="columna_corrida", estado="skip", severidad="error", motivo_skip="x")))
 
     _validar(run_dir, ref, agente)
 
@@ -412,8 +416,10 @@ def test_los_validadores_reciben_lo_que_pide_la_spec(monkeypatch, tmp_path):
     assert llamadas == [
         ("bloque", (bloques[1], resultados[0], perfil), {"documento": documento}),
         ("advertencias_bloque", (bloques[1], resultados[0], perfil), {"documento": documento}),
+        ("columnas_corridas", (bloques[1], resultados[0], perfil), {}),   # task 2.2d
         ("bloque", (bloques[0], resultados[1], perfil), {"documento": documento}),
         ("advertencias_bloque", (bloques[0], resultados[1], perfil), {"documento": documento}),
+        ("columnas_corridas", (bloques[0], resultados[1], perfil), {}),
         ("advertencias_ofertas", (ofertas, perfil, {("H1", "2"): 1, ("H1", "1"): 0}), {}),
     ]
 
