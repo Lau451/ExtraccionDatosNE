@@ -1488,6 +1488,15 @@
 - [ ] 2.2f Columnas corridas en PDF y documentos sin mapa columna -> proveedor (de 2.2d; usuario 2026-12-07:
       "Después, como tarea aparte"): PEDIDO 1924 (encabezado del PDF partido, 45-104/241), Faltas Ocasa 17,
       F-LPR-034 5, PEDIDO 2099 2. Diagnosticar primero el texto que recibe el modelo.
+      - PEDIDO 1924 (2026-12-07, detalle en `odd/tasks/comparativas-2-2f-columnas-corridas-pdf.md`): el encabezado
+        del PDF venía en 6 filas apiladas. Usuario: "Sí, y además leer los precios sin el modelo". El parser de
+        comparativas rearma las tablas con encabezado apilado por bandas entre reglas horizontales (un
+        encabezado limpio y una fila por renglón; si algo no cierra, la tabla sale como antes; licitación y OC
+        sin cambios en 22 PDFs) y el mapa de 2.2d lee el precio del principio de la celda solo en esas tablas.
+        Tres corridas con Gemini: 230, 222 y 230/241 correctas, críticos 9, 0 y 9 (antes 45-104/241 y 120-174
+        críticos; etapa 1: 111 y 109). Pendiente: renglones 8 y 32 quedan como texto suelto; Faltas Ocasa 17,
+        F-LPR-034 5 y PEDIDO 2099 2 sin cambio; observaciones de la revisión (R3-002 extensión de banda,
+        R3-003 sin protección ante errores, R4-001 sin log del fallback, R1-001 ruta local en tests).
 - [ ] 2.2e `desestimada` sin nota en el documento (de 1.30: FARMACIA renglones 18 y 133, 12 ofertas, sin ninguna
       nota de desestimación en su fila). Validador de anclaje: una oferta `desestimada` necesita el texto de
       la desestimación en su fila o su renglon; sin él, advertencia y reproceso.
