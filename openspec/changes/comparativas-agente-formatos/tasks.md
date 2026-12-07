@@ -1345,8 +1345,16 @@
         VI FARMA 548.10 y no 522). Cambian los esperados de los documentos con columnas 5% (FARMACIA, 34-26) y
         el agente tiene que tomar ese precio. Pendiente de plan (ver la tarea 2.0e).
       - Los cortos (Pliego 461, LIC PRIV 12-26) no varían.
-- [ ] 2.0c El set de control de 1.28 se mide al cerrar la etapa 2 con la misma regla (no se arregla
+- [x] 2.0c El set de control de 1.28 se mide al cerrar la etapa 2 con la misma regla (no se arregla
       mirando sus fallas) y se informa junto con el set de referencia.
+      - Medido el 2026-12-07 (`nuevas compas\linea_base\20261207-082617`, código actual, 60 llamadas a Gemini,
+        11/11 ok; el caché queda en `nuevas compas\cache_modelo`). Base: el cierre de la etapa 1 rearmado
+        (104654 + PEDIDO 1924 de 114726), medida v3: 4602/4804, 117 críticos (116 en 1.28 se midió antes de un
+        cambio de esperado). Nueva: 4536/4804, marcas 4534, inventadas 211, críticos 182. 9 de 11 documentos
+        idénticos; LA 48 sigue 0/37 (inventadas 15 -> 22, 0 críticos).
+      - Toda la suba es PEDIDO 1924 (tabla ancha, columnas corridas, clase 2.2d): 45/241 y 174 críticos. Dos
+        corridas más sin caché con el mismo código (`20261207-090627`, `-091435`): 104 y 92 correctas, 120 y
+        133 críticos; la etapa 1 tuvo una sola muestra, 111 y 109. Decisión del usuario: "Aceptar como ruido".
 - [x] 2.0e Columnas 5% (compre santafesino): la oferta de un proveedor con columna 5% es el precio de esa
       columna (decisión del 2026-12-03 en 2.0b). Plan propuesto:
       - Inventario sin Gemini: qué documentos del set de referencia y de control tienen columnas 5% y cómo
@@ -1462,7 +1470,7 @@
 - [ ] 2.2e `desestimada` sin nota en el documento (de 1.30: FARMACIA renglones 18 y 133, 12 ofertas, sin ninguna
       nota de desestimación en su fila). Validador de anclaje: una oferta `desestimada` necesita el texto de
       la desestimación en su fila o su renglon; sin él, advertencia y reproceso.
-- [ ] 2.2c Test + script que corre los validadores sobre los JSON de una corrida guardada en
+- [x] 2.2c Test + script que corre los validadores sobre los JSON de una corrida guardada en
       `linea_base/`, sin llamar a Gemini (los bloques se regeneran desde el original con el parser, que no usa
       IA). Cruza cada problema con las diferencias de `medir_comparativas.py`: un problema sobre una oferta
       correcta es un falso positivo. Es la herramienta de 2.8.
@@ -1520,7 +1528,7 @@
       - Ver `odd/tasks/comparativas-2-7-advertencias-pantalla.md`: contadores desplegables en el encabezado de cada
         renglón, panel arriba de la tabla para problemas generales y de renglones sin fila, marca ámbar en la
         paginación; nunca bloquean "Confirmar validación".
-- [ ] 2.8 Medición. Revisar falsos positivos del anclaje sobre el set de referencia y ajustar (con 2.2c,
+- [x] 2.8 Medición. Revisar falsos positivos del anclaje sobre el set de referencia y ajustar (con 2.2c,
       sin llamar a Gemini). La etapa se acepta con 2.0a-2.0c: errores críticos que no suben y ningún
       documento que caiga fuera de su banda de ruido.
       - Ronda 1 (a497d37, detalle en `odd/tasks/comparativas-2-8-falsos-positivos.md`): un problema por salto
@@ -1570,6 +1578,18 @@
         datos hasta 36) y los bloques 3-6 hojas auxiliares OP/OP 2/OP 3/Par: el parser está bien. Por decisión
         del usuario (2026-12-05) la hoja se ignora en la medición (`hojas_ignoradas.json`, nombre exacto).
         `validacion.t4.json`: cobertura 8/0/8 (nov_26 3, F-LPR-034-26 2, c10150 2, IPre 1); el resto igual.
+      - Cierre y aceptación de la etapa 2 (2026-12-07, detalle en `odd/tasks/comparativas-2-8-falsos-positivos.md`
+        L11-L17). Reglas del usuario: base de referencia `20261205-131217` (2.3); los 21 documentos sin banda,
+        "Que no suban críticos ni bajen ofertas"; umbrales "Quedan como seguimiento".
+        Referencia: `linea_base/20261207-082617`, código actual desde el caché (188 aciertos, 0 llamadas a Gemini):
+        15978/16210, marcas 15608, críticos 126, idéntica documento por documento a 131217 (medida v3 de las
+        dos). Con banda: Pliego 461, LIC PRIV 12-26 y 624.26 adentro; PEDIDO 2099 464 (mejor que la banda);
+        FARMACIA 1007/22 críticos, igual a la muestra del caché `152010` (la otra muestra después de 2.0e,
+        `142728`, dio 1020/15): variación del modelo.
+        Control: ver 2.0c. Decisión del usuario sobre PEDIDO 1924: "Aceptar como ruido". Etapa 2 aceptada.
+        Seguimiento (no bloquean): umbrales de escala de precio y desplazamiento; anclaje por subcadena flojo
+        ("elea" ancla dentro de "telea"); banda de FARMACIA posterior a 2.0e (dos muestras, 1007-1020); banda de
+        PEDIDO 1924 (2.2d, 45-104 en 3 muestras).
 - [x] 2.9 Caché por bloque solo para los scripts de medición (nunca en producción): clave = texto y
       contexto del bloque, versión del prompt base, modelo y config. Si se cambia un criterio o un
       validador, se vuelven a pedir solo los bloques cuya clave cambió (hoy una corrida completa tarda de 40
