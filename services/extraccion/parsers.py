@@ -22,9 +22,11 @@ Supported formats:
 Anything else raises UnsupportedFormatError.
 """
 
+import bisect
 import gc
 import logging
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -1810,6 +1812,209 @@ def _palabras_libres(page, tables: list) -> list[dict]:
     )
 
 
+# Comparativas table with a stacked header, rebuilt by row bands (task 2.2f).
+# Share of the table width a horizontal rule must cover to bound a band.
+_BANDA_ANCHO_REGLA = 0.9
+# Rules closer than this are one (thick lines drawn as several edges) (pt).
+_BANDA_TOL_REGLA = 2.0
+# y tolerance of the words: the staggered lines of neighbouring cells are ~2.4 pt apart (pt).
+_BANDA_Y_TOL = 1
+# Words this close above a sub-header "Cant." are on its line ("Precio," sits 1.4 pt higher) (pt).
+_BANDA_LINEA_CANT = 2.0
+# Header word of the renglón column.
+_ITEM_ENCABEZADO = re.compile(r"^(item|renglon|reng\.?|r|n[º°o]\.?)$")
+_NUMERO_RENGLON = re.compile(r"^\d+$")
+
+
+def _sin_acentos(texto: str) -> str:
+    return "".join(
+        c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c)
+    ).lower()
+
+
+def _encabezado_apilado(table) -> bool:
+    """True when the table's header is split over staggered rows (task 2.2f, PEDIDO 1924).
+
+    Before the first row whose first two cells hold a number, at least two consecutive rows with
+    text start inside the previous one (pdfplumber cuts one tall header row at every partial rule
+    of its name fragments). A header of one row, or rows stacked one under the other, is not.
+    """
+    escalonadas = 0
+    anterior = None
+    for fila, fila_tabla in zip(table.extract(), table.rows):
+        if any(c is not None and _NUMERO_RENGLON.match(str(c).strip()) for c in fila[:2]):
+            break
+        if not any(c is not None and str(c).strip() for c in fila):
+            continue
+        top, bottom = fila_tabla.bbox[1], fila_tabla.bbox[3]
+        if anterior is not None and anterior[0] + 0.5 < top < anterior[1] - 0.5:
+            escalonadas += 1
+        anterior = (top, bottom)
+    return escalonadas >= 2
+
+
+def _reglas_anchas(edges: list[dict], bbox) -> list[float]:
+    """y of the horizontal rules that cross more than 90% of the table width, plus its top and bottom.
+
+    The segments at one y are joined (a rule drawn in pieces counts once); rules less than
+    `_BANDA_TOL_REGLA` apart are one rule at their middle.
+    """
+    x0, top, x1, bottom = bbox
+    tramos: dict[float, list[tuple[float, float]]] = {}
+    for edge in edges:
+        if edge.get("orientation") != "h":
+            continue
+        y = edge["top"]
+        a, b = max(edge["x0"], x0), min(edge["x1"], x1)
+        if top - _BANDA_TOL_REGLA <= y <= bottom + _BANDA_TOL_REGLA and b > a:
+            tramos.setdefault(round(y, 1), []).append((a, b))
+    ys = []
+    for y, lista in tramos.items():
+        lista.sort()
+        cubierto, (a0, b0) = 0.0, lista[0]
+        for a, b in lista[1:]:
+            if a <= b0:
+                b0 = max(b0, b)
+            else:
+                cubierto += b0 - a0
+                a0, b0 = a, b
+        cubierto += b0 - a0
+        if cubierto > _BANDA_ANCHO_REGLA * (x1 - x0):
+            ys.append(y)
+    grupos: list[list[float]] = []
+    for y in sorted(ys + [top, bottom]):
+        if grupos and y - grupos[-1][-1] <= _BANDA_TOL_REGLA:
+            grupos[-1].append(y)
+        else:
+            grupos.append([y])
+    return [(g[0] + g[-1]) / 2 for g in grupos]
+
+
+def _columna_de_palabra(palabra: dict, bordes: list, celdas) -> int:
+    """Column of a word: the left edge of the smallest cell holding its center, else its x band."""
+    cx, cy = _char_center(palabra)
+    dentro = [c for c in celdas if c[0] <= cx <= c[2] and c[1] <= cy <= c[3]]
+    if dentro:
+        x = min(dentro, key=lambda c: (c[2] - c[0]) * (c[3] - c[1]))[0]
+        return min(range(len(bordes) - 1), key=lambda k: abs(bordes[k] - x))
+    return min(max(bisect.bisect_right(bordes, cx) - 1, 0), len(bordes) - 2)
+
+
+def _filas_por_bandas(
+    palabras: list[dict], reglas: list[float], bordes: list, celdas=(), renglones: list[int] | None = None,
+) -> list[list[str]] | None:
+    """Rows of a table rebuilt by bands (task 2.2f), or None to keep the table as today.
+
+    A band is the space between two consecutive `reglas` (see `_reglas_anchas`); each word goes to
+    its (band, column) by its center (`_columna_de_palabra`) and each cell's words are joined top to
+    bottom. The renglón column is the one whose header holds "Item" (or Renglón, R, Nº). The bands
+    above the first band with a number in that column are the header: one row, each column's text
+    joined top to bottom; a column with a name above a "Cant." sub-header keeps only the words above
+    that "Cant." line (name tails such as "S.C." included) and the column right after it, when all
+    its header words are on or below that line ("comentario"), gets an empty header. Every band from
+    the first numbered one holds one renglón.
+
+    None when there are fewer than 2 non-empty bands, no renglón column, a band from the first
+    numbered one holding 0 or 2+ numbers in the renglón column, or `renglones` (per column, how
+    many renglón numbers pdfplumber read in it) differing, for the renglón column, from the number
+    of renglón bands.
+    """
+    ncols = len(bordes) - 1
+    if ncols < 2 or len(reglas) < 3:
+        return None
+    bandas: list[dict[int, list[dict]]] = [{} for _ in reglas[1:]]
+    for palabra in palabras:
+        k = bisect.bisect_right(reglas, _char_center(palabra)[1]) - 1
+        if 0 <= k < len(bandas):
+            bandas[k].setdefault(_columna_de_palabra(palabra, bordes, celdas), []).append(palabra)
+    bandas = [banda for banda in bandas if banda]
+    if len(bandas) < 2:
+        return None
+
+    item = next((
+        col for banda in bandas for col in sorted(banda)
+        if any(_ITEM_ENCABEZADO.match(_sin_acentos(p["text"])) for p in banda[col])
+    ), None)
+    if item is None:
+        return None
+
+    def numeros(banda: dict) -> int:
+        return sum(1 for p in banda.get(item, []) if _NUMERO_RENGLON.match(p["text"]))
+
+    primera = next((k for k, banda in enumerate(bandas) if numeros(banda)), None)
+    if not primera:
+        return None
+    datos = bandas[primera:]
+    if any(numeros(banda) != 1 for banda in datos):
+        return None
+    if renglones is not None and renglones[item] != len(datos):
+        return None
+
+    def ordenadas(lista: list[dict]) -> list[dict]:
+        return sorted(lista, key=lambda p: (p["top"], p["x0"]))
+
+    def texto(lista: list[dict]) -> str:
+        return " ".join(p["text"] for p in ordenadas(lista))
+
+    arriba: dict[int, list[dict]] = {}
+    for banda in bandas[:primera]:
+        for col, lista in banda.items():
+            arriba.setdefault(col, []).extend(lista)
+    encabezado = [texto(arriba.get(col, [])) for col in range(ncols)]
+    for col in range(ncols):
+        lista = ordenadas(arriba.get(col, []))
+        cant = next((p for p in lista if _sin_acentos(p["text"]) == "cant."), None)
+        if cant is None:
+            continue
+        linea = cant["top"] - _BANDA_LINEA_CANT
+        nombre = [p for p in lista if p["top"] < linea]
+        if not nombre:
+            continue
+        encabezado[col] = texto(nombre)
+        siguiente = arriba.get(col + 1)
+        if siguiente and all(p["top"] >= linea for p in siguiente):
+            encabezado[col + 1] = ""
+
+    return [encabezado] + [[texto(banda.get(col, [])) for col in range(ncols)] for banda in datos]
+
+
+def _tabla_por_bandas(page, table) -> list[list[str]] | None:
+    """The rows of a comparativas table with a stacked header rebuilt by bands (task 2.2f), else None.
+
+    Only for a table whose header rows are staggered (`_encabezado_apilado`); the columns are
+    pdfplumber's (the cells' left edges, as `extract()` numbers them) and the expected renglones
+    are the numbers pdfplumber read in the renglón column (several renglones may share one cell).
+    """
+    if not _encabezado_apilado(table):
+        return None
+    xs = sorted({cell[0] for cell in table.cells})
+    filas = table.extract()
+    if not filas or len(xs) != max(len(fila) for fila in filas):
+        return None
+    bordes = xs + [table.bbox[2]]
+    x0, top, x1, bottom = table.bbox
+
+    def dentro(obj) -> bool:
+        if obj.get("object_type") != "char":
+            return True
+        cx, cy = _char_center(obj)
+        return x0 <= cx <= x1 and top <= cy <= bottom
+
+    palabras = page.filter(dentro).extract_words(
+        x_tolerance=_X_TOLERANCIA_TEXTO, y_tolerance=_BANDA_Y_TOL,
+    )
+    leidos = [
+        sum(
+            1 for fila in filas if col < len(fila) and fila[col] is not None
+            for linea in str(fila[col]).split("\n") if _NUMERO_RENGLON.match(linea.strip())
+        )
+        for col in range(len(xs))
+    ]
+    return _filas_por_bandas(
+        palabras, _reglas_anchas(page.edges, table.bbox), bordes, table.cells, renglones=leidos,
+    )
+
+
 def _page_text_and_tables(page, found_tables: list, continuacion: dict | None = None) -> str:
     """Text of a pdfplumber page and its `page.find_tables()`, in reading order.
 
@@ -1836,6 +2041,10 @@ def _page_text_and_tables(page, found_tables: list, continuacion: dict | None = 
     chars outside every table that continue it, see `_colas_cortadas`) in its
     cell, and those chars leave the free text. Not done for the 1.33f header
     tables; a page without cut words gives the same output as before.
+
+    Task 2.2f: a table whose header is split over staggered rows is rebuilt by
+    row bands (see `_tabla_por_bandas`): one header row and one row per
+    renglón. When the bands do not fit, the table is read as before.
     """
     tables = sorted(found_tables, key=lambda t: t.bbox[1])
     bboxes = [t.bbox for t in tables]
@@ -1874,8 +2083,12 @@ def _page_text_and_tables(page, found_tables: list, continuacion: dict | None = 
     table_items: list[tuple[float, int, str]] = []
     usados: list[dict] = []
     for k, (table, (placed, rest)) in enumerate(zip(tables, _caracteres_sueltos(page, tables))):
+        por_bandas = None if k in subtablas else _tabla_por_bandas(page, table)
         if k in subtablas:
             md = subtablas[k]
+        elif por_bandas is not None:
+            # task 2.2f: the loose chars are inside the table's box, so the bands already hold them
+            md, rest = _rows_to_markdown(por_bandas), []
         else:
             colas = {
                 celda: [(a, cadena) for a, cadena in lista if all(free_text(c) for c in cadena)]
