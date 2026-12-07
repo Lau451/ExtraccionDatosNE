@@ -1463,7 +1463,7 @@
       una vez por renglón. Si son pocos documentos, se descarta y queda la advertencia de escala. Si se
       adopta: la tolerancia crece con la cantidad de términos y no con el monto, y se suma al requisito de
       validación de la spec.
-- [ ] 2.2d Columnas corridas por lectura del modelo sobre texto alineado (de 1.30: FARMACIA 167-170 en dos
+- [x] 2.2d Columnas corridas por lectura del modelo sobre texto alineado (de 1.30: FARMACIA 167-170 en dos
       corridas seguidas, sueltas en 624.26, PEDIDO 2099 46-47 y 066 MED). Detectarlas con un validador (precio
       bajo un proveedor cuya celda en el texto del bloque está vacía) y reprocesar el bloque (2.3); evaluar
       también una línea determinística columna -> proveedor por bloque. Medir contra la banda de 2.0b.
@@ -1475,7 +1475,19 @@
         Faltas Ocasa (PDF). Falsos positivos: c10150_sept 42 (la celda del nombre de DROG NUEVA ERA está una
         columna a la derecha de sus precios). Corrección simulada: 236 corregibles, 182 quedan correctas, 54 mal
         (45 de c10150). Control: 99 problemas, 3 falsos positivos, 0 corregibles (PEDIDO 1924 69/170 detectadas).
-        Pendiente: decisión del usuario (corregir, reprocesar o avisar).
+        Decisión del usuario: "Corregir y avisar, arreglando antes c10150 (Recomendado)".
+      - Ronda 2: c10150 sin falsos positivos (nombre del proveedor una columna a la derecha de sus precios,
+        `_nombres_corridos`). Corrección en el agente (`correccion_columnas.py`, al final de
+        `validar_y_reprocesar`, sin cambiar los pedidos al modelo): la oferta pasa al único proveedor cuya celda
+        tiene el precio y queda un aviso "Columna corrida" (advertencia, nunca reproceso) en la traza y en la
+        pantalla. Medición desde el caché, 0 llamadas: referencia `20261207-111334` críticos 126 -> 29,
+        correctas 15978 -> 16128, inventadas 240 -> 111; solo cambian 34-26 (+121), FARMACIA (+24) y 066 MED (+5),
+        ningún documento pierde. Control `20261207-111737` idéntico.
+      - Quedan las columnas corridas de PDF y de documentos sin mapa (PEDIDO 1924, Faltas Ocasa 17, F-LPR-034
+        5, PEDIDO 2099 2): tarea 2.2f.
+- [ ] 2.2f Columnas corridas en PDF y documentos sin mapa columna -> proveedor (de 2.2d; usuario 2026-12-07:
+      "Después, como tarea aparte"): PEDIDO 1924 (encabezado del PDF partido, 45-104/241), Faltas Ocasa 17,
+      F-LPR-034 5, PEDIDO 2099 2. Diagnosticar primero el texto que recibe el modelo.
 - [ ] 2.2e `desestimada` sin nota en el documento (de 1.30: FARMACIA renglones 18 y 133, 12 ofertas, sin ninguna
       nota de desestimación en su fila). Validador de anclaje: una oferta `desestimada` necesita el texto de
       la desestimación en su fila o su renglon; sin él, advertencia y reproceso.
