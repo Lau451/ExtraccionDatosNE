@@ -152,6 +152,51 @@ def test_mapa_renglon_de_la_columna_rotulada_r_antes_que_la_primera_celda():
     assert mapa_de_columnas(texto, ["ERCO", "NUEVA ERA"]) == {"3": {"ERCO": ["46890"], "NUEVA ERA": ["40941"]}}
 
 
+# c10150_sept shape (T4, S8): the DROG NUEVA ERA name cell sits one column right of its prices ("prov 8"),
+# over the empty "Total" column; NEA's merged name covers its price, brand and that price column.
+TABLA_C10150 = (
+    "| | GAMMA | | NEA | | | DROG NUEVA ERA | | | SORRENTINO |\n"
+    "| renglon | prov 4 | INDICAR | prov 7 | MARCA | prov 8 | | OBSERVACIONES | MARCA | prov 9 |\n"
+    "| | Unit | | Unit | | Unit | Total | | | Unit |\n"
+    "| 2 | 4069.08 | GOBBI | | | 4548.5 | | | GOBBI | 6527 |\n"
+    "| 26 | 990.2 | CELTYC | 1073.8 | DRAWER | 948.5 | | VTO 04/27 | DRAWER | 1213 |\n"
+)
+PROVEEDORES_C10150 = ["GAMMA", "NEA", "DROG NUEVA ERA", "SORRENTINO"]
+
+
+def test_mapa_c10150_nombre_corrido_una_columna_a_la_derecha_de_sus_precios():
+    """S8: the price column right before a name cell goes to that provider when its own columns hold no
+    price in the region and the provider on its left has another price column."""
+    mapa = mapa_de_columnas(TABLA_C10150, PROVEEDORES_C10150)
+
+    assert mapa == {
+        "2": {"GAMMA": ["4069.08", "GOBBI"], "NEA": ["", ""], "DROG NUEVA ERA": ["4548.5", "", "", "GOBBI"],
+              "SORRENTINO": ["6527"]},
+        "26": {"GAMMA": ["990.2", "CELTYC"], "NEA": ["1073.8", "DRAWER"],
+               "DROG NUEVA ERA": ["948.5", "", "VTO 04/27", "DRAWER"], "SORRENTINO": ["1213"]},
+    }
+
+
+def test_validador_c10150_precio_bajo_el_nombre_corrido_no_es_problema():
+    bloque = Bloque(indice=1, texto=TABLA_C10150, contexto="", proveedores=PROVEEDORES_C10150)
+    resultado = ResultadoBloque(bloque=1, ofertas=[
+        _o("2", "GAMMA", "4069.08"), _o("2", "DROG NUEVA ERA", "4548.5"), _o("2", "SORRENTINO", "6527"),
+        _o("26", "NEA", "1073.8"), _o("26", "DROG NUEVA ERA", "948.5"),
+    ])
+
+    regla = validar_columnas_corridas(bloque, resultado)
+
+    assert (regla.estado, regla.problemas) == ("pass", [])
+
+
+def test_mapa_columna_vacia_del_encabezado_sigue_con_el_proveedor_de_su_izquierda_si_el_siguiente_tiene_precios():
+    """S8 guard: the provider right of the price column holds prices of its own, so nothing moves."""
+    texto = ("| R | NEA | | | NUEVA ERA |\n"
+             "| 1 | 10 | X | 11 | 12 |\n")
+
+    assert mapa_de_columnas(texto, ["NEA", "NUEVA ERA"]) == {"1": {"NEA": ["10", "X", "11"], "NUEVA ERA": ["12"]}}
+
+
 def test_mapa_sin_encabezado_de_proveedores_es_vacio():
     texto = "| Nº | CANT. | ITEMS | | |\n| 37 | 30 | Guantes | 9100 | 273000 |\n"
 

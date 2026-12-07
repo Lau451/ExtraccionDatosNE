@@ -454,6 +454,36 @@ def _columna_de_renglon(encabezado: list[str], hasta: int) -> int | None:
     return next((k for k in range(hasta) if _normalizar(encabezado[k]) in _ROTULOS_DE_RENGLON), None)
 
 
+def _hay_precio(filas: list[tuple[str, list[str]]], k: int) -> bool:
+    for _, celdas in filas:
+        centavos = _precio_en_centavos(celdas[k].replace("*", "")) if celdas[k].strip() else None
+        if centavos is not None and centavos > 0:
+            return True
+    return False
+
+
+def _nombres_corridos(encabezado: list[str], duenos: dict[int, str], cinco: set[int],
+                      filas: list[tuple[str, list[str]]]) -> dict[int, int]:
+    """Price columns whose provider's name cell sits one column right of them (c10150, task 2.2d T4):
+    column k-1 -> k when k is a named non-5% column, k-1 an empty header cell another provider's merged
+    name covers, k-1 holds a price in the region's data rows, none of k's provider's columns does, and
+    the covering provider has another price column. Columns already named are never moved (FARMACIA,
+    34-26, 066 MED name every column)."""
+    movidas: dict[int, int] = {}
+    for k, nombre in duenos.items():
+        izquierda = k - 1
+        if (not encabezado[k] or k in cinco or izquierda in cinco or izquierda not in duenos
+                or encabezado[izquierda] or duenos[izquierda] == nombre):
+            continue
+        anterior = duenos[izquierda]
+        propias = [j for j, otro in duenos.items() if otro == nombre]
+        otras = [j for j, otro in duenos.items() if otro == anterior and j != izquierda]
+        if (_hay_precio(filas, izquierda) and not any(_hay_precio(filas, j) for j in propias)
+                and any(_hay_precio(filas, j) for j in otras)):
+            movidas[izquierda] = k
+    return movidas
+
+
 def celdas_de_proveedores(texto: str, proveedores: list[str]) -> dict[str, list[CeldaDeProveedor]]:
     """Normalized renglon -> the provider cells of its rows (task 2.2d), in reading order.
 
@@ -463,21 +493,23 @@ def celdas_de_proveedores(texto: str, proveedores: list[str]) -> dict[str, list[
     table. Data rows: as many cells as the header; the renglon is the cell under the header's renglon
     column ("R", "ITEM", "Nº": 066 MED has a row counter before it), else the first filled cell left of
     the first provider column (_renglon_de_fila); an ALT row belongs to the renglon above, as the 5%
-    columns' reading (_precios_5_de_una_tabla). Empty when no header row names the providers."""
-    mapa: dict[str, list[CeldaDeProveedor]] = {}
-    region, ancho, primera = -1, 0, 0
+    columns' reading (_precios_5_de_una_tabla). Empty when no header row names the providers.
+
+    A price column right before a provider's name cell goes to that provider when the region's data
+    rows say so (_nombres_corridos: c10150's DROG NUEVA ERA, task 2.2d T4)."""
+    regiones: list[tuple[list[str], dict[int, str], dict[int, tuple[str, ...]], set[int],
+                         list[tuple[str, list[str]]]]] = []
+    ancho, primera = 0, 0
     columna_renglon: int | None = None
     duenos: dict[int, str] = {}
-    propietarios: dict[int, tuple[str, ...]] = {}
-    cinco: set[int] = set()
     renglon: str | None = None
     for filas in _filas_de_tablas(texto):
         for celdas in filas:
             if _es_encabezado(celdas):
                 nombrados, nuevos, de_quien = _columnas_de_proveedores(celdas, proveedores)
                 if nombrados >= 2:
-                    region, ancho, renglon = region + 1, len(celdas), None
-                    duenos, propietarios, cinco = nuevos, de_quien, set(_columnas_5(celdas))
+                    ancho, renglon, duenos = len(celdas), None, nuevos
+                    regiones.append((celdas, nuevos, de_quien, set(_columnas_5(celdas)), []))
                     primera = min(duenos) if duenos else len(celdas)
                     columna_renglon = _columna_de_renglon(celdas, primera)
                     continue
@@ -486,8 +518,15 @@ def celdas_de_proveedores(texto: str, proveedores: list[str]) -> dict[str, list[
             izquierda = celdas[:primera]
             if not _FILA_ALT.fullmatch(next((c for c in izquierda if c), "")):
                 renglon = _renglon_de_fila(izquierda if columna_renglon is None else [celdas[columna_renglon]])
-            if renglon is None:
-                continue
+            if renglon is not None:
+                regiones[-1][4].append((renglon, celdas))
+
+    mapa: dict[str, list[CeldaDeProveedor]] = {}
+    for region, (encabezado, duenos, propietarios, cinco, filas) in enumerate(regiones):
+        duenos, propietarios = dict(duenos), dict(propietarios)
+        for columna, nombrada in _nombres_corridos(encabezado, duenos, cinco, filas).items():
+            duenos[columna], propietarios[columna] = duenos[nombrada], (duenos[nombrada],)
+        for renglon, celdas in filas:
             mapa.setdefault(renglon, []).extend(
                 CeldaDeProveedor(region=region, columna=k, dueno=duenos[k], texto=celdas[k],
                                  propietarios=propietarios[k], cinco=k in cinco)
