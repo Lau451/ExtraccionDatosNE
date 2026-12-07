@@ -1467,6 +1467,15 @@
       corridas seguidas, sueltas en 624.26, PEDIDO 2099 46-47 y 066 MED). Detectarlas con un validador (precio
       bajo un proveedor cuya celda en el texto del bloque está vacía) y reprocesar el bloque (2.3); evaluar
       también una línea determinística columna -> proveedor por bloque. Medir contra la banda de 2.0b.
+      - Ronda 1 (2026-12-07, detalle en `odd/tasks/comparativas-2-2d-columnas-corridas.md`). Usuario: "Medir las
+        dos opciones sin Gemini primero (Rec.)"; PEDIDO 1924 (PDF, encabezado partido) queda como tarea aparte.
+        Mapa columna -> proveedor (`analizador.mapa_de_columnas`) y regla `columna_corrida` (error), sin
+        conectar al orquestador. Medición solo caché (`validacion.2-2d.json`): referencia 238 problemas, 188 con
+        diferencia, 50 falsos positivos; detecta 70/70 en 34-26, 22/22 en FARMACIA, 5/5 en 066 MED, 0/17 en
+        Faltas Ocasa (PDF). Falsos positivos: c10150_sept 42 (la celda del nombre de DROG NUEVA ERA está una
+        columna a la derecha de sus precios). Corrección simulada: 236 corregibles, 182 quedan correctas, 54 mal
+        (45 de c10150). Control: 99 problemas, 3 falsos positivos, 0 corregibles (PEDIDO 1924 69/170 detectadas).
+        Pendiente: decisión del usuario (corregir, reprocesar o avisar).
 - [ ] 2.2e `desestimada` sin nota en el documento (de 1.30: FARMACIA renglones 18 y 133, 12 ofertas, sin ninguna
       nota de desestimación en su fila). Validador de anclaje: una oferta `desestimada` necesita el texto de
       la desestimación en su fila o su renglon; sin él, advertencia y reproceso.
