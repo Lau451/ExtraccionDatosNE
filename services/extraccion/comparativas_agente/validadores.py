@@ -45,6 +45,9 @@ Warnings (task 2.2; thresholds decided by the user, tuned in 2.8):
   to another provider's name, the same brand in 3+ providers) were removed in task 2.8: a lab
   bids too and same-lab offers are legit.
 
+Columna corrida (task 2.2d, error, not wired into the orchestrator): an offer whose price none of its
+provider's cells holds in the column map of the block's pipe table (validar_columnas_corridas).
+
 Document context (ContextoDocumento, task 2.8 round 2): optional on cobertura and anclaje (duplicados
 accepts it but does not use it: skipping post-process alts was reverted by the user); without it
 every rule behaves as before. A raw offer (OfertaExtraida) is matched to the
@@ -68,6 +71,7 @@ from typing import Collection, Literal, Mapping, Optional, Sequence
 from pydantic import BaseModel, Field
 
 from .extractor import _clave_proveedor as _clave_de_lista
+from .analizador import CeldaDeProveedor, celdas_de_proveedores
 from .extractor import _numero_de_renglon, es_proveedor_generado, normalizar_renglon
 from .modelos import (
     Bloque,
@@ -78,11 +82,12 @@ from .modelos import (
     Problema,
     ResultadoBloque,
 )
-from .postproceso import SIN_MARCA, _precio_en_centavos, normalizar_marca
+from .postproceso import SIN_MARCA, _precio_en_centavos, claves_parecidas, normalizar_marca
 
 Regla = Literal[
     "cobertura", "duplicados", "esquema",
     "anclaje", "proveedor_fuera_de_lista", "escala_precio", "desplazamiento",
+    "columna_corrida",
 ]
 Severidad = Literal["error", "advertencia"]
 EstadoRegla = Literal["pass", "fail", "skip"]
@@ -626,4 +631,107 @@ def validar_advertencias_ofertas(
     """The warning rules on the merged post-processed offers (design 3.7), in order escala de precio,
     desplazamiento. bloques maps (hoja, renglon) to the block index named in each problem."""
     return [validar_escala_precio(ofertas, bloques), validar_desplazamiento(ofertas, perfil, bloques)]
+
+
+# ---------------------------------------------------------------------------
+# Columna corrida (task 2.2d)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ColumnaCorrida:
+    """An offer whose price is not in its provider's column of the block's table (task 2.2d)."""
+
+    oferta: OfertaExtraida
+    renglon: str                    # normalized
+    proveedor: str                  # the provider of the block's list the offer was matched to
+    celdas: tuple[str, ...]         # that provider's cells in the renglon, as written
+    destino: Optional[str]          # the one other provider whose column holds the offered price, if one
+    celdas_5_destino: tuple[str, ...] = ()   # destino's 5% cells in the renglon (CO-12 gives it that price)
+
+
+def _centavos_de_celda(texto: str) -> Optional[int]:
+    centavos = _precio_en_centavos(texto.replace("*", "")) if texto.strip() else None
+    return centavos if centavos is not None and centavos > 0 else None
+
+
+def _proveedor_del_mapa(nombre: str, nombres: Collection[str]) -> Optional[str]:
+    """The provider of the map an offer names: same key, else the only similar one."""
+    clave = _clave_de_lista(nombre)
+    if not clave:
+        return None
+    iguales = [otro for otro in nombres if _clave_de_lista(otro) == clave]
+    if iguales:
+        return iguales[0]
+    parecidos = [otro for otro in nombres if claves_parecidas(_clave_de_lista(otro), clave)]
+    return parecidos[0] if len(parecidos) == 1 else None
+
+
+def columnas_corridas(
+    bloque: Bloque, resultado: ResultadoBloque, perfil: Optional[PerfilEstructura] = None,
+) -> Optional[list[ColumnaCorrida]]:
+    """The result's offers whose price none of their provider's cells in the renglon holds (module doc of
+    validar_columnas_corridas); None when the block has no column map."""
+    proveedores = bloque.proveedores if bloque.proveedores is not None else (perfil.proveedores if perfil else [])
+    mapa = celdas_de_proveedores(f"{bloque.contexto}\n{bloque.texto}", list(proveedores))
+    if not mapa:
+        return None
+    corridas = []
+    for oferta in resultado.ofertas:
+        centavos = _centavos_de_celda(oferta.precio)
+        renglon = normalizar_renglon(oferta.renglon)
+        celdas: list[CeldaDeProveedor] = mapa.get(renglon, [])
+        if centavos is None or not celdas:
+            continue
+        proveedor = _proveedor_del_mapa(oferta.proveedor, {n for c in celdas for n in c.propietarios})
+        if proveedor is None:
+            continue
+        propias = [c for c in celdas if proveedor in c.propietarios]
+        if any(_centavos_de_celda(c.texto) == centavos for c in propias):
+            continue
+        duenos = {c.dueno for c in celdas
+                  if proveedor not in c.propietarios and _centavos_de_celda(c.texto) == centavos}
+        destino = next(iter(duenos)) if len(duenos) == 1 else None
+        corridas.append(ColumnaCorrida(
+            oferta=oferta, renglon=renglon, proveedor=proveedor, celdas=tuple(c.texto for c in propias),
+            destino=destino, celdas_5_destino=tuple(c.texto for c in celdas if c.cinco and destino in c.propietarios),
+        ))
+    return corridas
+
+
+def _detalle_corrida(corrida: ColumnaCorrida, indice: int) -> str:
+    llenas = [c for c in corrida.celdas if c.strip()]
+    if not llenas:
+        celda = "celda vacía"
+    elif len(llenas) == 1:
+        celda = f"la celda tiene {llenas[0]}"
+    else:
+        celda = f"las celdas tienen {' / '.join(llenas)}"
+    detalle = (f"El precio {corrida.oferta.precio} del proveedor {corrida.oferta.proveedor} en el renglón "
+               f"{corrida.renglon} no está en su columna del bloque {indice} ({celda})")
+    return f"{detalle}; ese precio está en la columna de {corrida.destino}" if corrida.destino else detalle
+
+
+def validar_columnas_corridas(
+    bloque: Bloque, resultado: ResultadoBloque, perfil: Optional[PerfilEstructura] = None,
+) -> ResultadoRegla:
+    """Columna corrida (task 2.2d, error): with the column map of the block's pipe table
+    (analizador.celdas_de_proveedores over contexto + texto, the block's provider list or else the
+    profile's), one problem per offer with a readable price whose provider has a column and whose renglon
+    has a row, when none of the provider's cells there holds the price (cents after rounding the cell
+    half-up to 2 decimals: "1318.9999" holds 1319.00; an empty cell holds nothing). The detail names the
+    other provider whose column holds the price, when exactly one does. Skip without a map.
+
+    Not wired: neither validar_bloque, validar_advertencias_bloque, validar_advertencias_ofertas nor the
+    orchestrator call it until the user decides (task 2.2d T3); production output, reprocessing and the
+    trace do not change. scripts/validar_corrida_comparativas measures it."""
+    corridas = columnas_corridas(bloque, resultado, perfil)
+    if corridas is None:
+        return _skip("columna_corrida", "el bloque no tiene una tabla con encabezado de sus proveedores")
+    indice = resultado.bloque
+    return _resultado("columna_corrida", [
+        Problema(tipo="columna_corrida", severidad="error", bloque=indice, renglon=corrida.renglon,
+                 detalle=_detalle_corrida(corrida, indice))
+        for corrida in corridas
+    ])
 

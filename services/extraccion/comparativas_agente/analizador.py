@@ -377,6 +377,138 @@ def precios_de_columnas_5(fragmento: Fragmento) -> list[Precio5]:
     return [p for filas in _filas_de_tablas(fragmento.texto) for p in _precios_5_de_una_tabla(filas, fragmento.hoja)]
 
 
+# ---------------------------------------------------------------------------
+# Column -> provider map (task 2.2d)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CeldaDeProveedor:
+    """One provider cell of a data row in a pipe table whose header names the providers (task 2.2d)."""
+
+    region: int                     # header row the cell hangs from (a new header starts a new region)
+    columna: int                    # cell position in the row
+    dueno: str                      # provider of the column; a 5% column named by no provider: its base's
+    texto: str                      # the cell as written, "" when empty
+    propietarios: tuple[str, ...]   # providers whose offer may carry it: the column's and, for a 5% pair, both
+    cinco: bool = False             # a 5% column (_columnas_5)
+
+
+def _columnas_de_proveedores(celdas: list[str], proveedores: list[str]) -> tuple[int, dict[int, str], dict[int, tuple[str, ...]]]:
+    """(providers the header row names, column -> owner, column -> providers whose cell it is).
+
+    A provider names the columns whose header has its key (extractor._clave_proveedor), else the
+    non-5% columns with a similar key (claves_parecidas) no other provider names exactly; a column two
+    providers name, and a provider naming 2+ non-5% columns (ambiguous), are left out. A named column
+    also takes the empty header cells after it (a merged cell over the provider's brand and price, 05
+    2026). A 5% column (_columnas_5) belongs with its base column: an offer of either provider may carry
+    either price (CO-12, task 2.0e)."""
+    from .extractor import _clave_proveedor  # noqa: PLC0415 - extractor loads this package's heavy modules
+
+    claves = {}
+    for nombre in proveedores:
+        clave = _clave_proveedor(nombre)
+        if clave and nombre not in claves:
+            claves[nombre] = clave
+    de_columna = {k: _clave_proveedor(c) for k, c in enumerate(celdas) if c}
+    cinco = _columnas_5(celdas)
+    exactas = {nombre: [k for k, otra in de_columna.items() if otra == clave] for nombre, clave in claves.items()}
+    tomadas = {k for columnas in exactas.values() for k in columnas}
+    directas: dict[str, list[int]] = {}
+    for nombre, clave in claves.items():
+        directas[nombre] = exactas[nombre] or [
+            k for k, otra in de_columna.items()
+            if k not in cinco and k not in tomadas and claves_parecidas(otra, clave)
+        ]
+    veces = Counter(k for columnas in directas.values() for k in columnas)
+    directas = {nombre: [k for k in columnas if veces[k] == 1] for nombre, columnas in directas.items()}
+    nombrados = sum(1 for columnas in directas.values() if columnas)
+
+    duenos: dict[int, str] = {}
+    for nombre, columnas in directas.items():
+        if columnas and sum(1 for k in columnas if k not in cinco) < 2:
+            for k in columnas:
+                duenos[k] = nombre
+                siguiente = k + 1
+                while siguiente < len(celdas) and not celdas[siguiente]:
+                    duenos[siguiente] = nombre
+                    siguiente += 1
+    for k, base in cinco.items():
+        if k not in duenos and base in duenos:
+            duenos[k] = duenos[base]
+    pareja = {**{k: base for k, base in cinco.items()}, **{base: k for k, base in cinco.items()}}
+    propietarios: dict[int, list[str]] = {k: [] for k in duenos}
+    for k, nombre in duenos.items():
+        for columna in (k, pareja.get(k)):
+            if columna in propietarios and nombre not in propietarios[columna]:
+                propietarios[columna].append(nombre)
+    return nombrados, duenos, {k: tuple(nombres) for k, nombres in propietarios.items()}
+
+
+# Header of the renglon column: "R", "R.", "Nº", "ITEM", "RENGLON" (normalized by _normalizar).
+_ROTULOS_DE_RENGLON = frozenset({"r", "reng", "renglon", "renglones", "item", "items", "n", "no", "nro", "numero"})
+
+
+def _columna_de_renglon(encabezado: list[str], hasta: int) -> int | None:
+    """The header cell left of hasta titled as the renglon column, if any."""
+    return next((k for k in range(hasta) if _normalizar(encabezado[k]) in _ROTULOS_DE_RENGLON), None)
+
+
+def celdas_de_proveedores(texto: str, proveedores: list[str]) -> dict[str, list[CeldaDeProveedor]]:
+    """Normalized renglon -> the provider cells of its rows (task 2.2d), in reading order.
+
+    Header row: a row of a pipe table (any table of texto: a block's header may live in its contexto)
+    that looks like a header (_es_encabezado) and names 2+ of the providers (_columnas_de_proveedores);
+    numbering rows above it are not headers. Each header row starts a new region, also in a later
+    table. Data rows: as many cells as the header; the renglon is the cell under the header's renglon
+    column ("R", "ITEM", "Nº": 066 MED has a row counter before it), else the first filled cell left of
+    the first provider column (_renglon_de_fila); an ALT row belongs to the renglon above, as the 5%
+    columns' reading (_precios_5_de_una_tabla). Empty when no header row names the providers."""
+    mapa: dict[str, list[CeldaDeProveedor]] = {}
+    region, ancho, primera = -1, 0, 0
+    columna_renglon: int | None = None
+    duenos: dict[int, str] = {}
+    propietarios: dict[int, tuple[str, ...]] = {}
+    cinco: set[int] = set()
+    renglon: str | None = None
+    for filas in _filas_de_tablas(texto):
+        for celdas in filas:
+            if _es_encabezado(celdas):
+                nombrados, nuevos, de_quien = _columnas_de_proveedores(celdas, proveedores)
+                if nombrados >= 2:
+                    region, ancho, renglon = region + 1, len(celdas), None
+                    duenos, propietarios, cinco = nuevos, de_quien, set(_columnas_5(celdas))
+                    primera = min(duenos) if duenos else len(celdas)
+                    columna_renglon = _columna_de_renglon(celdas, primera)
+                    continue
+            if not duenos or len(celdas) != ancho:
+                continue
+            izquierda = celdas[:primera]
+            if not _FILA_ALT.fullmatch(next((c for c in izquierda if c), "")):
+                renglon = _renglon_de_fila(izquierda if columna_renglon is None else [celdas[columna_renglon]])
+            if renglon is None:
+                continue
+            mapa.setdefault(renglon, []).extend(
+                CeldaDeProveedor(region=region, columna=k, dueno=duenos[k], texto=celdas[k],
+                                 propietarios=propietarios[k], cinco=k in cinco)
+                for k in sorted(duenos)
+            )
+    return mapa
+
+
+def mapa_de_columnas(texto: str, proveedores: list[str]) -> dict[str, dict[str, list[str]]]:
+    """Normalized renglon -> provider (as named in proveedores) -> the texts of its cells in the
+    renglon's rows (celdas_de_proveedores): its own column and, with a 5% pair, both cells. Empty when
+    no header row of texto names the providers (task 2.2d)."""
+    mapa: dict[str, dict[str, list[str]]] = {}
+    for renglon, celdas in celdas_de_proveedores(texto, proveedores).items():
+        del_renglon = mapa.setdefault(renglon, {})
+        for celda in celdas:
+            for nombre in celda.propietarios:
+                del_renglon.setdefault(nombre, []).append(celda.texto)
+    return mapa
+
+
 def calcular_senales(fragmentos: list[Fragmento]) -> SenalesParser:
     """Signals over all fragments (cheap: no model involved)."""
     columnas: Counter[int] = Counter()
