@@ -679,3 +679,44 @@ def test_the_reprocess_requests_do_not_carry_the_shift_and_the_correction_runs_o
     assert [(o.renglon, o.proveedor) for o in resultado.ofertas] == [("1", "BETA"), ("2", "BETA")]
     assert [(p.tipo, p.severidad, p.renglon) for p in resultado.traza.problemas] == [
         ("columna_corrida", "advertencia", "1"), ("columna_corrida", "advertencia", "2")]
+
+
+def test_a_failure_correcting_one_block_keeps_its_reading_with_a_warning_and_corrects_the_others(pasos, caplog):
+    """S12 (R3-004): an unexpected exception in one block's column check never aborts the document."""
+    bloques = [_bloque_corrido(0, "1"), _bloque_corrido(1, "2")]
+    _documento(pasos, bloques, [_leido(bloques[0]), _leido(bloques[1])])
+    real = orq.corregir_columnas
+
+    def corregir(bloque, resultado, perfil=None):
+        if bloque.indice == 0:
+            raise KeyError("2")
+        return real(bloque, resultado, perfil)
+
+    with patch.object(orq, "corregir_columnas", side_effect=corregir), caplog.at_level("ERROR", logger=orq.__name__):
+        resultado = agente.ejecutar(RUTA)
+
+    assert [(o.renglon, o.proveedor) for o in resultado.ofertas] == [("1", "ALFA"), ("2", "BETA")]
+    assert resultado.traza.reprocesos == []
+    assert resultado.advertencias == []
+    assert [(p.tipo, p.severidad, p.bloque, p.renglon, p.detalle) for p in resultado.traza.problemas] == [
+        ("columna_corrida", "advertencia", 0, None,
+         "No se pudo revisar las columnas del bloque 0 (KeyError): las ofertas quedan como se leyeron"),
+        ("columna_corrida", "advertencia", 1, "2",
+         "Columna corrida en el renglón 2 del bloque 1: el precio 10 se leyó en ALFA y está en la columna de "
+         "BETA; la oferta pasó a BETA"),
+    ]
+    assert "Traceback" not in resultado.traza.problemas[0].detalle
+    assert any("bloque 0" in r.getMessage() and r.exc_info for r in caplog.records)
+
+
+def test_the_warnings_of_a_block_absent_from_the_problems_still_reach_the_trace():
+    """S14 (R3-003): the warnings are merged over the union of blocks with problems and with warnings."""
+    bloque = Bloque(indice=0, paginas=(1, 1), texto="| 1 | Producto 1 | 10 | 10 | ELEA |",
+                    contexto="| Renglon | Descripcion | ALFA | BETA | Marca |", renglones=["1"])
+    leido = _leido(bloque, precio="99")   # no destination: a warning, the reading stays
+    actual = orq._Evaluacion([leido], [], {})
+
+    final = orq._corregir_columnas(actual, PERFIL, lambda crudas: [], {0: bloque})
+
+    assert [(p.tipo, p.severidad, p.renglon) for p in final.problemas[0]] == [
+        ("columna_corrida", "advertencia", "1")]

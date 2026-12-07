@@ -110,3 +110,60 @@ def test_un_bloque_sin_ofertas_corridas_no_cambia():
 
     assert correccion.resultado is leido
     assert correccion.problemas == []
+
+
+# ---------------------------------------------------------------------------
+# Moves into a destination that holds another price (task 2.2d T6, S13: R3-001 + R3-005)
+# ---------------------------------------------------------------------------
+
+
+def test_dos_ofertas_corridas_al_mismo_destino_con_el_mismo_precio_dejan_una_sola():
+    texto = "| R | DETALLE | ALFA | BETA | GAMA |\n| 1 | Gasa | | 20 | |\n"
+    bloque = Bloque(indice=0, texto=texto, contexto="", proveedores=["ALFA", "BETA", "GAMA"])
+    leido = ResultadoBloque(bloque=0, ofertas=[_o("1", "ALFA", "20"), _o("1", "GAMA", "20.00")])
+
+    correccion = corregir_columnas(bloque, leido)
+
+    assert _ofertas(correccion.resultado) == [("1", "BETA", "20")]
+    assert [p.detalle for p in correccion.problemas] == [
+        "Columna corrida en el renglón 1 del bloque 0: el precio 20 se leyó en ALFA y está en la columna de "
+        "BETA; la oferta pasó a BETA",
+        "Columna corrida en el renglón 1 del bloque 0: el precio 20.00 se leyó en GAMA y está en la columna de "
+        "BETA; la oferta pasó a BETA, que ya tenía ese precio: queda una sola oferta",
+    ]
+    assert columnas_corridas(bloque, correccion.resultado) == []
+
+
+def test_no_pasa_a_un_destino_que_conserva_otra_oferta_con_un_precio_que_no_esta_en_sus_celdas():
+    texto = "| R | DETALLE | ALFA | BETA |\n| 1 | Gasa | | 20 |\n| 2 | Venda | 5 | 6 |\n"
+    bloque = Bloque(indice=0, texto=texto, contexto="", proveedores=["ALFA", "BETA"])
+    leido = ResultadoBloque(bloque=0, ofertas=[
+        _o("1", "ALFA", "20"), _o("1", "BETA", "30"), _o("2", "ALFA", "5"), _o("2", "BETA", "6"),
+    ])
+
+    correccion = corregir_columnas(bloque, leido)
+
+    assert correccion.resultado is leido
+    assert [(p.tipo, p.severidad, p.bloque, p.renglon) for p in correccion.problemas] == [
+        ("columna_corrida", "advertencia", 0, "1")] * 2
+    assert [p.detalle for p in correccion.problemas] == [
+        "El precio 20 del proveedor ALFA en el renglón 1 no está en su columna del bloque 0 (celda vacía); "
+        "ese precio está en la columna de BETA; BETA ya tiene en el renglón otra oferta de 30, que no está en "
+        "sus celdas: la oferta queda como se leyó",
+        "El precio 30 del proveedor BETA en el renglón 1 no está en su columna del bloque 0 (la celda tiene 20); "
+        "no hay un único proveedor con ese precio en el renglón: la oferta queda como se leyó",
+    ]
+
+
+def test_pasa_a_un_destino_cuya_otra_oferta_es_su_celda_del_5():
+    texto = "| R | DETALLE | ALFA | BETA | 5% |\n| 1 | Gasa | | 20 | 19 |\n"
+    bloque = Bloque(indice=0, texto=texto, contexto="", proveedores=["ALFA", "BETA"])
+    leido = ResultadoBloque(bloque=0, ofertas=[_o("1", "ALFA", "20"), _o("1", "BETA", "19")])
+
+    correccion = corregir_columnas(bloque, leido)
+
+    # Both stay under BETA: the post-process (CO-12) decides between the base and the 5% price.
+    assert _ofertas(correccion.resultado) == [("1", "BETA", "20"), ("1", "BETA", "19")]
+    assert [p.detalle for p in correccion.problemas] == [
+        "Columna corrida en el renglón 1 del bloque 0: el precio 20 se leyó en ALFA y está en la columna de "
+        "BETA; la oferta pasó a BETA"]
