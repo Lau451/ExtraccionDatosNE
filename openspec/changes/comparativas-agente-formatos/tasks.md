@@ -1516,7 +1516,10 @@
       - Ver `odd/tasks/comparativas-2-6-advertencias-filas.md`: `advertencias_por_renglon` (renglón normalizado ->
         problemas de `traza.problemas`, errores y advertencias, también renglones sin fila visible) y
         `advertencias_generales` (sin renglón); vacíos si no hay JSON o traza utilizable, nunca falla.
-- [ ] 2.7 Frontend: advertencias visibles por renglón en `validar-extraccion`.
+- [x] 2.7 Frontend: advertencias visibles por renglón en `validar-extraccion`.
+      - Ver `odd/tasks/comparativas-2-7-advertencias-pantalla.md`: contadores desplegables en el encabezado de cada
+        renglón, panel arriba de la tabla para problemas generales y de renglones sin fila, marca ámbar en la
+        paginación; nunca bloquean "Confirmar validación".
 - [ ] 2.8 Medición. Revisar falsos positivos del anclaje sobre el set de referencia y ajustar (con 2.2c,
       sin llamar a Gemini). La etapa se acepta con 2.0a-2.0c: errores críticos que no suben y ningún
       documento que caiga fuera de su banda de ruido.
