@@ -720,3 +720,58 @@ def test_the_warnings_of_a_block_absent_from_the_problems_still_reach_the_trace(
 
     assert [(p.tipo, p.severidad, p.renglon) for p in final.problemas[0]] == [
         ("columna_corrida", "advertencia", "1")]
+
+
+def test_a_failure_re_evaluating_the_corrected_readings_keeps_the_uncorrected_result(pasos, caplog):
+    """S16 (R3-003): if _rearmar raises on the corrected readings the document keeps the result as before the
+    correction; each block that had moves gets the "no se pudo aplicar" warning, the others keep theirs."""
+    bloques = [_bloque_corrido(0, "1"), _bloque_n(1, "2")]
+    _documento(pasos, bloques, [_leido(bloques[0]), _leido(bloques[1], precio="99")])
+
+    with patch.object(orq, "_rearmar", side_effect=RuntimeError("roto")), \
+         caplog.at_level("ERROR", logger=orq.__name__):
+        resultado = agente.ejecutar(RUTA)
+
+    assert [(o.renglon, o.proveedor, o.precio_normalizado) for o in resultado.ofertas] == [
+        ("1", "ALFA", "10.00"), ("2", "ALFA", "99.00")]
+    assert resultado.traza.reprocesos == []
+    assert resultado.advertencias == []
+    assert [(p.tipo, p.severidad, p.bloque, p.renglon, p.detalle) for p in resultado.traza.problemas] == [
+        ("columna_corrida", "advertencia", 0, None,
+         "No se pudo aplicar la corrección de columnas del bloque 0 (RuntimeError): las ofertas quedan como "
+         "se leyeron"),
+        ("anclaje", "advertencia", 1, "2",
+         "El precio '99' del proveedor ALFA en el renglón 2 no aparece en el texto del bloque 1"),
+        ("columna_corrida", "advertencia", 1, "2",
+         "El precio 99 del proveedor ALFA en el renglón 2 no está en su columna del bloque 1 (la celda tiene 10); "
+         "no hay un único proveedor con ese precio en el renglón: la oferta queda como se leyó"),
+    ]
+    assert "Traceback" not in resultado.traza.problemas[0].detalle
+    assert any("corrección de columnas" in r.getMessage() and r.exc_info for r in caplog.records)
+
+
+def test_the_merged_warnings_are_ordered_by_block_index():
+    """S18 (R3-002): a warning-only block 0 comes before block 1's problems."""
+    bloques = [Bloque(indice=i, paginas=(1, 1), texto=f"| {i + 1} | Producto | 10 | 10 | ELEA |",
+                      contexto="| Renglon | Descripcion | ALFA | BETA | Marca |", renglones=[str(i + 1)])
+               for i in range(3)]
+    leidos = [_leido(bloques[0], precio="99"), _leido(bloques[1]), _leido(bloques[2], precio="99")]
+    anclaje = Problema(tipo="anclaje", severidad="advertencia", bloque=1, renglon="2", detalle="otro")
+    actual = orq._Evaluacion(leidos, [], {1: [anclaje]})
+
+    final = orq._corregir_columnas(actual, PERFIL, lambda crudas: [], {b.indice: b for b in bloques})
+
+    assert list(final.problemas) == [0, 1, 2]
+    assert [(p.bloque, p.tipo) for indice in final.problemas for p in final.problemas[indice]] == [
+        (0, "columna_corrida"), (1, "anclaje"), (2, "columna_corrida")]
+
+
+def test_the_trace_lists_each_blocks_warnings_in_block_order(pasos):
+    """S18: several blocks end to end; block 0 (only a column warning) before block 1's anclaje + warning."""
+    bloques = [_bloque_corrido(0, "1"), _bloque_n(1, "2"), _bloque_corrido(2, "3")]
+    _documento(pasos, bloques, [_leido(bloques[0]), _leido(bloques[1], precio="99"), _leido(bloques[2])])
+
+    resultado = agente.ejecutar(RUTA)
+
+    assert [(p.bloque, p.tipo, p.renglon) for p in resultado.traza.problemas] == [
+        (0, "columna_corrida", "1"), (1, "anclaje", "2"), (1, "columna_corrida", "2"), (2, "columna_corrida", "3")]

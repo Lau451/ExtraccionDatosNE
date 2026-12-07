@@ -167,3 +167,27 @@ def test_pasa_a_un_destino_cuya_otra_oferta_es_su_celda_del_5():
     assert [p.detalle for p in correccion.problemas] == [
         "Columna corrida en el renglón 1 del bloque 0: el precio 20 se leyó en ALFA y está en la columna de "
         "BETA; la oferta pasó a BETA"]
+
+
+def test_un_movimiento_bloqueado_bloquea_en_cascada_el_que_entra_a_su_origen():
+    """S17 (R3-001): ALFA->BETA and BETA->GAMA in one renglon; GAMA keeps a foreign price, so BETA->GAMA is
+    blocked, BETA stays, and ALFA->BETA is blocked in turn: the whole run stays as read."""
+    texto = "| R | DETALLE | ALFA | BETA | GAMA |\n| 1 | Gasa | | 10 | 20 |\n"
+    bloque = Bloque(indice=0, texto=texto, contexto="", proveedores=["ALFA", "BETA", "GAMA"])
+    leido = ResultadoBloque(bloque=0, ofertas=[_o("1", "ALFA", "10"), _o("1", "BETA", "20"), _o("1", "GAMA", "30")])
+
+    correccion = corregir_columnas(bloque, leido)
+
+    assert correccion.resultado is leido
+    assert [(p.tipo, p.severidad, p.bloque, p.renglon) for p in correccion.problemas] == [
+        ("columna_corrida", "advertencia", 0, "1")] * 3
+    assert [p.detalle for p in correccion.problemas] == [
+        "El precio 10 del proveedor ALFA en el renglón 1 no está en su columna del bloque 0 (celda vacía); "
+        "ese precio está en la columna de BETA; BETA ya tiene en el renglón otra oferta de 20, que no está en "
+        "sus celdas: la oferta queda como se leyó",
+        "El precio 20 del proveedor BETA en el renglón 1 no está en su columna del bloque 0 (la celda tiene 10); "
+        "ese precio está en la columna de GAMA; GAMA ya tiene en el renglón otra oferta de 30, que no está en "
+        "sus celdas: la oferta queda como se leyó",
+        "El precio 30 del proveedor GAMA en el renglón 1 no está en su columna del bloque 0 (la celda tiene 20); "
+        "no hay un único proveedor con ese precio en el renglón: la oferta queda como se leyó",
+    ]

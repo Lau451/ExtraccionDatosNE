@@ -33,7 +33,10 @@ what was used. No format memory (3.x) yet, and the trace is returned, not persis
   and validators on the corrected readings. The model requests are those of the rounds, so they and
   the model cache keys do not change. Its columna_corrida warnings join the block's problems after the
   re-evaluation (Traza.problemas); they never trigger a round and are not in Traza.reprocesos. A
-  block whose check raises keeps its reading with a columna_corrida warning (task 2.2d T6, S12).
+  block whose check raises keeps its reading with a columna_corrida warning (task 2.2d T6, S12); if the
+  re-evaluation of the corrected readings raises, the document keeps its uncorrected result and each block
+  that had moves gets a columna_corrida warning instead (task 2.2d T7, S16). The warnings are merged in
+  block index order (S18).
 """
 
 from __future__ import annotations
@@ -305,7 +308,10 @@ def _corregir_columnas(
 
     An unexpected exception mapping or correcting one block (S12) never aborts the document: the block
     keeps its reading, the error is logged and the block gets a columna_corrida warning naming the error
-    class; the other blocks are corrected as usual."""
+    class; the other blocks are corrected as usual. If the re-evaluation of the corrected readings raises
+    (S16), the state stays as before the correction, the error is logged and each block that had moves
+    gets a columna_corrida warning naming the error class instead of its move warnings. The merged
+    problems are keyed in block index order (S18)."""
     corregidos: dict[int, ResultadoBloque] = {}
     avisos: dict[int, list[Problema]] = {}
     for resultado in actual.resultados:
@@ -324,7 +330,18 @@ def _corregir_columnas(
             avisos[resultado.bloque] = correccion.problemas
     if not avisos:
         return actual
-    final = _rearmar(actual, corregidos, perfil, postprocesar, por_indice) if corregidos else actual
-    indices = [*final.problemas, *(indice for indice in avisos if indice not in final.problemas)]
+    final = actual
+    if corregidos:
+        try:
+            final = _rearmar(actual, corregidos, perfil, postprocesar, por_indice)
+        except Exception as error:  # noqa: BLE001 - the correction must not abort the document (S16)
+            logger.exception("Agente: no se pudo aplicar la corrección de columnas de los bloques %s",
+                             sorted(corregidos))
+            for indice in corregidos:
+                avisos[indice] = [Problema(
+                    tipo="columna_corrida", severidad="advertencia", bloque=indice, renglon=None,
+                    detalle=(f"No se pudo aplicar la corrección de columnas del bloque {indice} "
+                             f"({type(error).__name__}): las ofertas quedan como se leyeron"))]
+    indices = sorted({*final.problemas, *avisos})
     problemas = {indice: [*final.problemas.get(indice, []), *avisos.get(indice, [])] for indice in indices}
     return _Evaluacion(final.resultados, final.ofertas, problemas)
