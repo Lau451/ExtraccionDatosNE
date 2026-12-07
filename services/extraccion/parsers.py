@@ -1021,12 +1021,17 @@ class Fragmento:
     texto: Markdown text of the piece.
     precios_perdidos: `$` prices of the page's raw text missing from `texto`
         (native PDF only, see `precios_perdidos`); 0 when nothing was lost.
+    encabezados_por_bandas: the header row (Markdown line as in `texto`) of each
+        table of `texto` rebuilt by row bands (native PDF only, task 2.2f, see
+        `_tabla_por_bandas`): the column map reads the leading price of their
+        cells. Empty when no table was rebuilt.
     """
 
     paginas: tuple[int, int] | None
     hoja: str | None
     texto: str
     precios_perdidos: int = 0
+    encabezados_por_bandas: tuple[str, ...] = ()
 
 
 def _count_pdf_pages(filepath: Path) -> int | None:
@@ -1853,12 +1858,9 @@ def _encabezado_apilado(table) -> bool:
     return escalonadas >= 2
 
 
-def _reglas_anchas(edges: list[dict], bbox) -> list[float]:
-    """y of the horizontal rules that cross more than 90% of the table width, plus its top and bottom.
-
-    The segments at one y are joined (a rule drawn in pieces counts once); rules less than
-    `_BANDA_TOL_REGLA` apart are one rule at their middle.
-    """
+def _ys_anchas(edges: list[dict], bbox) -> list[float]:
+    """y of the horizontal rules within `bbox` (plus `_BANDA_TOL_REGLA`) that cross more than 90% of its
+    width; the segments at one y are joined (a rule drawn in pieces counts once)."""
     x0, top, x1, bottom = bbox
     tramos: dict[float, list[tuple[float, float]]] = {}
     for edge in edges:
@@ -1881,8 +1883,18 @@ def _reglas_anchas(edges: list[dict], bbox) -> list[float]:
         cubierto += b0 - a0
         if cubierto > _BANDA_ANCHO_REGLA * (x1 - x0):
             ys.append(y)
+    return ys
+
+
+def _reglas_anchas(edges: list[dict], bbox) -> list[float]:
+    """y of the horizontal rules that cross more than 90% of the table width, plus its top and bottom.
+
+    The segments at one y are joined (a rule drawn in pieces counts once); rules less than
+    `_BANDA_TOL_REGLA` apart are one rule at their middle.
+    """
+    _, top, _, bottom = bbox
     grupos: list[list[float]] = []
-    for y in sorted(ys + [top, bottom]):
+    for y in sorted(_ys_anchas(edges, bbox) + [top, bottom]):
         if grupos and y - grupos[-1][-1] <= _BANDA_TOL_REGLA:
             grupos[-1].append(y)
         else:
@@ -1908,11 +1920,12 @@ def _filas_por_bandas(
     A band is the space between two consecutive `reglas` (see `_reglas_anchas`); each word goes to
     its (band, column) by its center (`_columna_de_palabra`) and each cell's words are joined top to
     bottom. The renglón column is the one whose header holds "Item" (or Renglón, R, Nº). The bands
-    above the first band with a number in that column are the header: one row, each column's text
-    joined top to bottom; a column with a name above a "Cant." sub-header keeps only the words above
+    above the first band with a number in that column, down to the last of them holding the Item word
+    or a "Cant." sub-header, are the header: one row, each column's text joined top to bottom; a column with a name above a "Cant." sub-header keeps only the words above
     that "Cant." line (name tails such as "S.C." included) and the column right after it, when all
     its header words are on or below that line ("comentario"), gets an empty header. Every band from
-    the first numbered one holds one renglón.
+    the first numbered one holds one renglón; the bands between the header and it (the rest of the
+    previous page's last renglón, task 2.2f T4) are rows without a number.
 
     None when there are fewer than 2 non-empty bands, no renglón column, a band from the first
     numbered one holding 0 or 2+ numbers in the renglón column, or `renglones` (per column, how
@@ -1956,8 +1969,16 @@ def _filas_por_bandas(
     def texto(lista: list[dict]) -> str:
         return " ".join(p["text"] for p in ordenadas(lista))
 
+    # Task 2.2f T4: the header ends at the last band with the Item word or a "Cant." sub-header; the
+    # bands after it without a renglón number continue the previous page's last renglón (PEDIDO 1924
+    # page 3: the rest of renglón 21's Unidad cell) and are rows without a number, not header.
+    fin = max((
+        k for k, banda in enumerate(bandas[:primera])
+        if any(_ITEM_ENCABEZADO.match(_sin_acentos(p["text"])) for p in banda.get(item, []))
+        or any(_sin_acentos(p["text"]) == "cant." for lista in banda.values() for p in lista)
+    ), default=primera - 1) + 1
     arriba: dict[int, list[dict]] = {}
-    for banda in bandas[:primera]:
+    for banda in bandas[:fin]:
         for col, lista in banda.items():
             arriba.setdefault(col, []).extend(lista)
     encabezado = [texto(arriba.get(col, [])) for col in range(ncols)]
@@ -1975,15 +1996,35 @@ def _filas_por_bandas(
         if siguiente and all(p["top"] >= linea for p in siguiente):
             encabezado[col + 1] = ""
 
-    return [encabezado] + [[texto(banda.get(col, [])) for col in range(ncols)] for banda in datos]
+    return [encabezado] + [[texto(banda.get(col, [])) for col in range(ncols)] for banda in bandas[fin:]]
 
 
-def _tabla_por_bandas(page, table) -> list[list[str]] | None:
-    """The rows of a comparativas table with a stacked header rebuilt by bands (task 2.2f), else None.
+def _regla_bajo_el_corte(page, table) -> float | None:
+    """y of the next wide rule below a table whose bottom edge is no wide rule (task 2.2f T4, S10), else None.
+
+    pdfplumber may end a table inside a renglón (PEDIDO 1924 page 3 ends at y 526 inside renglón 31,
+    whose number is at 532 and whose bottom rule is at 552): its last band is then cut. The next rule
+    crossing more than 90% of the table width below its bottom closes that band.
+    """
+    x0, top, x1, bottom = table.bbox
+    if any(abs(y - bottom) <= _BANDA_TOL_REGLA for y in _ys_anchas(page.edges, table.bbox)):
+        return None
+    debajo = [y for y in _ys_anchas(page.edges, (x0, bottom, x1, page.height)) if y > bottom + _BANDA_TOL_REGLA]
+    return min(debajo) if debajo else None
+
+
+def _tabla_por_bandas(page, table) -> tuple[list[list[str]], float] | None:
+    """(rows, bottom y of the words read) of a comparativas table with a stacked header rebuilt by bands
+    (task 2.2f), else None.
 
     Only for a table whose header rows are staggered (`_encabezado_apilado`); the columns are
     pdfplumber's (the cells' left edges, as `extract()` numbers them) and the expected renglones
     are the numbers pdfplumber read in the renglón column (several renglones may share one cell).
+
+    Task 2.2f T4 (S10): when the table's bottom edge cuts a renglón (`_regla_bajo_el_corte`), the
+    last band goes down to the next wide rule: the words between the table's bottom and that rule
+    are read too, and the renglón numbers among them count as read. If that does not fit, the table
+    is read within its own box, as before.
     """
     if not _encabezado_apilado(table):
         return None
@@ -1993,16 +2034,6 @@ def _tabla_por_bandas(page, table) -> list[list[str]] | None:
         return None
     bordes = xs + [table.bbox[2]]
     x0, top, x1, bottom = table.bbox
-
-    def dentro(obj) -> bool:
-        if obj.get("object_type") != "char":
-            return True
-        cx, cy = _char_center(obj)
-        return x0 <= cx <= x1 and top <= cy <= bottom
-
-    palabras = page.filter(dentro).extract_words(
-        x_tolerance=_X_TOLERANCIA_TEXTO, y_tolerance=_BANDA_Y_TOL,
-    )
     leidos = [
         sum(
             1 for fila in filas if col < len(fila) and fila[col] is not None
@@ -2010,12 +2041,38 @@ def _tabla_por_bandas(page, table) -> list[list[str]] | None:
         )
         for col in range(len(xs))
     ]
-    return _filas_por_bandas(
-        palabras, _reglas_anchas(page.edges, table.bbox), bordes, table.cells, renglones=leidos,
+
+    def palabras_hasta(hasta: float) -> list[dict]:
+        def dentro(obj) -> bool:
+            if obj.get("object_type") != "char":
+                return True
+            cx, cy = _char_center(obj)
+            return x0 <= cx <= x1 and top <= cy <= hasta
+
+        return page.filter(dentro).extract_words(x_tolerance=_X_TOLERANCIA_TEXTO, y_tolerance=_BANDA_Y_TOL)
+
+    regla = _regla_bajo_el_corte(page, table)
+    if regla is not None:
+        palabras = palabras_hasta(regla)
+        extra = [0] * len(xs)
+        for palabra in palabras:
+            if _char_center(palabra)[1] > bottom and _NUMERO_RENGLON.match(palabra["text"]):
+                extra[_columna_de_palabra(palabra, bordes, table.cells)] += 1
+        filas_bandas = _filas_por_bandas(
+            palabras, _reglas_anchas(page.edges, (x0, top, x1, regla)), bordes, table.cells,
+            renglones=[a + b for a, b in zip(leidos, extra)],
+        )
+        if filas_bandas is not None:
+            return filas_bandas, regla
+    filas_bandas = _filas_por_bandas(
+        palabras_hasta(bottom), _reglas_anchas(page.edges, table.bbox), bordes, table.cells, renglones=leidos,
     )
+    return None if filas_bandas is None else (filas_bandas, bottom)
 
 
-def _page_text_and_tables(page, found_tables: list, continuacion: dict | None = None) -> str:
+def _page_text_and_tables(
+    page, found_tables: list, continuacion: dict | None = None, por_bandas: list[str] | None = None,
+) -> str:
     """Text of a pdfplumber page and its `page.find_tables()`, in reading order.
 
     Each table becomes Markdown (each one keeps its own header row), with the
@@ -2044,7 +2101,10 @@ def _page_text_and_tables(page, found_tables: list, continuacion: dict | None = 
 
     Task 2.2f: a table whose header is split over staggered rows is rebuilt by
     row bands (see `_tabla_por_bandas`): one header row and one row per
-    renglón. When the bands do not fit, the table is read as before.
+    renglón. When the bands do not fit, the table is read as before. The
+    header line of each rebuilt table is appended to `por_bandas` when given
+    (task 2.2f T4, S9); a cut last band takes the words below the table's box
+    down to the next wide rule, and those words leave the free text (S10).
     """
     tables = sorted(found_tables, key=lambda t: t.bbox[1])
     bboxes = [t.bbox for t in tables]
@@ -2083,12 +2143,18 @@ def _page_text_and_tables(page, found_tables: list, continuacion: dict | None = 
     table_items: list[tuple[float, int, str]] = []
     usados: list[dict] = []
     for k, (table, (placed, rest)) in enumerate(zip(tables, _caracteres_sueltos(page, tables))):
-        por_bandas = None if k in subtablas else _tabla_por_bandas(page, table)
+        bandas = None if k in subtablas else _tabla_por_bandas(page, table)
         if k in subtablas:
             md = subtablas[k]
-        elif por_bandas is not None:
+        elif bandas is not None:
             # task 2.2f: the loose chars are inside the table's box, so the bands already hold them
-            md, rest = _rows_to_markdown(por_bandas), []
+            filas_bandas, hasta = bandas
+            md, rest = _rows_to_markdown(filas_bandas), []
+            if por_bandas is not None:
+                por_bandas.append(md.split("\n", 1)[0])
+            if hasta > table.bbox[3]:
+                # task 2.2f T4 (S10): the words of the cut band below the table left the free text
+                consumed.append((table.bbox[0], table.bbox[3], table.bbox[2], hasta))
         else:
             colas = {
                 celda: [(a, cadena) for a, cadena in lista if all(free_text(c) for c in cadena)]
@@ -2229,10 +2295,11 @@ def _extract_native_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
             elif not con_encabezado:
                 siguiente = arrastre
             arrastre = siguiente
+            por_bandas: list[str] = []
             if continuacion:
-                texto = _page_text_and_tables(page, found_tables, continuacion)
+                texto = _page_text_and_tables(page, found_tables, continuacion, por_bandas=por_bandas)
             elif found_tables:
-                texto = _page_text_and_tables(page, found_tables)
+                texto = _page_text_and_tables(page, found_tables, por_bandas=por_bandas)
             else:
                 # x_tolerance 2 instead of pdfplumber's 3: adjacent columns 2-3 pt apart (item
                 # number and product code in F-LPR-034-26, task 1.19) otherwise glue into one word.
@@ -2247,6 +2314,7 @@ def _extract_native_pdf_fragmentos(filepath: Path) -> list[Fragmento]:
             if texto:
                 fragmentos.append(Fragmento(
                     paginas=(page_num, page_num), hoja=None, texto=texto, precios_perdidos=perdidos,
+                    encabezados_por_bandas=tuple(por_bandas),
                 ))
 
     logger.info(

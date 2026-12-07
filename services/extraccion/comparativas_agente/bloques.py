@@ -794,6 +794,11 @@ def cortar_en_bloques(
 
     bloques: list[Bloque] = []
     propios = _proveedores_por_hoja(fragmentos, perfil)
+    # Task 2.2f T4: the header rows of the tables the parser rebuilt by bands, for the column map; a
+    # region of a block is read that way only when its header row is one of them.
+    por_bandas = list(dict.fromkeys(
+        encabezado for fragmento in fragmentos for encabezado in getattr(fragmento, "encabezados_por_bandas", ())
+    ))
 
     contextos: dict[object, str] = {}   # per sheet and header: the preamble is cut once
 
@@ -811,6 +816,7 @@ def cortar_en_bloques(
             contexto=contextos[clave],
             proveedores=propios.get(seccion.hoja),
             renglones=[r.clave for r in grupo],
+            encabezados_por_bandas=list(por_bandas),
         ))
 
     for seccion in _recorrer(fragmentos, perfil):
@@ -825,6 +831,7 @@ def cortar_en_bloques(
                     texto="\n".join(seccion.preambulo),
                     contexto=_contexto([], None, perfil_hoja),
                     proveedores=lista,
+                    encabezados_por_bandas=list(por_bandas),
                 ))
             continue
         if seccion.hoja is not None:

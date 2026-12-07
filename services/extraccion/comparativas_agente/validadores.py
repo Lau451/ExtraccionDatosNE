@@ -675,7 +675,7 @@ def columnas_corridas(
     """The result's offers whose price none of their provider's cells in the renglon holds (module doc of
     validar_columnas_corridas); None when the block has no column map."""
     proveedores = bloque.proveedores if bloque.proveedores is not None else (perfil.proveedores if perfil else [])
-    mapa = celdas_de_proveedores(f"{bloque.contexto}\n{bloque.texto}", list(proveedores))
+    mapa = celdas_de_proveedores(f"{bloque.contexto}\n{bloque.texto}", list(proveedores), bloque.encabezados_por_bandas)
     if not mapa:
         return None
     corridas = []
@@ -689,10 +689,10 @@ def columnas_corridas(
         if proveedor is None:
             continue
         propias = [c for c in celdas if proveedor in c.propietarios]
-        if any(_centavos_de_celda(c.texto) == centavos for c in propias):
+        if any(_centavos_de_celda(c.precio) == centavos for c in propias):
             continue
         duenos = {c.dueno for c in celdas
-                  if proveedor not in c.propietarios and _centavos_de_celda(c.texto) == centavos}
+                  if proveedor not in c.propietarios and _centavos_de_celda(c.precio) == centavos}
         destino = next(iter(duenos)) if len(duenos) == 1 else None
         corridas.append(ColumnaCorrida(
             oferta=oferta, renglon=renglon, proveedor=proveedor, celdas=tuple(c.texto for c in propias),
@@ -722,7 +722,9 @@ def validar_columnas_corridas(
     profile's), one problem per offer with a readable price whose provider has a column and whose renglon
     has a row, when none of the provider's cells there holds the price (cents after rounding the cell
     half-up to 2 decimals: "1318.9999" holds 1319.00; an empty cell holds nothing). The detail names the
-    other provider whose column holds the price, when exactly one does. Skip without a map.
+    other provider whose column holds the price, when exactly one does. Skip without a map. In a PDF
+    table the parser rebuilt by bands (Bloque.encabezados_por_bandas, task 2.2f T4) a cell holds the price
+    followed by brand and lab: its price is the cell's first word (CeldaDeProveedor.precio).
 
     Not a rule of the agent: neither validar_bloque, validar_advertencias_bloque nor
     validar_advertencias_ofertas call it, so it never triggers a reprocess; the orchestrator corrects

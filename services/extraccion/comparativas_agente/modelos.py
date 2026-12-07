@@ -63,6 +63,10 @@ class Bloque(BaseModel):
     # The parsed renglon keys of the block, in order and as written ("R1", "3.1"), for the
     # validators (task 2.1). None: a block without renglones, or stored before task 2.1.
     renglones: Optional[list[str]] = None
+    # Header rows (Markdown lines) of the document's PDF tables the parser rebuilt by row bands
+    # (Fragmento.encabezados_por_bandas, task 2.2f T4): the column map reads the leading price of their
+    # cells. Never part of the text the model gets (cache keys unchanged); empty for other documents.
+    encabezados_por_bandas: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _paginas_en_orden(self) -> Bloque:

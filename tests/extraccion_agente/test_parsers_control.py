@@ -123,8 +123,8 @@ class TestControlDePrecios:
         _generar_pdf_tabla(pdf)
         original = parsers._page_text_and_tables
 
-        def sin_una_columna(page, found_tables):
-            return original(page, found_tables).replace("$ 161,53", "").replace("$ 4.087,97", "")
+        def sin_una_columna(page, found_tables, *args, **kwargs):
+            return original(page, found_tables, *args, **kwargs).replace("$ 161,53", "").replace("$ 4.087,97", "")
 
         monkeypatch.setattr(parsers, "_page_text_and_tables", sin_una_columna)
         with caplog.at_level(logging.WARNING, logger=parsers.logger.name):

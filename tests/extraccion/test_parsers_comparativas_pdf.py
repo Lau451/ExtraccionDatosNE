@@ -71,6 +71,20 @@ def test_filas_por_bandas_une_encabezado_apilado_y_renglones_de_varias_filas():
     ]
 
 
+def test_filas_por_bandas_la_franja_entre_el_encabezado_y_el_primer_renglon_es_una_fila_sin_numero():
+    # tarea 2.2f T4: la página sigue el último renglón de la anterior (PEDIDO 1924 página 3, el resto
+    # de la celda Unidad del renglón 21): esa franja no es encabezado
+    reglas = [0, 40, 52, 60, 80, 110, 140]
+    renglones = [dict(p, top=p["top"] + 8, bottom=p["bottom"] + 8) for p in _renglones()]
+    resto = [_p("mg+", 31, 53), _p("B12", 31, 56)]
+
+    filas = parsers._filas_por_bandas(_encabezado_apilado() + resto + renglones, reglas, BORDES, CELDAS)
+
+    assert filas[0] == ["Item", "Cant.", "Articulo", "DROGUERIA CENTENARIO S.C.", "", "DNM FARMA S.A. S.R.L.", ""]
+    assert filas[1] == ["", "", "mg+ B12", "", "", "", ""]
+    assert [f[0] for f in filas[2:]] == ["1", "2", "3"]
+
+
 def test_filas_por_bandas_vuelve_a_la_tabla_de_hoy_si_las_franjas_no_encajan():
     palabras = _encabezado_apilado() + _renglones()
 
@@ -144,8 +158,11 @@ def test_tabla_de_encabezado_de_una_fila_sale_igual_que_antes(tmp_path):
     tabla.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 1, colors.black)]))
     SimpleDocTemplate(str(destino), pagesize=A4).build([tabla])
 
+    fragmentos = _extract_native_pdf_fragmentos(destino)
+    # ninguna tabla rearmada por franjas (tarea 2.2f T4, S9)
+    assert [f.encabezados_por_bandas for f in fragmentos] == [()]
     # salida de la versión anterior a la tarea 2.2f, byte a byte
-    assert [f.texto for f in _extract_native_pdf_fragmentos(destino)] == [
+    assert [f.texto for f in fragmentos] == [
         "| Item | Cant. | Articulo | DROGUERIA ALFA S.A. | DROGUERIA BETA SRL |\n"
         "| --- | --- | --- | --- | --- |\n"
         "| 1 | 60 | CLOMIFENO 50 mg Comp. | 1.040,7300 LAB: GENOZYM | 998,0000 |\n"
@@ -196,4 +213,53 @@ def test_pedido_1924_cada_renglon_con_sus_precios_bajo_su_proveedor():
     # el encabezado repetido en la página 2 es el mismo encabezado, no datos
     pagina_2 = _tabla_md(fragmentos[1].texto)
     assert pagina_2[0] == encabezado
-    assert all(f[0].isdigit() for f in pagina_2[1:])
+    # tarea 2.2f T4: primero el resto del renglón 8 de la página 1, una fila sin número (antes se perdía
+    # en el encabezado)
+    assert pagina_2[1][0] == "" and "COMP. X 1 CAJA X 1000" in pagina_2[1]
+    assert all(f[0].isdigit() for f in pagina_2[2:])
+
+
+@pytest.mark.skipif(not PEDIDO_1924.exists(), reason="PDF local de PEDIDO 1924 no disponible")
+def test_pedido_1924_cada_fragmento_nombra_el_encabezado_de_su_tabla_rearmada():
+    # tarea 2.2f T4, S9: el encabezado de cada tabla rearmada, tal como sale en el texto
+    fragmentos = _extract_native_pdf_fragmentos(PEDIDO_1924)
+    encabezado = next(linea for linea in fragmentos[0].texto.splitlines() if linea.startswith("| Item |"))
+
+    assert [f.encabezados_por_bandas for f in fragmentos] == [(encabezado,)] * 4 + [()]
+
+
+@pytest.mark.skipif(not PEDIDO_1924.exists(), reason="PDF local de PEDIDO 1924 no disponible")
+def test_pedido_1924_pagina_3_cortada_dentro_del_renglon_31_se_rearma_completa():
+    # tarea 2.2f T4, S10: la tabla de pdfplumber termina en y 526 dentro del renglón 31 (su número en
+    # 532): la última franja se completa hasta la regla ancha siguiente (y 552)
+    fragmentos = _extract_native_pdf_fragmentos(PEDIDO_1924)
+    filas = _tabla_md(fragmentos[2].texto)
+    encabezado = _tabla_md(fragmentos[0].texto)[0]
+    columna = {nombre: k for k, nombre in enumerate(encabezado) if nombre}
+
+    assert filas[0] == encabezado
+    # primero el resto del renglón 21 de la página 2 (celda Unidad), una fila sin número
+    assert filas[1][:4] == ["", "", "", "mg+ Vit B12 0,1 mg)"] and not any(filas[1][4:])
+    assert [f[0] for f in filas[2:]] == [str(n) for n in range(21, 32)]
+
+    def precio(renglon: str, proveedor: str) -> str:
+        datos = next(f for f in filas[1:] if f[0] == renglon)
+        return datos[columna[proveedor] + 1].split(" ")[0]
+
+    bosch, comarsa, litoral = "Droguería BOSCH - GRUPO BOSCH S.C.", "DROGUERIA COMARSA S.A.", "DROGUERIA DEL LITORAL S.A."
+    nueva_era = "DROGUERIA NUEVA ERA ROSARIO S.R.L."
+    assert precio("30", bosch) == "463,7600"
+    assert precio("30", comarsa) == "816,5400"
+    assert precio("30", litoral) == "612,5000"
+    assert precio("30", nueva_era) == "606,8000"
+    assert precio("30", "DROGUERIA MG") == "590,0000"
+    assert precio("31", bosch) == "25.939,9800"
+    assert precio("31", comarsa) == "32.369,9400"
+    assert precio("31", litoral) == "27.128,2000"
+    assert precio("31", "MACROPHARMA SA") == "33.718,6700"
+    assert precio("31", nueva_era) == "24.750,0000"
+    assert precio("31", "DROGUERIA KELLERHOFF SA") == "24.105,0200"
+    assert precio("31", "LABORATORIOS RICHET SA") == "25.200,0000"
+    # las palabras del renglón 31 que pasan a la tabla no se repiten como texto suelto
+    assert fragmentos[2].texto.count("25.939,9800") == 1
+    assert fragmentos[2].texto.count("33.718,6700") == 1

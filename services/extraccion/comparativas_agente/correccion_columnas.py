@@ -108,7 +108,7 @@ def _bloqueadas(
     if not con_destino:
         return {}
     proveedores = bloque.proveedores if bloque.proveedores is not None else (perfil.proveedores if perfil else [])
-    mapa = mapa_de_columnas(f"{bloque.contexto}\n{bloque.texto}", list(proveedores))
+    mapa = mapa_de_columnas(f"{bloque.contexto}\n{bloque.texto}", list(proveedores), bloque.encabezados_por_bandas)
     bloqueadas: dict[int, OfertaExtraida] = {}
     while True:
         se_van = {id(c.oferta) for c in con_destino if id(c.oferta) not in bloqueadas}
