@@ -45,8 +45,10 @@ Warnings (task 2.2; thresholds decided by the user, tuned in 2.8):
   to another provider's name, the same brand in 3+ providers) were removed in task 2.8: a lab
   bids too and same-lab offers are legit.
 
-Columna corrida (task 2.2d, error, not wired into the orchestrator): an offer whose price none of its
-provider's cells holds in the column map of the block's pipe table (validar_columnas_corridas).
+Columna corrida (task 2.2d): an offer whose price none of its provider's cells holds in the column map
+of the block's pipe table (columnas_corridas; validar_columnas_corridas, error, is the script's
+measurement rule). The agent does not run it as a validator: correccion_columnas moves those offers
+after the reprocess rounds and leaves warnings (task 2.2d T5).
 
 Document context (ContextoDocumento, task 2.8 round 2): optional on cobertura and anclaje (duplicados
 accepts it but does not use it: skipping post-process alts was reverted by the user); without it
@@ -722,9 +724,10 @@ def validar_columnas_corridas(
     half-up to 2 decimals: "1318.9999" holds 1319.00; an empty cell holds nothing). The detail names the
     other provider whose column holds the price, when exactly one does. Skip without a map.
 
-    Not wired: neither validar_bloque, validar_advertencias_bloque, validar_advertencias_ofertas nor the
-    orchestrator call it until the user decides (task 2.2d T3); production output, reprocessing and the
-    trace do not change. scripts/validar_corrida_comparativas measures it."""
+    Not a rule of the agent: neither validar_bloque, validar_advertencias_bloque nor
+    validar_advertencias_ofertas call it, so it never triggers a reprocess; the orchestrator corrects
+    the same findings with correccion_columnas (task 2.2d T5, warnings). scripts/validar_corrida_comparativas
+    measures it."""
     corridas = columnas_corridas(bloque, resultado, perfil)
     if corridas is None:
         return _skip("columna_corrida", "el bloque no tiene una tabla con encabezado de sus proveedores")

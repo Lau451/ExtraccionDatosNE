@@ -555,8 +555,11 @@ def test_warnings_alone_never_trigger_a_reprocess_and_go_to_the_trace(pasos):
     pasos.extraer.assert_called_once()
     assert resultado.traza.rondas == {}
     assert resultado.traza.reprocesos == []
+    # 99 is not in ALFA's column either: a columna_corrida warning without destination (task 2.2d T5).
     assert [p.detalle for p in resultado.traza.problemas] == [
-        "El precio '99' del proveedor ALFA en el renglón 1 no aparece en el texto del bloque 0"]
+        "El precio '99' del proveedor ALFA en el renglón 1 no aparece en el texto del bloque 0",
+        "El precio 99 del proveedor ALFA en el renglón 1 no está en su columna del bloque 0 (la celda tiene 10); "
+        "no hay un único proveedor con ese precio en el renglón: la oferta queda como se leyó"]
 
 
 def test_validator_findings_alone_change_neither_the_advertencias_nor_the_status(pasos):
@@ -570,7 +573,7 @@ def test_validator_findings_alone_change_neither_the_advertencias_nor_the_status
 
     assert resultado.advertencias == []
     assert [(p.tipo, p.severidad, p.renglon) for p in resultado.traza.problemas] == [
-        ("cobertura", "error", "2"), ("anclaje", "advertencia", "1")]
+        ("cobertura", "error", "2"), ("anclaje", "advertencia", "1"), ("columna_corrida", "advertencia", "1")]
     assert [o.incluida for o in resultado.ofertas] == [True]
 
 
@@ -624,3 +627,55 @@ def test_the_profiles_confidence_does_not_decide_reprocesses(pasos, confianza):
     assert [(r.bloque, r.ronda, r.errores, r.decision) for r in resultado.traza.reprocesos] == [
         (1, 0, 1, None), (1, 1, 0, "reemplaza")]
 
+
+
+# ---------------------------------------------------------------------------
+# Shifted columns (task 2.2d T5, S9): the correction runs on the final readings, after the reprocess
+# decisions; its warnings go to the trace and never trigger a round.
+# ---------------------------------------------------------------------------
+
+
+def _bloque_corrido(indice: int = 0, *renglones: str) -> Bloque:
+    """ALFA's cell is empty and BETA's holds 10 on each renglon."""
+    renglones = renglones or ("1",)
+    filas = "\n".join(f"| {r} | Producto {r} | | 10 | ELEA |" for r in renglones)
+    return Bloque(indice=indice, paginas=(1, 1), texto=filas,
+                  contexto="| Renglon | Descripcion | ALFA | BETA | Marca |", renglones=list(renglones))
+
+
+def test_a_shifted_offer_moves_to_its_column_with_a_warning_in_the_trace_and_no_reprocess(pasos):
+    bloques = [_bloque_corrido()]
+    _documento(pasos, bloques, [_leido(bloques[0])])   # ALFA 10, but 10 is in BETA's column
+
+    resultado = agente.ejecutar(RUTA)
+
+    pasos.extraer.assert_called_once()
+    assert resultado.traza.rondas == {}
+    assert resultado.traza.reprocesos == []
+    assert resultado.advertencias == []
+    assert [(o.renglon, o.proveedor, o.precio_normalizado, o.marca, o.incluida) for o in resultado.ofertas] == [
+        ("1", "BETA", "10.00", "ELEA", True)]
+    # The post-process ran on the corrected offers.
+    assert [o.proveedor for o in pasos.postprocesar.call_args.args[0]] == ["BETA"]
+    assert [(p.tipo, p.severidad, p.bloque, p.renglon, p.detalle) for p in resultado.traza.problemas] == [
+        ("columna_corrida", "advertencia", 0, "1",
+         "Columna corrida en el renglón 1 del bloque 0: el precio 10 se leyó en ALFA y está en la columna de "
+         "BETA; la oferta pasó a BETA")]
+
+
+def test_the_reprocess_requests_do_not_carry_the_shift_and_the_correction_runs_on_the_kept_reading(pasos):
+    """S9: the model requests stay as before (cache keys unchanged): round 1 gets the cobertura error only."""
+    bloques = [_bloque_corrido(0, "1", "2")]
+    _documento(pasos, bloques, [_leido(bloques[0], "1")], _ronda(bloques, _leido(bloques[0], "1", "2", ronda=1)))
+
+    resultado = agente.ejecutar(RUTA)
+
+    assert _reextraidos(pasos) == [[0]]
+    assert [(p.tipo, p.renglon) for p in pasos.extraer.call_args_list[1].kwargs["problemas"][0]] == [
+        ("cobertura", "2")]
+    assert [(r.ronda, r.errores, r.decision) for r in resultado.traza.reprocesos] == [
+        (0, 1, None), (1, 0, "reemplaza")]
+    assert all(p.tipo != "columna_corrida" for r in resultado.traza.reprocesos for p in r.problemas)
+    assert [(o.renglon, o.proveedor) for o in resultado.ofertas] == [("1", "BETA"), ("2", "BETA")]
+    assert [(p.tipo, p.severidad, p.renglon) for p in resultado.traza.problemas] == [
+        ("columna_corrida", "advertencia", "1"), ("columna_corrida", "advertencia", "2")]

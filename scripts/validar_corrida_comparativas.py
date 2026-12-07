@@ -15,10 +15,12 @@ parser regenerates the blocks (no AI); every model answer must come from the cac
 "sin_cache", also a reprocess prompt (task 2.3) the run's cache lacks. The orchestrator's
 validar_y_reprocesar step is wrapped while it runs to capture the profile, the blocks and the final
 state after reprocessing: the kept reading of each block (re-extracted ones merged in) and its
-post-processed offers, never a reading the reprocess rejected; services/ is not changed.
+post-processed offers, never a reading the reprocess rejected; services/ is not changed. That final
+state includes the agent's shifted-column correction (task 2.2d T5, correccion_columnas): the rules and
+the simulated correction see the corrected readings, so a moved offer is no longer flagged.
 
 Per document: validar_bloque, validar_advertencias_bloque and validar_columnas_corridas (task 2.2d, not
-wired into the orchestrator: measured here only; with the profile, no document context) on each block
+a rule of the agent: measured here only; with the profile, no document context) on each block
 with its result and
 the document context (validadores.contexto_documento of the blocks, results and post-processed
 offers outside the ignored sheets, and the profile; task 2.8 round 2), validar_advertencias_ofertas on the post-processed offers (included and excluded) with

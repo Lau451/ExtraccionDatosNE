@@ -27,6 +27,12 @@ what was used. No format memory (3.x) yet, and the trace is returned, not persis
   to cut or extract with.
 - Pages whose prices the parser lost (Fragmento.precios_perdidos, task 1.33a) go to the trace
   only: no warning and no reprocessing.
+- Shifted columns (task 2.2d T5, correccion_columnas): once the rounds are decided, the last step of
+  validar_y_reprocesar moves each kept reading's offers that sit in another provider's column of the
+  block's table (validadores.columnas_corridas, one destination) and rebuilds the union, post-process
+  and validators on the corrected readings. The model requests are those of the rounds, so they and
+  the model cache keys do not change. Its columna_corrida warnings join the block's problems after the
+  re-evaluation (Traza.problemas); they never trigger a round and are not in Traza.reprocesos.
 """
 
 from __future__ import annotations
@@ -39,6 +45,7 @@ from typing import Callable, Optional, Sequence
 
 from .analizador import analizar_estructura
 from .bloques import cortar_en_bloques
+from .correccion_columnas import corregir_columnas
 from .extractor import extraer_bloques, normalizar_renglon, unir_resultados
 from .modelos import (
     MAX_RONDAS_REPROCESO,
@@ -284,5 +291,25 @@ def validar_y_reprocesar(
         elif reemplazos:
             actual = _rearmar(actual, reemplazos, perfil, postprocesar, por_indice)
     reproceso.historial.sort(key=lambda lectura: (lectura.bloque, lectura.ronda))
-    reproceso.evaluacion = actual
+    reproceso.evaluacion = _corregir_columnas(actual, perfil, postprocesar, por_indice)
     return reproceso
+
+
+def _corregir_columnas(
+    actual: _Evaluacion, perfil: PerfilEstructura, postprocesar: Postproceso, por_indice: dict[int, Bloque],
+) -> _Evaluacion:
+    """The final state with the shifted offers moved (task 2.2d T5, module doc): the corrected readings
+    are post-processed and validated again, then each block's columna_corrida warnings are appended."""
+    corregidos: dict[int, ResultadoBloque] = {}
+    avisos: dict[int, list[Problema]] = {}
+    for resultado in actual.resultados:
+        correccion = corregir_columnas(por_indice[resultado.bloque], resultado, perfil)
+        if correccion.resultado is not resultado:
+            corregidos[resultado.bloque] = correccion.resultado
+        if correccion.problemas:
+            avisos[resultado.bloque] = correccion.problemas
+    if not avisos:
+        return actual
+    final = _rearmar(actual, corregidos, perfil, postprocesar, por_indice) if corregidos else actual
+    problemas = {indice: [*lista, *avisos.get(indice, [])] for indice, lista in final.problemas.items()}
+    return _Evaluacion(final.resultados, final.ofertas, problemas)

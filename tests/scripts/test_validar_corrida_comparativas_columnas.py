@@ -1,10 +1,16 @@
 """validar_corrida_comparativas with the columna_corrida rule and the simulated correction (task 2.2d T2,
 S6: odd/tasks/comparativas-2-2d-columnas-corridas.md). Same fake agent as the 2.2c tests: no parser, no
-Gemini, no reference files."""
+Gemini, no reference files.
+
+Since task 2.2d T5 the orchestrator corrects the shifted offers before the script captures its final
+state; the tests of the rule and the simulation turn that correction off (_sin_correccion) to measure
+the reading as the model gave it, and one test checks what the script sees with it on."""
 
 import json
 
 from scripts import validar_corrida_comparativas as vc
+from services.extraccion.comparativas_agente import orquestador
+from services.extraccion.comparativas_agente.correccion_columnas import CorreccionColumnas
 from services.extraccion.comparativas_agente.modelos import Bloque, ResultadoBloque
 from tests.scripts.test_validar_corrida_comparativas import (
     ENV,
@@ -43,7 +49,14 @@ def _escenario_corrido() -> dict:
             "ofertas": ofertas}
 
 
-def _preparar(monkeypatch, tmp_path, esperado=True):
+def _sin_correccion(monkeypatch):
+    """The orchestrator without the shifted-column correction (task 2.2d T5): the reading as the model gave it."""
+    monkeypatch.setattr(orquestador, "corregir_columnas", lambda bloque, resultado, perfil=None: CorreccionColumnas(resultado))
+
+
+def _preparar(monkeypatch, tmp_path, esperado=True, corregir=False):
+    if not corregir:
+        _sin_correccion(monkeypatch)
     corrida = {"renglon": "66", "proveedor": "LIDER", "precio": "257.82", "proveedor_esperado": "NUEVA ERA",
                "origen": "inventada"}
     ref, run_dir = _corrida(tmp_path, [_doc_medicion("a", columna_corrida=[corrida])],
@@ -129,6 +142,7 @@ def test_correccion_hacia_un_proveedor_con_columna_5_vale_cualquiera_de_sus_celd
         "ofertas": [_p("9", "ASOC MUTUAL", "9337.00")],
     }
     agente = _AgenteFalso(monkeypatch, {"b.xlsx": escenario})
+    _sin_correccion(monkeypatch)
 
     [doc] = _validar(run_dir, ref, agente)["documentos"]
 
@@ -152,3 +166,22 @@ def test_main_imprime_la_correccion_simulada_despues_de_la_tabla(monkeypatch, tm
     assert salida.index("documentos: 1 ok") < salida.index("corrección simulada")
     reporte = json.loads((run_dir / "validacion.json").read_text(encoding="utf-8"))
     assert reporte["correccion"]["corregibles"] == 5
+
+
+def test_con_la_correccion_del_agente_la_regla_ve_las_ofertas_ya_movidas(monkeypatch, tmp_path):
+    """Task 2.2d T5: the captured final state holds the corrected reading, so only LIDER 999 (no cell
+    holds that price) is still flagged, with nothing to move."""
+    ref, run_dir, agente = _preparar(monkeypatch, tmp_path, corregir=True)
+
+    reporte = _validar(run_dir, ref, agente)
+
+    [doc] = reporte["documentos"]
+    assert doc["estado"] == "ok"
+    corridas = [p for p in doc["problemas"] if p["regla"] == "columna_corrida"]
+    assert [(p["severidad"], p["renglon"], p["clasificacion"]) for p in corridas] == [("error", "66", "con_diferencia")]
+    assert "El precio 999 del proveedor LIDER" in corridas[0]["detalle"]
+    correccion = doc["correccion"]
+    assert {k: v for k, v in correccion.items() if k != "ofertas"} == {
+        "esperado": "a.csv", "marcadas": 1, "corregibles": 0, "correctas_antes": 0, "correctas_despues": 0,
+        "incorrectas_despues": 0,
+    }

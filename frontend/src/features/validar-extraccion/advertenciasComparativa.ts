@@ -18,6 +18,7 @@ export const ETIQUETA_TIPO_PROBLEMA: Record<string, string> = {
   proveedor_fuera_de_lista: 'Proveedor fuera de lista',
   escala_precio: 'Escala de precio',
   desplazamiento: 'Desplazamiento',
+  columna_corrida: 'Columna corrida',
 }
 
 /** Un tipo que la pantalla todavía no conoce se muestra tal cual. */
