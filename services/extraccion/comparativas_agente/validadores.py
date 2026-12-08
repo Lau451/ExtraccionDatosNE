@@ -675,7 +675,8 @@ def columnas_corridas(
     """The result's offers whose price none of their provider's cells in the renglon holds (module doc of
     validar_columnas_corridas); None when the block has no column map."""
     proveedores = bloque.proveedores if bloque.proveedores is not None else (perfil.proveedores if perfil else [])
-    mapa = celdas_de_proveedores(f"{bloque.contexto}\n{bloque.texto}", list(proveedores), bloque.encabezados_por_bandas)
+    mapa = celdas_de_proveedores(f"{bloque.contexto}\n{bloque.texto}", list(proveedores), bloque.encabezados_por_bandas,
+                                 bloque.columnas_por_posicion)
     if not mapa:
         return None
     corridas = []

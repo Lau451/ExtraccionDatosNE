@@ -67,6 +67,11 @@ class Bloque(BaseModel):
     # (Fragmento.encabezados_por_bandas, task 2.2f T4): the column map reads the leading price of their
     # cells. Never part of the text the model gets (cache keys unchanged); empty for other documents.
     encabezados_por_bandas: list[str] = Field(default_factory=list)
+    # A sheet whose 2+ providers are all unnamed (positional "Proveedor N", task 1.33d): per provider, left
+    # to right, its price column and its total column when it has one, counted over the whole sheet
+    # (bloques.columnas_de_proveedor_por_posicion); the column map of the 2.2d check reads them (task 2.2f
+    # T13). Never part of the text the model gets (cache keys unchanged); empty for other blocks.
+    columnas_por_posicion: list[tuple[int, ...]] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _paginas_en_orden(self) -> Bloque:

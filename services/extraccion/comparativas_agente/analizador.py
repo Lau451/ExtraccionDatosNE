@@ -13,7 +13,7 @@ import logging
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING, get_args
@@ -499,8 +499,39 @@ def _nombres_corridos(encabezado: list[str], duenos: dict[int, str], cinco: set[
     return movidas
 
 
+def _celdas_por_posicion(texto: str, posiciones: Sequence[tuple[int, ...]]) -> dict[str, list[CeldaDeProveedor]]:
+    """Normalized renglon -> the provider cells of its rows in a sheet without provider names (task 2.2f
+    T13): provider i ("Proveedor i+1", as the extractor names a blank list entry) owns the columns of
+    posiciones[i] (its price and total). Data rows: every pipe-table row wide enough; the renglon is the
+    first filled cell left of the first provider column (_renglon_de_fila), an ALT row belongs to the
+    renglon above."""
+    from .extractor import _nombre_de_proveedor  # noqa: PLC0415 - extractor loads this package's heavy modules
+
+    nombres = [_nombre_de_proveedor("", i) for i in range(len(posiciones))]
+    primera = min(min(columnas) for columnas in posiciones)
+    ultima = max(max(columnas) for columnas in posiciones)
+    mapa: dict[str, list[CeldaDeProveedor]] = {}
+    for filas in _filas_de_tablas(texto):
+        renglon: str | None = None
+        for celdas in filas:
+            if len(celdas) <= ultima:
+                continue
+            izquierda = celdas[:primera]
+            if not _FILA_ALT.fullmatch(next((c for c in izquierda if c), "")):
+                renglon = _renglon_de_fila(izquierda)
+            if renglon is None:
+                continue
+            mapa.setdefault(renglon, []).extend(
+                CeldaDeProveedor(region=0, columna=k, dueno=nombre, texto=celdas[k], propietarios=(nombre,))
+                for nombre, columnas in zip(nombres, posiciones)
+                for k in columnas
+            )
+    return mapa
+
+
 def celdas_de_proveedores(
     texto: str, proveedores: list[str], encabezados_por_bandas: Collection[str] = (),
+    columnas_por_posicion: Sequence[tuple[int, ...]] = (),
 ) -> dict[str, list[CeldaDeProveedor]]:
     """Normalized renglon -> the provider cells of its rows (task 2.2d), in reading order.
 
@@ -517,7 +548,14 @@ def celdas_de_proveedores(
 
     The cells of a region whose header row is one of encabezados_por_bandas (the tables the parser
     rebuilt by bands, Bloque.encabezados_por_bandas) are marked por_bandas: their price is the cell's
-    first word (CeldaDeProveedor.precio, task 2.2f T4); every other cell's price is the whole cell."""
+    first word (CeldaDeProveedor.precio, task 2.2f T4); every other cell's price is the whole cell.
+
+    A sheet whose 2+ providers are all unnamed has no header to name them: with columnas_por_posicion
+    (Bloque.columnas_por_posicion, one entry per provider of the list) the map comes from those column
+    positions instead (_celdas_por_posicion, task 2.2f T13)."""
+    if (columnas_por_posicion and len(proveedores) >= 2 and len(columnas_por_posicion) == len(proveedores)
+            and not any(nombre.strip() for nombre in proveedores)):
+        return _celdas_por_posicion(texto, columnas_por_posicion)
     rearmados = {tuple(_celdas(linea)) for linea in encabezados_por_bandas if linea.strip()}
     regiones: list[tuple[list[str], dict[int, str], dict[int, tuple[str, ...]], set[int],
                          list[tuple[str, list[str]]]]] = []
@@ -560,13 +598,15 @@ def celdas_de_proveedores(
 
 def mapa_de_columnas(
     texto: str, proveedores: list[str], encabezados_por_bandas: Collection[str] = (),
+    columnas_por_posicion: Sequence[tuple[int, ...]] = (),
 ) -> dict[str, dict[str, list[str]]]:
     """Normalized renglon -> provider (as named in proveedores) -> the price texts of its cells in the
     renglon's rows (celdas_de_proveedores, CeldaDeProveedor.precio: the whole cell, or its first word in a
     table rebuilt by bands): its own column and, with a 5% pair, both cells. Empty when no header row of
     texto names the providers (task 2.2d)."""
     mapa: dict[str, dict[str, list[str]]] = {}
-    for renglon, celdas in celdas_de_proveedores(texto, proveedores, encabezados_por_bandas).items():
+    for renglon, celdas in celdas_de_proveedores(texto, proveedores, encabezados_por_bandas,
+                                                 columnas_por_posicion).items():
         del_renglon = mapa.setdefault(renglon, {})
         for celda in celdas:
             for nombre in celda.propietarios:

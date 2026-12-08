@@ -21,6 +21,10 @@ An offer at one of the destination's own cells (base vs 5%, ALT) does not block:
 Each flagged offer leaves a "columna_corrida" problem with severity "advertencia": moved (renglon, price,
 from and to providers) or, without a unique destination, kept as read. Never an error: no reprocess and
 no model call. A block without a column map, or without flagged offers, is returned unchanged.
+
+A sheet without provider names (positional "Proveedor N") gets its column map from its providers' column
+positions (Bloque.columnas_por_posicion: each provider's price and total, task 2.2f T13); the same rules
+apply.
 """
 
 from __future__ import annotations
@@ -108,7 +112,8 @@ def _bloqueadas(
     if not con_destino:
         return {}
     proveedores = bloque.proveedores if bloque.proveedores is not None else (perfil.proveedores if perfil else [])
-    mapa = mapa_de_columnas(f"{bloque.contexto}\n{bloque.texto}", list(proveedores), bloque.encabezados_por_bandas)
+    mapa = mapa_de_columnas(f"{bloque.contexto}\n{bloque.texto}", list(proveedores), bloque.encabezados_por_bandas,
+                            bloque.columnas_por_posicion)
     bloqueadas: dict[int, OfertaExtraida] = {}
     while True:
         se_van = {id(c.oferta) for c in con_destino if id(c.oferta) not in bloqueadas}

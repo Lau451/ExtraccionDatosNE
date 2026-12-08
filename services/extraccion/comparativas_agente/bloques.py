@@ -96,6 +96,11 @@ Rules:
   that is always the column on its left times the same column of the row, the cantidad) and
   minus that cantidad column. Its list is that many blank names; also the block sizes of that
   sheet follow it. When nothing can be counted the profile's length is kept.
+- A sheet whose list (its own or the profile's) has 2+ names, all blank, and as many provider columns
+  as names keeps those columns' positions on its blocks (Bloque.columnas_por_posicion, task 2.2f T13,
+  PEDIDO 2099 Hoja2): the 2.2d column map reads each "Proveedor N" price and total from them. They are
+  counted over the whole sheet (a block may have amounts in only some of the columns) and never reach
+  the text the model gets.
 """
 
 from __future__ import annotations
@@ -848,6 +853,13 @@ def _es_producto(unitario: int, multiplicador: int, total: int) -> bool:
 
 def _columnas_de_proveedor(textos: list[str]) -> int:
     """Provider columns of a sheet from its own rows (module doc, task 1.33d); 0 when unknown."""
+    return len(columnas_de_proveedor_por_posicion(textos))
+
+
+def columnas_de_proveedor_por_posicion(textos: list[str]) -> list[tuple[int, ...]]:
+    """The provider columns of a sheet from its own rows (module doc, task 1.33d), left to right: per
+    provider its price column and, when it has one, the total column right after it (task 2.2f T13: the
+    positional column map of a sheet without provider names). [] when unknown."""
     filas: list[tuple[int, list[Optional[int]]]] = []
     for texto in textos:
         for linea in texto.splitlines():
@@ -858,7 +870,7 @@ def _columnas_de_proveedor(textos: list[str]) -> int:
             if textuales:
                 filas.append((textuales[0], [_monto(c) for c in celdas]))
     if not filas:
-        return 0
+        return []
     descripcion = Counter(d for d, _ in filas).most_common(1)[0][0]
     montos = [m for d, m in filas if d == descripcion]
     columnas = sorted({i for m in montos for i, v in enumerate(m) if i > descripcion and v is not None})
@@ -879,7 +891,8 @@ def _columnas_de_proveedor(textos: list[str]) -> int:
         if candidatos and distinto:
             totales.add(j)
             multiplicadores.add(min(candidatos))
-    return len([j for j in columnas if j not in totales and j not in multiplicadores])
+    return [(j, j + 1) if j + 1 in totales else (j,)
+            for j in columnas if j not in totales and j not in multiplicadores]
 
 
 def _proveedores_por_hoja(fragmentos: list[Fragmento], perfil: PerfilEstructura) -> dict[str, list[str]]:
@@ -915,6 +928,27 @@ def _proveedores_por_hoja(fragmentos: list[Fragmento], perfil: PerfilEstructura)
     return listas
 
 
+def _posiciones_por_hoja(
+    fragmentos: list[Fragmento], perfil: PerfilEstructura, propios: dict[str, list[str]],
+) -> dict[str, list[tuple[int, ...]]]:
+    """Sheet -> its providers' column positions (Bloque.columnas_por_posicion, task 2.2f T13), only for
+    the sheets whose list (their own or the profile's) has 2+ names, all blank, and as many provider
+    columns as names counted over the whole sheet (columnas_de_proveedor_por_posicion)."""
+    textos: dict[str, list[str]] = {}
+    for fragmento in fragmentos:
+        if fragmento.hoja is not None:
+            textos.setdefault(fragmento.hoja, []).append(fragmento.texto)
+    posiciones: dict[str, list[tuple[int, ...]]] = {}
+    for hoja, propios_textos in textos.items():
+        lista = propios.get(hoja, perfil.proveedores)
+        if len(lista) < 2 or any(nombre.strip() for nombre in lista):
+            continue
+        pares = columnas_de_proveedor_por_posicion(propios_textos)
+        if len(pares) == len(lista):
+            posiciones[hoja] = pares
+    return posiciones
+
+
 def _rango(paginas: list[tuple[int, int]]) -> Optional[tuple[int, int]]:
     if not paginas:
         return None
@@ -935,6 +969,7 @@ def cortar_en_bloques(
 
     bloques: list[Bloque] = []
     propios = _proveedores_por_hoja(fragmentos, perfil)
+    posiciones = _posiciones_por_hoja(fragmentos, perfil, propios)
     # Task 2.2f T4: the header rows of the tables the parser rebuilt by bands, for the column map; a
     # region of a block is read that way only when its header row is one of them.
     por_bandas = list(dict.fromkeys(
@@ -961,6 +996,7 @@ def cortar_en_bloques(
             proveedores=propios.get(seccion.hoja),
             renglones=[r.clave for r in grupo],
             encabezados_por_bandas=list(por_bandas),
+            columnas_por_posicion=list(posiciones.get(seccion.hoja, [])),
         ))
 
     for seccion in _recorrer(fragmentos, perfil):
@@ -976,6 +1012,7 @@ def cortar_en_bloques(
                     contexto=_contexto([], None, perfil_hoja),
                     proveedores=lista,
                     encabezados_por_bandas=list(por_bandas),
+                    columnas_por_posicion=list(posiciones.get(seccion.hoja, [])),
                 ))
             continue
         if seccion.hoja is not None:
