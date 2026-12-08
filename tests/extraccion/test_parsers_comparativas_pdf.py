@@ -605,3 +605,15 @@ def test_pedido_1924_renglones_8_y_32_entran_en_su_tabla():
     assert [f[0] for f in pagina_2[1:]] == [""] + [str(n) for n in range(9, 22)]
     assert [f[0] for f in pagina_4[1:]] == [""] + [str(n) for n in range(33, 43)]
     assert precio(pagina_3, "31", "Droguería BOSCH - GRUPO BOSCH S.C.") == "25.939,9800"
+
+
+# --- tarea 2.2f T11 (S27, observación R3-004) ----------------------------------------------------------
+@pytest.mark.parametrize("palabra", ["Item", "ITEM", "Renglón", "Reng.", "R", "Nº", "N°", "No.", "Nro", "Nro."])
+def test_palabra_de_columna_renglon_reconocida(palabra):
+    assert parsers._es_item_encabezado(palabra)
+
+
+@pytest.mark.parametrize("palabra", ["NO", "no", "No", "Nota", "Rx"])
+def test_no_suelto_no_es_columna_renglon(palabra):
+    """Una palabra de descripción como el "NO" de "NO DEVOLUCIÓN" (PEDIDO 1924) no marca la columna de renglón."""
+    assert not parsers._es_item_encabezado(palabra)

@@ -1826,8 +1826,17 @@ _BANDA_TOL_REGLA = 2.0
 _BANDA_Y_TOL = 1
 # Words this close above a sub-header "Cant." are on its line ("Precio," sits 1.4 pt higher) (pt).
 _BANDA_LINEA_CANT = 2.0
-# Header word of the renglón column.
-_ITEM_ENCABEZADO = re.compile(r"^(item|renglon|reng\.?|r|n[º°o]\.?)$")
+# Header word of the renglón column. A bare "no" is a description word ("NO DEVOLUCIÓN"), not "No."
+# (task 2.2f T11, review R3-004); a lone "R" heads the renglón column in Faltas Ocasa.
+_ITEM_ENCABEZADO = re.compile(r"^(item|renglon|reng\.?|r|no\.|nro\.?)$")
+# "Nº" / "N°" are read before folding accents: NFKD turns "º" into "o", the same as the word "no".
+_ITEM_ENCABEZADO_N = re.compile(r"^n[º°]\.?$")
+
+
+def _es_item_encabezado(texto: str) -> bool:
+    return bool(_ITEM_ENCABEZADO_N.match(texto.strip().lower()) or _ITEM_ENCABEZADO.match(_sin_acentos(texto)))
+
+
 _NUMERO_RENGLON = re.compile(r"^\d+$")
 
 
@@ -1954,7 +1963,7 @@ def _filas_por_bandas_y_motivo(
 
     item = next((
         col for banda in bandas for col in sorted(banda)
-        if any(_ITEM_ENCABEZADO.match(_sin_acentos(p["text"])) for p in banda[col])
+        if any(_es_item_encabezado(p["text"]) for p in banda[col])
     ), None)
     if item is None:
         return None, "sin columna de renglón"
@@ -1985,7 +1994,7 @@ def _filas_por_bandas_y_motivo(
     # page 3: the rest of renglón 21's Unidad cell) and are rows without a number, not header.
     fin = max((
         k for k, banda in enumerate(bandas[:primera])
-        if any(_ITEM_ENCABEZADO.match(_sin_acentos(p["text"])) for p in banda.get(item, []))
+        if any(_es_item_encabezado(p["text"]) for p in banda.get(item, []))
         or any(_sin_acentos(p["text"]) == "cant." for lista in banda.values() for p in lista)
     ), default=primera - 1) + 1
     arriba: dict[int, list[dict]] = {}
