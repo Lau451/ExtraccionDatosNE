@@ -9,6 +9,8 @@ la tabla; cada palabra va a su (franja, columna) y cada celda se une de arriba h
 no encaja (menos de 2 franjas, una franja con 0 o 2+ números de renglón), la tabla sale como antes.
 """
 
+import logging
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,9 +19,12 @@ import pytest
 from services.extraccion import parsers
 from services.extraccion.parsers import _extract_native_pdf_fragmentos
 
-PEDIDO_1924 = Path(
-    "C:/Users/LAUREANO/OneDrive/Escritorio/nuevas compas/"
-    "Comparativa de Precios correspondiente al Expediente 001791 PEDIDO 1924.pdf"
+# tarea 2.2f T6 (S16): el PDF real se indica por variable de entorno; sin ella (o si no existe) se saltea
+_RUTA_1924 = os.environ.get("COMPARATIVAS_PDF_PEDIDO_1924", "").strip()
+PEDIDO_1924 = Path(_RUTA_1924) if _RUTA_1924 else None
+_SIN_1924 = pytest.mark.skipif(
+    PEDIDO_1924 is None or not PEDIDO_1924.is_file(),
+    reason="PDF de PEDIDO 1924 no disponible (variable COMPARATIVAS_PDF_PEDIDO_1924)",
 )
 
 # columnas: 0 Item, 1 Cant., 2 Articulo, 3-4 proveedor A (cant | precio y comentario), 5-6 proveedor B
@@ -175,7 +180,7 @@ def _tabla_md(texto: str) -> list[list[str]]:
     return [[c.strip() for c in linea[2:-2].split(" | ")] for linea in lineas if not linea.startswith("| ---")]
 
 
-@pytest.mark.skipif(not PEDIDO_1924.exists(), reason="PDF local de PEDIDO 1924 no disponible")
+@_SIN_1924
 def test_pedido_1924_cada_renglon_con_sus_precios_bajo_su_proveedor():
     fragmentos = _extract_native_pdf_fragmentos(PEDIDO_1924)
     filas = _tabla_md(fragmentos[0].texto)
@@ -219,7 +224,7 @@ def test_pedido_1924_cada_renglon_con_sus_precios_bajo_su_proveedor():
     assert all(f[0].isdigit() for f in pagina_2[2:])
 
 
-@pytest.mark.skipif(not PEDIDO_1924.exists(), reason="PDF local de PEDIDO 1924 no disponible")
+@_SIN_1924
 def test_pedido_1924_cada_fragmento_nombra_el_encabezado_de_su_tabla_rearmada():
     # tarea 2.2f T4, S9: el encabezado de cada tabla rearmada, tal como sale en el texto
     fragmentos = _extract_native_pdf_fragmentos(PEDIDO_1924)
@@ -228,7 +233,7 @@ def test_pedido_1924_cada_fragmento_nombra_el_encabezado_de_su_tabla_rearmada():
     assert [f.encabezados_por_bandas for f in fragmentos] == [(encabezado,)] * 4 + [()]
 
 
-@pytest.mark.skipif(not PEDIDO_1924.exists(), reason="PDF local de PEDIDO 1924 no disponible")
+@_SIN_1924
 def test_pedido_1924_pagina_3_cortada_dentro_del_renglon_31_se_rearma_completa():
     # tarea 2.2f T4, S10: la tabla de pdfplumber termina en y 526 dentro del renglón 31 (su número en
     # 532): la última franja se completa hasta la regla ancha siguiente (y 552)
@@ -263,3 +268,183 @@ def test_pedido_1924_pagina_3_cortada_dentro_del_renglon_31_se_rearma_completa()
     # las palabras del renglón 31 que pasan a la tabla no se repiten como texto suelto
     assert fragmentos[2].texto.count("25.939,9800") == 1
     assert fragmentos[2].texto.count("33.718,6700") == 1
+
+
+# --- tarea 2.2f T6 -------------------------------------------------------------------------------------
+
+
+def _v(x: float, top: float, bottom: float) -> dict:
+    return {"orientation": "v", "x0": x, "x1": x, "top": top, "bottom": bottom}
+
+
+def _corte(columnas_debajo: bool):
+    """Tabla 0-100 de 3 columnas cuyo borde inferior (y 100) no es una regla ancha; regla ancha en y 130."""
+    bordes_x = [0, 40, 80, 120]
+    edges = [_h(0, 0, 120), _h(52, 0, 120), _h(80, 0, 120), _h(100, 0, 50), _h(130, 0, 120)]
+    hasta = 130 if columnas_debajo else 100
+    edges += [_v(x, 0, hasta) for x in bordes_x]
+    page = SimpleNamespace(edges=edges, height=800)
+    table = SimpleNamespace(
+        bbox=(0, 0, 120, 100), cells=[(a, 0, b, 100) for a, b in zip(bordes_x, bordes_x[1:])],
+    )
+    return page, table
+
+
+def test_la_franja_cortada_se_extiende_solo_si_las_columnas_siguen_debajo():
+    # S13: renglón cortado por el borde de la tabla (PEDIDO 1924 páginas 1 y 3): las reglas de las
+    # columnas siguen hasta la regla ancha de abajo -> la última franja llega hasta ella
+    assert parsers._regla_bajo_el_corte(*_corte(columnas_debajo=True)) == 130
+    # tabla cerrada con una nota o firma debajo y sin reglas de columna allí: no se extiende
+    assert parsers._regla_bajo_el_corte(*_corte(columnas_debajo=False)) is None
+
+
+# Tabla sintética con encabezado apilado y reglas (formato PEDIDO 1924 en chico), generada con reportlab.
+# columnas: Item | Cant. | Articulo | ALFA cant | ALFA precio | BETA cant | BETA precio
+_X = [40, 70, 100, 200, 230, 300, 330, 400]
+
+
+def _pdf_apilado(destino: Path, sin_numero_2: bool = False) -> Path:
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+
+    alto = A4[1]
+    c = canvas.Canvas(str(destino), pagesize=A4)
+    c.setLineWidth(0.5)
+
+    def h(y, x0=_X[0], x1=_X[-1]):
+        c.line(x0, alto - y, x1, alto - y)
+
+    def v(x, top=100, bottom=208):
+        c.line(x, alto - top, x, alto - bottom)
+
+    def t(texto, x, top):
+        c.setFont("Helvetica", 7)
+        c.drawString(x, alto - top - 6, texto)
+
+    # reglas anchas: encabezado 100-152, renglones 152-180 y 180-208
+    for y in (100, 152, 180, 208):
+        h(y)
+    # reglas parciales del encabezado apilado (nombre de ALFA en 2 filas, de BETA en 2 filas
+    # escalonadas, subencabezado "Cant. / Precio" desde 140) y dentro del renglón 1 (precio arriba)
+    h(115, 200, 300)
+    h(120, 300, 400)
+    h(140, 200, 400)
+    h(166, 230, 400)
+    for x in (40, 70, 100, 200, 300, 400):
+        v(x)
+    for x in (230, 330):
+        v(x, top=140)
+
+    t("DROGUERIA", 203, 103), t("ALFA S.A.", 203, 125)
+    t("DROGUERIA", 303, 105), t("BETA SRL", 303, 128)
+    t("Item", 42, 143), t("Cant.", 72, 143), t("Articulo", 102, 143)
+    t("Cant.", 202, 143), t("Precio", 232, 143), t("Cant.", 302, 143), t("Precio", 332, 143)
+    # renglón 1: el precio de ALFA arriba de la regla parcial, la marca y el número abajo
+    t("1.040,7300", 232, 155), t("GENOZYM", 232, 169)
+    t("1", 42, 169), t("60", 72, 169), t("CLOMIFENO", 102, 169), t("60", 202, 169), t("998,0000", 332, 169)
+    # renglón 2: solo BETA cotiza
+    if not sin_numero_2:
+        t("2", 42, 190)
+    t("1680", 72, 190), t("DESOGESTREL", 102, 190), t("1680", 302, 190), t("398,7900", 332, 190)
+    t("Firma: Comisión de preadjudicación", 40, 260)
+    c.showPage()
+    c.save()
+    return destino
+
+
+_ENCABEZADO_SINTETICO = ["Item", "Cant.", "Articulo", "DROGUERIA ALFA S.A.", "", "DROGUERIA BETA SRL", ""]
+
+
+def test_tabla_sintetica_de_encabezado_apilado_se_rearma_hasta_el_fragmento(tmp_path):
+    # S16 (R3-001): un rearmado exitoso llega al texto del fragmento y a encabezados_por_bandas
+    fragmentos = _extract_native_pdf_fragmentos(_pdf_apilado(tmp_path / "apilado.pdf"))
+
+    assert len(fragmentos) == 1
+    assert _tabla_md(fragmentos[0].texto) == [
+        _ENCABEZADO_SINTETICO,
+        ["1", "60", "CLOMIFENO", "60", "1.040,7300 GENOZYM", "", "998,0000"],
+        ["2", "1680", "DESOGESTREL", "", "", "1680", "398,7900"],
+    ]
+    encabezado = fragmentos[0].texto.splitlines()[0]
+    assert encabezado == "| " + " | ".join(_ENCABEZADO_SINTETICO) + " |"
+    assert fragmentos[0].encabezados_por_bandas == (encabezado,)
+    assert fragmentos[0].texto.endswith("Firma: Comisión de preadjudicación")
+
+
+def _como_antes(monkeypatch, pdf: Path) -> list:
+    """Fragmentos con la tabla leída como antes de la tarea 2.2f (sin detectar el encabezado apilado)."""
+    with monkeypatch.context() as m:
+        m.setattr(parsers, "_encabezado_apilado", lambda table: False)
+        return [(f.texto, f.encabezados_por_bandas) for f in _extract_native_pdf_fragmentos(pdf)]
+
+
+def _avisos(caplog) -> list[str]:
+    """Mensajes del parser sobre tablas con encabezado apilado (no los de pipeline=...)."""
+    return [r.getMessage() for r in caplog.records
+            if r.name == parsers.__name__ and r.getMessage().startswith("comparativas PDF")]
+
+
+def test_un_error_al_rearmar_por_franjas_deja_la_tabla_como_antes(tmp_path, monkeypatch, caplog):
+    # S14 (R3-003): la excepción se atrapa y se registra; esa tabla sale como antes, sin encabezado
+    # por franjas, y el resto del documento se lee igual
+    pdf = _pdf_apilado(tmp_path / "apilado.pdf")
+    antes = _como_antes(monkeypatch, pdf)
+
+    def falla(*args, **kwargs):
+        raise ValueError("geometría rota")
+
+    monkeypatch.setattr(parsers, "_filas_por_bandas_y_motivo", falla)
+    with caplog.at_level(logging.INFO, logger=parsers.__name__):
+        fragmentos = _extract_native_pdf_fragmentos(pdf)
+
+    assert [(f.texto, f.encabezados_por_bandas) for f in fragmentos] == antes
+    assert antes[0][1] == () and "Firma: Comisión de preadjudicación" in antes[0][0]
+    mensajes = _avisos(caplog)
+    assert mensajes == [
+        "comparativas PDF, página 1: encabezado apilado leído como antes (error: ValueError: geometría rota)"
+    ]
+
+
+def test_un_encabezado_apilado_que_vuelve_a_la_tabla_de_hoy_lo_registra(tmp_path, monkeypatch, caplog):
+    # S15 (R4-001): el renglón 2 sin número -> una franja con 0 números de renglón
+    pdf = _pdf_apilado(tmp_path / "sin_numero.pdf", sin_numero_2=True)
+    antes = _como_antes(monkeypatch, pdf)
+
+    with caplog.at_level(logging.INFO, logger=parsers.__name__):
+        fragmentos = _extract_native_pdf_fragmentos(pdf)
+
+    assert [(f.texto, f.encabezados_por_bandas) for f in fragmentos] == antes
+    mensajes = _avisos(caplog)
+    assert mensajes == [
+        "comparativas PDF, página 1: encabezado apilado leído como antes (una franja con 0 números de renglón)"
+    ]
+
+
+def test_el_rearmado_exitoso_no_registra_nada(tmp_path, caplog):
+    with caplog.at_level(logging.INFO, logger=parsers.__name__):
+        _extract_native_pdf_fragmentos(_pdf_apilado(tmp_path / "apilado.pdf"))
+
+    assert _avisos(caplog) == []
+
+
+@pytest.mark.parametrize(("reglas", "quitar", "renglones", "motivo"), [
+    ([0, 40, 52, 110, 140], None, None, "una franja con 2 números de renglón"),
+    (REGLAS, "2", None, "una franja con 0 números de renglón"),
+    ([0, 140], None, None, "menos de 2 columnas o franjas"),
+    (REGLAS, "Item", None, "sin columna de renglón"),
+    (REGLAS, None, [4, 3, 0, 0, 0, 0, 0], "4 renglones leídos y 3 franjas de renglón"),
+])
+def test_filas_por_bandas_dice_por_que_vuelve_a_la_tabla_de_hoy(reglas, quitar, renglones, motivo):
+    # S15: el motivo de cada vuelta atrás (lo que devuelve _filas_por_bandas no cambia)
+    palabras = [p for p in _encabezado_apilado() + _renglones() if p["text"] != quitar]
+
+    assert parsers._filas_por_bandas_y_motivo(palabras, reglas, BORDES, CELDAS, renglones) == (None, motivo)
+    assert parsers._filas_por_bandas(palabras, reglas, BORDES, CELDAS, renglones) is None
+
+
+def test_filas_por_bandas_sin_franja_numerada_lo_dice():
+    sin_numeros = [p for p in _encabezado_apilado() + _renglones() if p["text"] not in {"1", "2", "3"}]
+
+    assert parsers._filas_por_bandas_y_motivo(sin_numeros, REGLAS, BORDES, CELDAS) == (
+        None, "sin franja con número de renglón",
+    )
