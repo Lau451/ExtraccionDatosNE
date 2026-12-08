@@ -574,6 +574,77 @@ def mapa_de_columnas(
     return mapa
 
 
+# ---------------------------------------------------------------------------
+# Providers named under per-page generic labels (task 2.2f T12)
+# ---------------------------------------------------------------------------
+
+# "OFERENTE Nº 7", "OFERENTE N°1", "Oferta 3", "PROVEEDOR Nro. 2": a whole cell.
+_ROTULO_DE_OFERENTE = re.compile(r"(?:oferente|oferta|proveedor)\s*(?:n\s*[º°o]?\.?|nro\.?|#)?\s*\d+", re.IGNORECASE)
+
+
+def _es_rotulo_de_oferente(celda: str) -> bool:
+    return bool(_ROTULO_DE_OFERENTE.fullmatch(celda.strip()))
+
+
+def _nombres_bajo_rotulos(rotulos: list[str], debajo: list[str]) -> list[str]:
+    """The names a row of generic labels gives: the cells right below the labels, when the row below
+    holds nothing else (a row of column titles, 'R | CANT | ... | MARCA', is not a row of names)."""
+    if len(debajo) != len(rotulos):
+        return []
+    columnas = {k for k, celda in enumerate(rotulos) if _es_rotulo_de_oferente(celda)}
+    if not columnas or any(celda and k not in columnas for k, celda in enumerate(debajo)):
+        return []
+    nombres = []
+    for k in sorted(columnas):
+        nombre = debajo[k]
+        if (nombre and any(ch.isalpha() for ch in nombre) and not _es_rotulo_de_oferente(nombre)
+                and not _nombra_columna_de_marca(nombre)):
+            nombres.append(nombre)
+    return nombres
+
+
+def proveedores_de_rotulos(fragmentos: list[Fragmento]) -> list[str]:
+    """Provider names written under generic labels ("OFERENTE Nº 7" over "ERCO SRL") in the pipe tables of
+    every fragment, in document order, each name once (as first written)."""
+    nombres: list[str] = []
+    for fragmento in fragmentos:
+        for filas in _filas_de_tablas(fragmento.texto):
+            for rotulos, debajo in zip(filas, filas[1:]):
+                for nombre in _nombres_bajo_rotulos(rotulos, debajo):
+                    if nombre not in nombres:
+                        nombres.append(nombre)
+    return nombres
+
+
+def completar_proveedores(perfil: PerfilEstructura, fragmentos: list[Fragmento]) -> PerfilEstructura:
+    """The profile with the providers named under generic labels in the whole document added after the
+    analyzer's own names (task 2.2f T12, S28: the analyzer reads only a sample, so a document with 1-2
+    bidders per group of pages, Faltas Ocasa, got 5 of its 18). A name is added only when no listed
+    provider has its key or a similar one (claves_parecidas), and only when at least one labelled name is
+    already listed (the labels are this document's provider headers; an empty list, the open provider
+    mode, stays empty). The analyzer's names keep their positions ("p" indexes the list)."""
+    from .extractor import _clave_proveedor  # noqa: PLC0415 - extractor loads this package's heavy modules
+
+    claves = [c for c in (_clave_proveedor(p) for p in perfil.proveedores) if c]
+
+    def listado(clave: str) -> bool:
+        return any(clave == otra or claves_parecidas(clave, otra) for otra in claves)
+
+    rotulados = [(nombre, _clave_proveedor(nombre)) for nombre in proveedores_de_rotulos(fragmentos)]
+    rotulados = [(nombre, clave) for nombre, clave in rotulados if clave]
+    if not any(listado(clave) for _, clave in rotulados):
+        return perfil
+    nuevos: list[str] = []
+    for nombre, clave in rotulados:
+        if not listado(clave):
+            nuevos.append(nombre)
+            claves.append(clave)
+    if not nuevos:
+        return perfil
+    logger.info("Proveedores de los rótulos de oferente sumados a la lista del análisis: %s", nuevos)
+    return perfil.model_copy(update={"proveedores": [*perfil.proveedores, *nuevos]})
+
+
 def calcular_senales(fragmentos: list[Fragmento]) -> SenalesParser:
     """Signals over all fragments (cheap: no model involved)."""
     columnas: Counter[int] = Counter()
@@ -773,7 +844,8 @@ def _perfil_desde_respuesta(texto: str) -> PerfilEstructura:
 
 
 def analizar_estructura(fragmentos: list[Fragmento]) -> ResultadoAnalisis:
-    """Profile and fingerprint of the document.
+    """Profile and fingerprint of the document. The profile's provider list is completed with the
+    names under "OFERENTE Nº n" labels of the whole document (completar_proveedores, task 2.2f T12).
 
     Raises:
         AnalisisEstructuraError: no fragments, or the response is not a valid profile.
@@ -783,4 +855,5 @@ def analizar_estructura(fragmentos: list[Fragmento]) -> ResultadoAnalisis:
     muestra = seleccionar_muestra(fragmentos)
     senales = calcular_senales(fragmentos)
     perfil = _perfil_desde_respuesta(_llamar_gemini(_armar_contenido(muestra, senales, len(fragmentos))))
+    perfil = completar_proveedores(perfil, fragmentos)
     return ResultadoAnalisis(perfil=perfil, huella=huella_estructural(perfil, fragmentos), senales=senales)
