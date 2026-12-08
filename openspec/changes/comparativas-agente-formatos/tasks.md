@@ -1485,7 +1485,7 @@
         ningún documento pierde. Control `20261207-111737` idéntico.
       - Quedan las columnas corridas de PDF y de documentos sin mapa (PEDIDO 1924, Faltas Ocasa 17, F-LPR-034
         5, PEDIDO 2099 2): tarea 2.2f.
-- [ ] 2.2f Columnas corridas en PDF y documentos sin mapa columna -> proveedor (de 2.2d; usuario 2026-12-07:
+- [x] 2.2f Columnas corridas en PDF y documentos sin mapa columna -> proveedor (de 2.2d; usuario 2026-12-07:
       "Después, como tarea aparte"): PEDIDO 1924 (encabezado del PDF partido, 45-104/241), Faltas Ocasa 17,
       F-LPR-034 5, PEDIDO 2099 2. Diagnosticar primero el texto que recibe el modelo.
       - PEDIDO 1924 (2026-12-07, detalle en `odd/tasks/comparativas-2-2f-columnas-corridas-pdf.md`): el encabezado
@@ -1497,6 +1497,19 @@
         críticos; etapa 1: 111 y 109). Pendiente: renglones 8 y 32 quedan como texto suelto; Faltas Ocasa 17,
         F-LPR-034 5 y PEDIDO 2099 2 sin cambio; observaciones de la revisión (R3-002 extensión de banda,
         R3-003 sin protección ante errores, R4-001 sin log del fallback, R1-001 ruta local en tests).
+      - 2026-12-07/08: observaciones R1-001, R3-002, R3-003, R4-001 y R3-004 arregladas. Renglones 8 y 32 de
+        PEDIDO 1924 rearmados (la tabla se extiende renglón por renglón mientras las reglas de columna siguen).
+        Faltas Ocasa y F-LPR-034 no eran del parser sino del corte de bloques: cada bloque arranca ahora con su
+        encabezado real y el título de proveedor abre el renglón siguiente. Ocasa: el analizador solo veía una
+        muestra (5 de 18 oferentes); la lista se completa con los nombres bajo "OFERENTE Nº n". PEDIDO 2099
+        (usuario: "A: corregir por posición de columna"): la corrección de 2.2d también trabaja por posición en
+        planillas sin nombres de proveedor. Corridas con Gemini: Ocasa 313/313 (antes 279), F-LPR-034 64/64
+        (antes 59), F-LPR-037 60/60, PEDIDO 1924 237/241 con 4 críticos; PEDIDO 2099 sin llamadas nuevas
+        (repetición: renglones 11 y 61 pasan a Proveedor 10). Suite 3373 passed. Detalle en
+        `odd/tasks/comparativas-2-2f-columnas-corridas-pdf.md`.
+- [ ] 2.2g Planillas: `_tabla_de_hoja` (parsers.py) deja 6 cifras significativas en columnas numéricas
+      (PEDIDO 2099 renglón 6: 46600.72 se lee 46600.7). Usuario 2026-12-08: "Solo anotarlo". Medir antes
+      cuántas planillas cambian (cada bloque que cambia es una llamada nueva).
 - [ ] 2.2e `desestimada` sin nota en el documento (de 1.30: FARMACIA renglones 18 y 133, 12 ofertas, sin ninguna
       nota de desestimación en su fila). Validador de anclaje: una oferta `desestimada` necesita el texto de
       la desestimación en su fila o su renglon; sin él, advertencia y reproceso.
