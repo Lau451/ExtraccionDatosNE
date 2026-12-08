@@ -47,7 +47,19 @@ Rules:
   starts with the same number (provider rows repeating it) are the same renglon.
 - A table header (header row + separator) like the active one (same column count, most
   cells equal) is a page repetition and is dropped; the active header goes in contexto, never
-  in texto. A header row that is really data (pdfplumber's continuation pages have no header,
+  in texto. Not a repetition (task 2.2f T9, S23 of odd/tasks/comparativas-2-2f-columnas-corridas-pdf.md):
+  a header where half or more of the filled cells differ, or a differing cell names another listed
+  provider on both sides; a cell holding the other's text plus a stray fragment does not differ.
+- Page header rows (task 2.2f T9): in a PDF/HTML table, the rows before its first renglon are its
+  page header when one of them titles the renglon column ("R | CANT | DETALLE ...", the header
+  pdfplumber left as data, with the provider-name rows above it: Faltas Ocasa), or when the table
+  brings a new header and they name listed providers without amounts. They stay where they were
+  (the preamble, or the renglon above), and the same rules tell a repetition from another header.
+  A block whose first renglon lies under a page header other than the one in the preamble starts
+  its texto with that header's rows: the bidders of its columns, not page 1's.
+- Award reports grouped by provider (layout bloque_por_proveedor, text renglones; F-LPR-034): a
+  line that is a listed provider's name opens the next renglon (its section), and a block starting
+  inside a section starts its texto with that heading; dividir_bloque's second half too. A header row that is really data (pdfplumber's continuation pages have no header,
   so their first row lands there) goes back to the rows and the table continues. Text before the first
   renglon of a sheet also goes in contexto. Text-only content is never dropped.
 - In an Excel sheet (a fragment with hoja; PDF and HTML pages keep them as before), a markdown
@@ -136,6 +148,9 @@ class _Tabla:
     filas: list[str]
 
 
+_Cabecera = tuple[str, ...]     # a table's page-header rows, as written (task 2.2f T9)
+
+
 @dataclass
 class _Renglon:
     clave: str
@@ -145,6 +160,9 @@ class _Renglon:
     lineas: list[str] = field(default_factory=list)
     celdas: list[list[str]] = field(default_factory=list)
     paginas: list[tuple[int, int]] = field(default_factory=list)
+    cabecera: Optional[_Cabecera] = None       # page header active when it opened
+    titulo: Optional[str] = None               # provider heading of its section (bloque_por_proveedor)
+    con_titulo: bool = False                   # its lines start with that heading
 
 
 @dataclass
@@ -155,6 +173,7 @@ class _Seccion:
     preambulo: list[str] = field(default_factory=list)
     paginas_preambulo: list[tuple[int, int]] = field(default_factory=list)
     renglones: list[_Renglon] = field(default_factory=list)
+    cabecera_inicial: Optional[_Cabecera] = None   # page header whose rows are in the preamble
 
 
 # ---------------------------------------------------------------------------
@@ -217,13 +236,52 @@ def _clave_encabezado(encabezado: Optional[_Encabezado]) -> Optional[tuple[str, 
     return None if encabezado is None else tuple(" ".join(c.split()) for c in _celdas(encabezado[0]))
 
 
-def _repite_encabezado(nuevo: _Encabezado, activo: Optional[_Encabezado]) -> bool:
-    """The page repeats the active header: same column count and more than half of the cells
-    equal (pdfplumber sometimes merges a stray piece of text into one header cell)."""
+def _proveedor_de(celda: str, claves: frozenset[str]) -> Optional[str]:
+    """The listed provider a cell names (its key), None when it names none."""
+    if not claves or not celda:
+        return None
+    from .extractor import _clave_proveedor  # noqa: PLC0415 - extractor imports this module
+
+    texto = f" {_clave_proveedor(celda)} "
+    return next((clave for clave in sorted(claves) if f" {clave} " in texto), None)
+
+
+def _repite_fila(a: tuple[str, ...], b: tuple[str, ...], claves: frozenset[str] = frozenset()) -> bool:
+    """Two header rows are the same: same column count and more than half of the cells equal
+    (pdfplumber merges a stray piece of text into a header cell, or puts one in its place). Task
+    2.2f T9 (S23 a): a header naming other bidders is another header: half or more of its filled
+    cells differ ("OFERENTE Nº 7 | ERCO SRL" for "OFERENTE Nº 1 | PHARMAKON"), or a differing cell
+    names another listed provider on both sides. A cell holding the other's text plus a fragment
+    ("BETA Pedido N° 9-" for "BETA") does not differ."""
+    if len(a) != len(b) or sum(x == y for x, y in zip(a, b)) * 2 <= len(a):
+        return False
+    distintas = [(x, y) for x, y in zip(a, b) if not (x in y or y in x)]
+    llenas = sum(1 for x, y in zip(a, b) if x or y)
+    if distintas and len(distintas) * 2 >= llenas:
+        return False
+    for x, y in distintas:
+        propio, otro = _proveedor_de(x, claves), _proveedor_de(y, claves)
+        if propio and otro and propio != otro:
+            return False
+    return True
+
+
+def _repite_encabezado(
+    nuevo: _Encabezado, activo: Optional[_Encabezado], claves: frozenset[str] = frozenset()
+) -> bool:
+    """The page repeats the active header (_repite_fila)."""
     if activo is None:
         return False
-    a, b = _clave_encabezado(nuevo), _clave_encabezado(activo)
-    return len(a) == len(b) and sum(x == y for x, y in zip(a, b)) * 2 > len(a)
+    return _repite_fila(_clave_encabezado(nuevo), _clave_encabezado(activo), claves)
+
+
+def _repite_cabecera(nueva: _Cabecera, activa: Optional[_Cabecera], claves: frozenset[str]) -> bool:
+    """A page header (rows) repeats the active one: as many rows, each one _repite_fila."""
+    if activa is None or len(nueva) != len(activa):
+        return False
+    return all(
+        _repite_fila(_clave_encabezado((x, "")), _clave_encabezado((y, "")), claves) for x, y in zip(nueva, activa)
+    )
 
 
 def _parece_dato(celdas: list[str], activo: Optional[_Encabezado]) -> bool:
@@ -495,15 +553,57 @@ def _elegir_inicio(
 # ---------------------------------------------------------------------------
 
 
+def _cabecera_propia(
+    inicio: _Inicio, tabla: _Tabla, columna: Optional[int], cortes: list[Optional[tuple[int, str]]],
+    hoja: Optional[str], nuevo: bool, claves: frozenset[str],
+) -> Optional[_Cabecera]:
+    """A PDF/HTML table's page header (task 2.2f T9): its rows before its first renglon, when the
+    table opens one and either one of those rows titles the renglon column ("R | CANT | DETALLE
+    ...": the header pdfplumber left as data, provider names above) or the table brings a new
+    markdown header (nuevo) and those rows are its provider names (no amount, a listed provider
+    named). Other rows (under a repeated header, offers, notes) are the previous renglon's."""
+    if hoja is not None or columna is None:
+        return None
+    primero = next((i for i, corte in enumerate(cortes) if corte is not None), None)
+    if not primero:
+        return None
+    filas = tabla.filas[:primero]
+    etiquetas = frozenset().union(*inicio.titulos) if inicio.titulos else _TITULOS_RENGLON
+    titulada = any(
+        columna < len(celdas) and _titulo(celdas[columna]) in etiquetas for celdas in map(_celdas, filas)
+    )
+    if titulada:
+        return tuple(filas)
+    nombres = nuevo and all(
+        not any(_monto(c) is not None for c in celdas) for celdas in map(_celdas, filas)
+    ) and any(_proveedor_de(c, claves) for f in filas for c in _celdas(f))
+    return tuple(filas) if nombres else None
+
+
+def _es_titulo_de_proveedor(linea: str, claves: frozenset[str]) -> bool:
+    """The whole line is a provider's name (a section heading of an award report)."""
+    from .extractor import _clave_proveedor  # noqa: PLC0415 - extractor imports this module
+
+    return bool(claves) and _clave_proveedor(linea) in claves
+
+
 def _recorrer(fragmentos: list[Fragmento], perfil: PerfilEstructura) -> list[_Seccion]:
     por_fragmento = [(f, _segmentos(f.texto, f.hoja is not None)) for f in fragmentos]
     todos = [s for _, segs in por_fragmento for s in segs]
     inicio, en_texto = _elegir_inicio(perfil.patron_renglon, todos, _titulos_de_perfil(perfil))
     repetidas = {} if en_texto else _columnas_repetidas(inicio, todos)
+    from .extractor import _clave_proveedor  # noqa: PLC0415 - extractor imports this module
+
+    listados = frozenset(c for c in (_clave_proveedor(p) for p in perfil.proveedores) if c)
+    # Provider headings open renglones only in award reports grouped by provider (text layouts).
+    claves = listados if en_texto and perfil.layout == "bloque_por_proveedor" else frozenset()
 
     secciones: list[_Seccion] = []
     actual: Optional[_Renglon] = None
     encabezado: Optional[_Encabezado] = None
+    cabecera: Optional[_Cabecera] = None
+    titulo: Optional[str] = None
+    pendiente: Optional[tuple[str, object]] = None   # provider heading waiting for its first renglon
 
     def agregar(lineas: list[str], paginas, celdas: Optional[list[str]] = None) -> None:
         if actual is None:
@@ -517,20 +617,37 @@ def _recorrer(fragmentos: list[Fragmento], perfil: PerfilEstructura) -> list[_Se
         if paginas:
             actual.paginas.append(paginas)
 
+    def soltar() -> None:
+        """A pending heading with no renglon after it stays where it was."""
+        nonlocal pendiente
+        if pendiente is not None:
+            agregar([pendiente[0]], pendiente[1])
+            pendiente = None
+
     def abrir(clave: str, columna: Optional[int], linea: str, paginas, celdas: Optional[list[str]]) -> None:
-        nonlocal actual
-        if actual is None or actual.clave != clave:
-            actual = _Renglon(clave, secciones[-1].hoja, encabezado, columna)
+        nonlocal actual, pendiente
+        if actual is None or actual.clave != clave or pendiente is not None:
+            actual = _Renglon(clave, secciones[-1].hoja, encabezado, columna, cabecera=cabecera, titulo=titulo)
             secciones[-1].renglones.append(actual)
+            if pendiente is not None:   # the provider heading opens its section's first renglon
+                actual.con_titulo = True
+                agregar([pendiente[0]], pendiente[1])
+                pendiente = None
         agregar([linea], paginas, celdas)
 
     for fragmento, segmentos in por_fragmento:
         if not secciones or secciones[-1].hoja != fragmento.hoja:
+            if secciones:
+                soltar()
             secciones.append(_Seccion(fragmento.hoja))
-            actual, encabezado = None, None
+            actual, encabezado, cabecera, titulo = None, None, None, None
         paginas = fragmento.paginas
         for segmento in segmentos:
             if isinstance(segmento, str):
+                if _es_titulo_de_proveedor(segmento, claves):
+                    soltar()
+                    pendiente, titulo = (segmento, paginas), segmento
+                    continue
                 clave = _inicio_en_linea(inicio, segmento) if en_texto else None
                 if clave:
                     abrir(clave, None, segmento, paginas, None)
@@ -540,14 +657,26 @@ def _recorrer(fragmentos: list[Fragmento], perfil: PerfilEstructura) -> list[_Se
             descartadas = repetidas.get(id(segmento), frozenset())
             segmento = _sin_encabezado_falso(segmento, inicio, en_texto, encabezado, descartadas)
             columna = None if en_texto else _columna_de_renglon(inicio, segmento, descartadas, encabezado)
-            if segmento.encabezado is not None and not _repite_encabezado(segmento.encabezado, encabezado):
+            cortes = [_corte(inicio, _celdas(fila), columna) for fila in segmento.filas]
+            nuevo = segmento.encabezado is not None and not _repite_encabezado(
+                segmento.encabezado, encabezado, listados
+            )
+            propia = _cabecera_propia(inicio, segmento, columna, cortes, secciones[-1].hoja, nuevo, listados)
+            if nuevo:
                 if columna is not None:
                     encabezado = segmento.encabezado
                 else:
                     agregar(list(segmento.encabezado), paginas)
-            for fila in segmento.filas:
+            # Task 2.2f T9: the page header of the renglones below it. Another header (or a table
+            # header that changed) replaces the active one; a repetition keeps it.
+            if (nuevo and columna is not None) or (
+                propia is not None and not _repite_cabecera(propia, cabecera, listados)
+            ):
+                cabecera = propia
+                if actual is None and propia is not None:   # its rows go to the preamble
+                    secciones[-1].cabecera_inicial = propia
+            for fila, corte in zip(segmento.filas, cortes):
                 celdas = _celdas(fila)
-                corte = _corte(inicio, celdas, columna)
                 if corte is None:
                     agregar([fila], paginas, celdas)
                     continue
@@ -557,7 +686,19 @@ def _recorrer(fragmentos: list[Fragmento], perfil: PerfilEstructura) -> list[_Se
                     agregar([_fila_de(previo)], paginas, [previo])
                     fila, celdas = _fila_de(resto), [resto]
                 abrir(clave, columna, fila, paginas, celdas)
+    soltar()
     return secciones
+
+
+def _encabezado_arrastrado(renglon: _Renglon, inicial: Optional[_Cabecera]) -> list[str]:
+    """Lines a block starting at renglon carries above it (task 2.2f T9): the provider heading of
+    its section when the renglon does not open it, or the page header active at it when that is not
+    the one in the preamble (inicial, already in contexto)."""
+    if renglon.titulo is not None and not renglon.con_titulo:
+        return [renglon.titulo]
+    if renglon.cabecera is not None and renglon.cabecera != inicial:
+        return list(renglon.cabecera)
+    return []
 
 
 # ---------------------------------------------------------------------------
@@ -812,7 +953,10 @@ def cortar_en_bloques(
             hoja=seccion.hoja,
             renglon_desde=grupo[0].clave,
             renglon_hasta=grupo[-1].clave,
-            texto="\n".join(linea for r in grupo for linea in r.lineas),
+            texto="\n".join([
+                *_encabezado_arrastrado(grupo[0], seccion.cabecera_inicial),
+                *(linea for r in grupo for linea in r.lineas),
+            ]),
             contexto=contextos[clave],
             proveedores=propios.get(seccion.hoja),
             renglones=[r.clave for r in grupo],
@@ -877,6 +1021,8 @@ def dividir_bloque(bloque: Bloque, perfil: PerfilEstructura) -> Optional[tuple[B
     seccion = secciones[0]
     mitad = len(seccion.renglones) // 2
 
+    # Task 2.2f T9: the second half carries the header active at its first renglon (here the
+    # carried lines at the top of texto are the preamble, not contexto: no header is skipped).
     def mitad_de(grupo: list[_Renglon], previas: list[str]) -> Bloque:
         return bloque.model_copy(update={
             "renglon_desde": grupo[0].clave,
@@ -887,5 +1033,5 @@ def dividir_bloque(bloque: Bloque, perfil: PerfilEstructura) -> Optional[tuple[B
 
     return (
         mitad_de(seccion.renglones[:mitad], seccion.preambulo),
-        mitad_de(seccion.renglones[mitad:], []),
+        mitad_de(seccion.renglones[mitad:], _encabezado_arrastrado(seccion.renglones[mitad], None)),
     )
