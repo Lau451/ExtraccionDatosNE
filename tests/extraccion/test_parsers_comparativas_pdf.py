@@ -245,7 +245,8 @@ def test_pedido_1924_pagina_3_cortada_dentro_del_renglon_31_se_rearma_completa()
     assert filas[0] == encabezado
     # primero el resto del renglón 21 de la página 2 (celda Unidad), una fila sin número
     assert filas[1][:4] == ["", "", "", "mg+ Vit B12 0,1 mg)"] and not any(filas[1][4:])
-    assert [f[0] for f in filas[2:]] == [str(n) for n in range(21, 32)]
+    # tarea 2.2f T7 (S19): también el renglón 32, entero debajo del 31
+    assert [f[0] for f in filas[2:]] == [str(n) for n in range(21, 33)]
 
     def precio(renglon: str, proveedor: str) -> str:
         datos = next(f for f in filas[1:] if f[0] == renglon)
@@ -448,3 +449,159 @@ def test_filas_por_bandas_sin_franja_numerada_lo_dice():
     assert parsers._filas_por_bandas_y_motivo(sin_numeros, REGLAS, BORDES, CELDAS) == (
         None, "sin franja con número de renglón",
     )
+
+
+# --- tarea 2.2f T7 (S19) -------------------------------------------------------------------------------
+# PEDIDO 1924 páginas 1 y 3: la tabla de pdfplumber termina dentro de un renglón (7 / 31) y el renglón
+# siguiente (8 / 32) queda entero debajo, entre dos reglas anchas, con las reglas de todas las columnas
+# siguiendo hasta abajo. Antes solo se completaba el renglón cortado y el siguiente quedaba como texto
+# suelto. En el PDF sintético la tabla de pdfplumber se corta igual: find_tables lee la página recortada
+# en y 200, dentro del renglón 2 (su regla parcial en 194 es el borde inferior de la tabla).
+
+_CORTE_Y = 200
+
+
+def _pdf_cortado(destino: Path, columnas_siguen: bool = True) -> Path:
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+
+    alto = A4[1]
+    c = canvas.Canvas(str(destino), pagesize=A4)
+    c.setLineWidth(0.5)
+    fin = 236 if columnas_siguen else 208
+
+    def h(y, x0=_X[0], x1=_X[-1]):
+        c.line(x0, alto - y, x1, alto - y)
+
+    def v(x, top, bottom):
+        c.line(x, alto - top, x, alto - bottom)
+
+    def t(texto, x, top):
+        c.setFont("Helvetica", 7)
+        c.drawString(x, alto - top - 6, texto)
+
+    # reglas anchas: encabezado 100-152, renglones 152-180, 180-208 y 208-236
+    for y in (100, 152, 180, 208, 236):
+        h(y)
+    h(115, 200, 300)
+    h(120, 300, 400)
+    h(140, 200, 400)
+    h(166, 230, 400)
+    h(194, 230, 400)  # regla parcial dentro del renglón 2: ahí termina la tabla de pdfplumber
+    for x in (40, 70, 100, 200, 300, 400):
+        v(x, 100, fin)
+    for x in (230, 330):
+        v(x, 140, fin)
+
+    t("DROGUERIA", 203, 103), t("ALFA S.A.", 203, 125)
+    t("DROGUERIA", 303, 105), t("BETA SRL", 303, 128)
+    t("Item", 42, 143), t("Cant.", 72, 143), t("Articulo", 102, 143)
+    t("Cant.", 202, 143), t("Precio", 232, 143), t("Cant.", 302, 143), t("Precio", 332, 143)
+    t("1.040,7300", 232, 155), t("GENOZYM", 232, 169)
+    t("1", 42, 169), t("60", 72, 169), t("CLOMIFENO", 102, 169), t("60", 202, 169), t("998,0000", 332, 169)
+    # renglón 2: el precio arriba de la regla parcial, el número debajo (fuera de la tabla de pdfplumber)
+    t("398,7900", 332, 183)
+    t("2", 42, 197), t("1680", 72, 197), t("DESOGESTREL", 102, 197), t("1680", 302, 197)
+    # renglón 3: entero debajo del renglón cortado
+    t("3", 42, 218), t("10", 72, 218), t("IBUPROFENO", 102, 218), t("10", 202, 218), t("12,5000", 232, 218)
+    t("Firma: Comisión de preadjudicación", 40, 260)
+    c.showPage()
+    c.save()
+    return destino
+
+
+def _tabla_cortada(monkeypatch) -> None:
+    """pdfplumber encuentra la tabla solo hasta y `_CORTE_Y`, como en PEDIDO 1924 páginas 1 y 3."""
+    import pdfplumber
+
+    original = pdfplumber.page.Page.find_tables
+
+    def cortada(self, *args, **kwargs):
+        return original(self.crop((0, 0, self.width, _CORTE_Y)), *args, **kwargs)
+
+    monkeypatch.setattr(pdfplumber.page.Page, "find_tables", cortada)
+
+
+def test_el_renglon_entero_debajo_del_cortado_tambien_se_rearma(tmp_path, monkeypatch, caplog):
+    _tabla_cortada(monkeypatch)
+    with caplog.at_level(logging.INFO, logger=parsers.__name__):
+        fragmentos = _extract_native_pdf_fragmentos(_pdf_cortado(tmp_path / "cortado.pdf"))
+
+    assert len(fragmentos) == 1
+    texto = fragmentos[0].texto
+    assert _tabla_md(texto) == [
+        _ENCABEZADO_SINTETICO,
+        ["1", "60", "CLOMIFENO", "60", "1.040,7300 GENOZYM", "", "998,0000"],
+        ["2", "1680", "DESOGESTREL", "", "", "1680", "398,7900"],
+        ["3", "10", "IBUPROFENO", "10", "12,5000", "", ""],
+    ]
+    # las palabras del renglón 3 no se repiten como texto suelto; la firma sigue suelta
+    assert texto.count("IBUPROFENO") == 1 and texto.count("12,5000") == 1
+    assert texto.endswith("Firma: Comisión de preadjudicación")
+    assert fragmentos[0].encabezados_por_bandas == (texto.splitlines()[0],)
+    assert _avisos(caplog) == []
+
+
+def test_sin_reglas_de_columna_debajo_del_renglon_cortado_lo_de_abajo_sigue_suelto(tmp_path, monkeypatch):
+    # S13 se mantiene: debajo de la regla que cierra el renglón cortado las columnas ya no siguen, así
+    # que el renglón 3 no se absorbe (queda como texto suelto, como antes de la tarea T7)
+    _tabla_cortada(monkeypatch)
+    fragmentos = _extract_native_pdf_fragmentos(_pdf_cortado(tmp_path / "cortado.pdf", columnas_siguen=False))
+
+    texto = fragmentos[0].texto
+    assert _tabla_md(texto) == [
+        _ENCABEZADO_SINTETICO,
+        ["1", "60", "CLOMIFENO", "60", "1.040,7300 GENOZYM", "", "998,0000"],
+        ["2", "1680", "DESOGESTREL", "", "", "1680", "398,7900"],
+    ]
+    sueltas = [linea for linea in texto.splitlines() if not linea.startswith("|")]
+    assert sueltas == ["", "3 10 IBUPROFENO 10 12,5000", "Firma: Comisión de preadjudicación"]
+
+
+def test_reglas_bajo_el_corte_sigue_mientras_las_columnas_siguen():
+    # cadena de reglas anchas bajo el corte: 130 (cierra el renglón cortado) y 160 (renglón entero
+    # debajo); la regla gruesa 130-131.5 cuenta una vez; en 190 las columnas ya no siguen
+    page, table = _corte(columnas_debajo=True)
+    bordes_x = [0, 40, 80, 120]
+    page.edges += [_h(131.5, 0, 120), _h(160, 0, 120), _h(190, 0, 120)]
+    page.edges += [_v(x, 130, 160) for x in bordes_x]
+
+    assert parsers._reglas_bajo_el_corte(page, table) == [130, 160]
+    assert parsers._regla_bajo_el_corte(page, table) == 130
+    assert parsers._reglas_bajo_el_corte(*_corte(columnas_debajo=False)) == []
+
+
+@_SIN_1924
+def test_pedido_1924_renglones_8_y_32_entran_en_su_tabla():
+    # S19: el renglón 8 (página 1) y el 32 (página 3) quedaban como texto suelto debajo del renglón
+    # cortado; ahora son una fila numerada con sus precios bajo cada proveedor
+    fragmentos = _extract_native_pdf_fragmentos(PEDIDO_1924)
+    encabezado = _tabla_md(fragmentos[0].texto)[0]
+    columna = {nombre: k for k, nombre in enumerate(encabezado) if nombre}
+    pagina_1, pagina_3 = _tabla_md(fragmentos[0].texto), _tabla_md(fragmentos[2].texto)
+
+    assert [f[0] for f in pagina_1[1:]] == ["1", "2", "3", "4", "4", "5", "6", "7", "8"]
+    assert [f[0] for f in pagina_3[2:]] == [str(n) for n in range(21, 33)]
+
+    def precio(filas, renglon: str, proveedor: str) -> str:
+        datos = next(f for f in filas[1:] if f[0] == renglon)
+        return datos[columna[proveedor] + 1].split(" ")[0]
+
+    ocho = next(f for f in pagina_1 if f[0] == "8")
+    assert ocho[2].startswith("AMLODIPINA 10 mg")
+    precios_8 = [c.split(" ")[0] for c in ocho[4:] if c and c[0].isdigit() and "," in c.split(" ")[0]]
+    assert "41,7100" in precios_8 and "43,4000" in precios_8 and "58,8400" in precios_8
+    treinta_y_dos = next(f for f in pagina_3 if f[0] == "32")
+    assert treinta_y_dos[2].startswith("PIPERACILINA 4 g")
+    precios_32 = [c.split(" ")[0] for c in treinta_y_dos[4:] if c and c[0].isdigit() and "," in c.split(" ")[0]]
+    assert "3.400,0000" in precios_32 and "5.732,9800" in precios_32 and "3.217,0000" in precios_32
+    # no se repiten como texto suelto
+    for texto, valor in ((fragmentos[0].texto, "41,7100"), (fragmentos[2].texto, "5.732,9800")):
+        assert texto.count(valor) == 1
+        assert not any(valor in linea for linea in texto.splitlines() if not linea.startswith("|"))
+    # los renglones ya rearmados siguen igual; las páginas 2 y 4 empiezan con el resto del 8 y del 32
+    assert precio(pagina_1, "5", "DROGUERIA CENTENARIO S.A.") == "259,0000"
+    pagina_2, pagina_4 = _tabla_md(fragmentos[1].texto), _tabla_md(fragmentos[3].texto)
+    assert [f[0] for f in pagina_2[1:]] == [""] + [str(n) for n in range(9, 22)]
+    assert [f[0] for f in pagina_4[1:]] == [""] + [str(n) for n in range(33, 43)]
+    assert precio(pagina_3, "31", "Droguería BOSCH - GRUPO BOSCH S.C.") == "25.939,9800"

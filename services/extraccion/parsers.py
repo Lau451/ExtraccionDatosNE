@@ -2036,17 +2036,39 @@ def _regla_bajo_el_corte(page, table) -> float | None:
     down to that next rule. Under a table whose column rules stop at its edge (notes, signatures)
     there is no cut renglón: None.
     """
+    reglas = _reglas_bajo_el_corte(page, table)
+    return reglas[0] if reglas else None
+
+
+def _reglas_bajo_el_corte(page, table) -> list[float]:
+    """y of the wide rules below a table whose bottom edge cuts a renglón, top to bottom (task 2.2f T7, S19).
+
+    The first one closes the cut renglón (`_regla_bajo_el_corte`); each next one closes a whole
+    renglón below it, as long as every column border goes on as a vertical rule down to it
+    (PEDIDO 1924: renglón 8 under the cut renglón 7 on page 1, 32 under 31 on page 3, left out of
+    pdfplumber's table). A thick rule (wide rules less than `_BANDA_TOL_REGLA` apart) counts once,
+    by its top. Empty when the bottom edge is a wide rule or the column rules stop at it.
+    """
     x0, top, x1, bottom = table.bbox
     if any(abs(y - bottom) <= _BANDA_TOL_REGLA for y in _ys_anchas(page.edges, table.bbox)):
-        return None
-    debajo = [y for y in _ys_anchas(page.edges, (x0, bottom, x1, page.height)) if y > bottom + _BANDA_TOL_REGLA]
-    if not debajo:
-        return None
-    regla = min(debajo)
+        return []
+    debajo = sorted(
+        y for y in _ys_anchas(page.edges, (x0, bottom, x1, page.height)) if y > bottom + _BANDA_TOL_REGLA
+    )
     bordes = sorted({cell[0] for cell in table.cells}) + [x1]
-    if not all(_regla_vertical_cubre(page.edges, x, bottom, regla) for x in bordes):
-        return None
-    return regla
+    reglas: list[float] = []
+    desde, k = bottom, 0
+    while k < len(debajo):
+        regla = debajo[k]
+        if not all(_regla_vertical_cubre(page.edges, x, desde, regla) for x in bordes):
+            break
+        reglas.append(regla)
+        desde = regla
+        k += 1
+        while k < len(debajo) and debajo[k] - desde <= _BANDA_TOL_REGLA:
+            desde = debajo[k]
+            k += 1
+    return reglas
 
 
 def _tabla_por_bandas(page, table) -> tuple[list[list[str]], float] | None:
@@ -2062,6 +2084,10 @@ def _tabla_por_bandas(page, table) -> tuple[list[list[str]], float] | None:
     last band goes down to the next wide rule: the words between the table's bottom and that rule
     are read too, and the renglón numbers among them count as read. If that does not fit, the table
     is read within its own box, as before.
+
+    Task 2.2f T7 (S19): the whole renglones right below the cut one whose column rules go on
+    (`_reglas_bajo_el_corte`) are read too: the farthest rule that fits is used, then the nearer
+    ones, then the table's own box.
     """
     if not _encabezado_apilado(table):
         return None
@@ -2097,8 +2123,7 @@ def _tabla_por_bandas(page, table) -> tuple[list[list[str]], float] | None:
 
         return page.filter(dentro).extract_words(x_tolerance=_X_TOLERANCIA_TEXTO, y_tolerance=_BANDA_Y_TOL)
 
-    regla = _regla_bajo_el_corte(page, table)
-    if regla is not None:
+    for regla in reversed(_reglas_bajo_el_corte(page, table)):
         palabras = palabras_hasta(regla)
         extra = [0] * len(xs)
         for palabra in palabras:
