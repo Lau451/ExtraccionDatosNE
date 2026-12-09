@@ -1510,9 +1510,17 @@
 - [ ] 2.2g Planillas: `_tabla_de_hoja` (parsers.py) deja 6 cifras significativas en columnas numéricas
       (PEDIDO 2099 renglón 6: 46600.72 se lee 46600.7). Usuario 2026-12-08: "Solo anotarlo". Medir antes
       cuántas planillas cambian (cada bloque que cambia es una llamada nueva).
-- [ ] 2.2e `desestimada` sin nota en el documento (de 1.30: FARMACIA renglones 18 y 133, 12 ofertas, sin ninguna
+- [x] 2.2e `desestimada` sin nota en el documento (de 1.30: FARMACIA renglones 18 y 133, 12 ofertas, sin ninguna
       nota de desestimación en su fila). Validador de anclaje: una oferta `desestimada` necesita el texto de
       la desestimación en su fila o su renglon; sin él, advertencia y reproceso.
+      - 2026-12-08 (usuario: "Corregir y advertir (sin llamadas)"): sin reproceso. En el paso final, junto a las
+        columnas corridas, una oferta `desestimada` cuyo renglón no tiene "desestim", "rechaz" ni "descalific" en
+        su fila (o en una línea suelta del bloque) pierde la marca, con una advertencia `desestimada_sin_nota` por
+        renglón (`correccion_desestimadas.py`; pantalla: "Desestimada sin nota"). Las filas de 18 y 133 dicen
+        "PRIMERAS OFERTAS NO CUMPLEN CON LAS ESPECIFICACIONES" y el esperado incluye todas sus ofertas: "no cumple"
+        no es desestimación. Repetición desde la caché, 26 documentos, sin Gemini: FARMACIA 1031 -> 1035/1037 (RIGONI
+        en 159, 163, 169 y 170); los otros 25 sin cambio (PlanillaPreAdj conserva sus 14 desestimadas con nota).
+        Detalle en `odd/tasks/comparativas-2-2e-desestimada-sin-nota.md`.
 - [x] 2.2c Test + script que corre los validadores sobre los JSON de una corrida guardada en
       `linea_base/`, sin llamar a Gemini (los bloques se regeneran desde el original con el parser, que no usa
       IA). Cruza cada problema con las diferencias de `medir_comparativas.py`: un problema sobre una oferta
