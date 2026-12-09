@@ -911,3 +911,23 @@ def test_a_failed_check_keeps_its_warning_when_the_re_evaluation_also_fails(paso
         ("desestimada_sin_nota", 1, "No se pudo revisar las desestimadas del bloque 1 (KeyError): las ofertas "
                                     "quedan como se leyeron"),
     ]
+
+
+def test_a_failed_re_evaluation_keeps_the_warnings_of_a_correction_that_did_not_change_the_block(pasos):
+    """Review R3-001 (2026-12-08): block 0 is changed only by the desestimada correction; its column check leaves
+    a no-destination warning without changing it. _rearmar raises: that columna_corrida warning stays."""
+    bloque = Bloque(indice=0, paginas=(1, 1), texto="| 1 | Producto 1 | 10 | 10 | ELEA |",
+                    contexto="| Renglon | Descripcion | ALFA | BETA | Marca |", renglones=["1"])
+    leido = ResultadoBloque(bloque=0, renglones=["1"], ofertas=[_o(precio="99", desestimada=True)])
+    _documento(pasos, [bloque, _bloque_n(1, "2")], [leido, _leido(_bloque_n(1, "2"))])
+
+    with patch.object(orq, "_rearmar", side_effect=RuntimeError("roto")):
+        resultado = agente.ejecutar(RUTA)
+
+    assert [(p.tipo, p.bloque, p.detalle) for p in resultado.traza.problemas if p.bloque == 0][-2:] == [
+        ("desestimada_sin_nota", 0, "No se pudo aplicar la corrección de desestimadas del bloque 0 (RuntimeError): "
+                                    "las ofertas quedan como se leyeron"),
+        ("columna_corrida", 0, "El precio 99 del proveedor ALFA en el renglón 1 no está en su columna del bloque 0 "
+                               "(la celda tiene 10); no hay un único proveedor con ese precio en el renglón: la "
+                               "oferta queda como se leyó"),
+    ]

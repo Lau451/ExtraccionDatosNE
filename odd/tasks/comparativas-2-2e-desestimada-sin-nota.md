@@ -26,7 +26,8 @@ them) when their row holds no desestimación text. The agent removes the flag an
   corrected readings. Never a reprocess round, never in `Traza.reprocesos`; the warnings join the block's problems
   (`Traza.problemas`). An exception in one block's check keeps its reading with a `desestimada_sin_nota` warning
   naming the error class; if the re-evaluation raises, the document keeps its uncorrected result and each corrected
-  block gets that warning instead; a correction of that block that raised keeps its own failure warning.
+  block gets that warning instead; a correction of that block that raised keeps its own failure warning, and one that did not
+  change it keeps its warnings.
 - S7. Screen (parent): the validar-extraccion screen labels the new type "Desestimada sin nota".
 - S8. Measurement (parent): replay FARMACIA and the reference set from the model cache only (no Gemini), and count
   included offers that match the expected CSV, with and without the correction.
@@ -40,6 +41,8 @@ them) when their row holds no desestimación text. The agent removes the flag an
 - [x] T3 (S8) Cache-only replay with and without the correction; record in tasks.md 2.2e. Route: inline. Commit: docs(comparativas) after c476d53.
 - [x] T4 (S4, S6) Verifier findings 1-2: keep a failed check's warning when the re-evaluation fails; a row
   with an empty first cell anchors the whole block. Route: inline. Commit: acbb52d.
+- [x] T5 (S6) Review R3-001: a failed re-evaluation keeps the warnings of a correction that did not change the
+  block. Route: inline. Commit: fix(comparativas-agente).
 
 ## Log
 
@@ -65,3 +68,7 @@ them) when their row holds no desestimación text. The agent removes the flag an
   renglón cell anchored a wrong renglón ("500 mg", "100"); (3) a renglón written "R-07" in the cell and "7"
   by the model counts as no note (not seen in the 26 documents; left as is). 1 and 2 fixed in T4 with RED
   tests; tests/extraccion_agente + tests/scripts 1006 passed, agent facade/config 42 passed.
+- L7. Native review 2026-12-08 (lineage review-49c401978bb6a0b4, range ed84a7c..1b1e277, lenses reliability +
+  resilience): approved, acknowledged. Advisory R3-001: a block changed only by the desestimada correction lost
+  its columna_corrida no-destination warnings when the re-evaluation failed. Fixed in T5 with a RED test;
+  tests/extraccion_agente + tests/scripts + agent facade/config 1049 passed.

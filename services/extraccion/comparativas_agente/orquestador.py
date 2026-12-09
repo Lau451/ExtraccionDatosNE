@@ -330,12 +330,14 @@ def _corregir_lecturas(
     usual. If the re-evaluation of the corrected readings raises (2.2d S16), the state stays as before the
     corrections, the error is logged and each corrected block gets, per correction that changed it, a
     warning naming the error class instead of its correction warnings; a correction of that block that
-    raised keeps its own failure warning, in correction order. The merged problems are keyed in block index
+    raised keeps its own failure warning, and one that did not change it keeps its warnings, in correction
+    order. The merged problems are keyed in block index
     order (S18)."""
     corregidos: dict[int, ResultadoBloque] = {}
     avisos: dict[int, list[Problema]] = {}
     cambios: dict[int, list[tuple[TipoProblema, str]]] = {}   # block -> the corrections that changed it
     fallas: dict[int, dict[str, Problema]] = {}                # block -> what -> its check's failure warning
+    propios: dict[int, dict[str, list[Problema]]] = {}         # block -> what -> the warnings its check returned
     for resultado in actual.resultados:
         indice, lectura = resultado.bloque, resultado
         for tipo, que, corregir in _correcciones(perfil):
@@ -353,6 +355,7 @@ def _corregir_lecturas(
             if correccion.resultado is not lectura:
                 lectura = correccion.resultado
                 cambios.setdefault(indice, []).append((tipo, que))
+            propios.setdefault(indice, {})[que] = list(correccion.problemas)
             avisos.setdefault(indice, []).extend(correccion.problemas)
         if lectura is not resultado:
             corregidos[indice] = lectura
@@ -378,6 +381,8 @@ def _corregir_lecturas(
                             tipo=tipo, severidad="advertencia", bloque=indice, renglon=None,
                             detalle=(f"No se pudo aplicar la corrección de {que} del bloque {indice} "
                                      f"({type(error).__name__}): las ofertas quedan como se leyeron")))
+                    else:   # it left the reading as it was: its warnings still hold (review R3-001)
+                        avisos[indice].extend(propios.get(indice, {}).get(que, []))
     indices = sorted({*final.problemas, *avisos})
     problemas = {indice: [*final.problemas.get(indice, []), *avisos.get(indice, [])] for indice in indices}
     return _Evaluacion(final.resultados, final.ofertas, problemas)
