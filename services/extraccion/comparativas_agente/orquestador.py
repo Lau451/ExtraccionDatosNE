@@ -329,11 +329,13 @@ def _corregir_lecturas(
     of that correction's type naming the error class; its other correction and the other blocks run as
     usual. If the re-evaluation of the corrected readings raises (2.2d S16), the state stays as before the
     corrections, the error is logged and each corrected block gets, per correction that changed it, a
-    warning naming the error class instead of its correction warnings. The merged problems are keyed in
-    block index order (S18)."""
+    warning naming the error class instead of its correction warnings; a correction of that block that
+    raised keeps its own failure warning, in correction order. The merged problems are keyed in block index
+    order (S18)."""
     corregidos: dict[int, ResultadoBloque] = {}
     avisos: dict[int, list[Problema]] = {}
     cambios: dict[int, list[tuple[TipoProblema, str]]] = {}   # block -> the corrections that changed it
+    fallas: dict[int, dict[str, Problema]] = {}                # block -> what -> its check's failure warning
     for resultado in actual.resultados:
         indice, lectura = resultado.bloque, resultado
         for tipo, que, corregir in _correcciones(perfil):
@@ -341,10 +343,12 @@ def _corregir_lecturas(
                 correccion = corregir(por_indice[indice], lectura)
             except Exception as error:  # noqa: BLE001 - one block's check must not abort the document (S12)
                 logger.exception("Agente: no se pudo revisar las %s del bloque %d", que, indice)
-                avisos.setdefault(indice, []).append(Problema(
+                falla = Problema(
                     tipo=tipo, severidad="advertencia", bloque=indice, renglon=None,
                     detalle=(f"No se pudo revisar las {que} del bloque {indice} ({type(error).__name__}): "
-                             f"las ofertas quedan como se leyeron")))
+                             f"las ofertas quedan como se leyeron"))
+                fallas.setdefault(indice, {})[que] = falla
+                avisos.setdefault(indice, []).append(falla)
                 continue
             if correccion.resultado is not lectura:
                 lectura = correccion.resultado
@@ -365,11 +369,15 @@ def _corregir_lecturas(
             logger.exception("Agente: no se pudo aplicar la corrección de %s de los bloques %s",
                              " y ".join(ques), sorted(corregidos))
             for indice in corregidos:
-                avisos[indice] = [Problema(
-                    tipo=tipo, severidad="advertencia", bloque=indice, renglon=None,
-                    detalle=(f"No se pudo aplicar la corrección de {que} del bloque {indice} "
-                             f"({type(error).__name__}): las ofertas quedan como se leyeron"))
-                    for tipo, que in cambios[indice]]
+                avisos[indice] = []
+                for tipo, que, _ in _correcciones(perfil):
+                    if que in fallas.get(indice, {}):
+                        avisos[indice].append(fallas[indice][que])
+                    elif (tipo, que) in cambios[indice]:
+                        avisos[indice].append(Problema(
+                            tipo=tipo, severidad="advertencia", bloque=indice, renglon=None,
+                            detalle=(f"No se pudo aplicar la corrección de {que} del bloque {indice} "
+                                     f"({type(error).__name__}): las ofertas quedan como se leyeron")))
     indices = sorted({*final.problemas, *avisos})
     problemas = {indice: [*final.problemas.get(indice, []), *avisos.get(indice, [])] for indice in indices}
     return _Evaluacion(final.resultados, final.ofertas, problemas)

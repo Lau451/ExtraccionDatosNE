@@ -4,7 +4,8 @@ On one block's final reading: a `desestimada` offer needs desestimación text fo
 source text (contexto + texto). The text is the prompt's words (desestimada, rechazada, descalificada), matched as
 "desestim", "rechaz" and "descalific" with accents stripped and casefolded. A line holding it that is a pipe-table
 row of a known renglón (analizador._renglon_de_fila) anchors that renglón only; any other line holding it (free
-text, a PDF line, a header row, the page header) anchors every renglón of the block.
+text, a PDF line, a header row, the page header, a row whose first cell is empty: a continuation or a merged
+renglón cell) anchors every renglón of the block.
 
 Every unanchored `desestimada` offer loses the flag, every other field as read, and each corrected renglón leaves
 one "desestimada_sin_nota" problem with severity "advertencia". Never an error: no reprocess and no model call
@@ -47,7 +48,9 @@ def _anclados(bloque: Bloque) -> Optional[set[str]]:
         limpia = linea.strip()
         renglon = None
         if len(limpia) > 1 and limpia.startswith("|") and limpia.endswith("|"):
-            renglon = _renglon_de_fila(_celdas(limpia))
+            celdas = _celdas(limpia)
+            if celdas and celdas[0]:   # an empty first cell continues a renglón above it
+                renglon = _renglon_de_fila(celdas)
         if renglon is None:
             return None
         anclados.add(renglon)

@@ -868,3 +868,46 @@ def test_a_failure_re_evaluating_keeps_the_desestimada_flag_with_a_warning(pasos
          "No se pudo aplicar la corrección de desestimadas del bloque 0 (RuntimeError): las ofertas quedan como "
          "se leyeron")]
     assert any("corrección de desestimadas" in r.getMessage() and r.exc_info for r in caplog.records)
+
+
+def test_both_corrections_change_a_block_and_a_failed_re_evaluation_keeps_its_reading(pasos, caplog):
+    """Verifier 2026-12-08 E2: the offer would move to BETA and lose the flag; _rearmar raises, so the reading
+    stays and the block gets one "no se pudo aplicar" warning per correction, in correction order."""
+    bloques = [_bloque_corrido(0, "1"), _bloque_n(1, "2")]
+    leido = ResultadoBloque(bloque=0, renglones=["1"], ofertas=[_o(desestimada=True)])
+    _documento(pasos, bloques, [leido, _leido(bloques[1])])
+
+    with patch.object(orq, "_rearmar", side_effect=RuntimeError("roto")), \
+         caplog.at_level("ERROR", logger=orq.__name__):
+        resultado = agente.ejecutar(RUTA)
+
+    assert [(o.renglon, o.proveedor, o.desestimada) for o in resultado.ofertas] == [
+        ("1", "ALFA", True), ("2", "ALFA", False)]
+    assert [(p.tipo, p.bloque, p.detalle) for p in resultado.traza.problemas] == [
+        ("desestimada_sin_nota", 0, "No se pudo aplicar la corrección de desestimadas del bloque 0 (RuntimeError): "
+                                    "las ofertas quedan como se leyeron"),
+        ("columna_corrida", 0, "No se pudo aplicar la corrección de columnas del bloque 0 (RuntimeError): "
+                               "las ofertas quedan como se leyeron"),
+    ]
+    assert any("corrección de desestimadas y columnas" in r.getMessage() for r in caplog.records)
+
+
+def test_a_failed_check_keeps_its_warning_when_the_re_evaluation_also_fails(pasos):
+    """Verifier 2026-12-08 finding 1 (E3): the desestimada check raises, the columns move the offer, then
+    _rearmar raises: the block keeps the "no se pudo revisar" warning next to the "no se pudo aplicar" one."""
+    bloques = [_bloque_corrido(0, "1"), _bloque_n(1, "2")]
+    _documento(pasos, bloques, [_leido(bloques[0]), _leido(bloques[1])])
+
+    with patch.object(orq, "corregir_desestimadas", side_effect=KeyError("1")), \
+         patch.object(orq, "_rearmar", side_effect=RuntimeError("roto")):
+        resultado = agente.ejecutar(RUTA)
+
+    assert [(o.renglon, o.proveedor) for o in resultado.ofertas] == [("1", "ALFA"), ("2", "ALFA")]
+    assert [(p.tipo, p.bloque, p.detalle) for p in resultado.traza.problemas] == [
+        ("desestimada_sin_nota", 0, "No se pudo revisar las desestimadas del bloque 0 (KeyError): las ofertas "
+                                    "quedan como se leyeron"),
+        ("columna_corrida", 0, "No se pudo aplicar la corrección de columnas del bloque 0 (RuntimeError): "
+                               "las ofertas quedan como se leyeron"),
+        ("desestimada_sin_nota", 1, "No se pudo revisar las desestimadas del bloque 1 (KeyError): las ofertas "
+                                    "quedan como se leyeron"),
+    ]

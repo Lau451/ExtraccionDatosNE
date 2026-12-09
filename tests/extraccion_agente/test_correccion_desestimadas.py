@@ -152,3 +152,20 @@ def test_una_oferta_sin_renglon_se_corrige_con_un_aviso_sin_renglon():
     assert [o.desestimada for o in correccion.resultado.ofertas] == [False]
     assert _campos(correccion.problemas) == [("desestimada_sin_nota", "advertencia", 2, None)]
     assert correccion.problemas[0].detalle.startswith("Un renglón sin número del bloque 2: 1 oferta marcada")
+
+
+@pytest.mark.parametrize("texto,renglon,cambia", [
+    ("| 7 | Amox | 10 | SE DESESTIMA |", "07", False),                                   # own row, normalized
+    ("| 7 | Amox | 10 | |\n| 8 | Ibu | 10 | SE DESESTIMA |", "7", True),                # another row's note
+    ("| Renglon | Desc | ALFA | Rechazos |\n| 7 | Amox | 10 | |", "7", False),           # header row anchors all
+    ("| 7 | Amox | 10 | NO CUMPLE |\n| | | | SE DESESTIMA POR PRECIO |", "7", False),   # free continuation
+    ("| 7 | Amox | 10 | |\n| | 500 mg | | SE DESESTIMA |", "7", False),                # continuation with a digit
+    ("| 7 | Amox | | |\n| | 100 | BETA | 12 | DESESTIMADA |", "7", False),              # merged renglón cell
+    ("| 7 | Amox | 10 | Rechazó |", "7", False),                                       # accents
+])
+def test_anclaje_por_fila(texto, renglon, cambia):
+    """Verifier 2026-12-08 (findings 2): a row whose first cell is empty continues the renglón above it, so its
+    note anchors the whole block instead of a digit cell such as "500 mg"."""
+    leido = _res([_o(renglon, "ALFA", "10", True)])
+
+    assert (corregir_desestimadas(_bloque(texto=texto, contexto=""), leido).resultado is not leido) == cambia

@@ -15,7 +15,8 @@ them) when their row holds no desestimación text. The agent removes the flag an
   descalificada"), matched as `desestim`, `rechaz`, `descalific` on the text with accents stripped and casefolded.
 - S4. Anchoring (parent): a line of the block (`contexto` + `texto`) with desestimación text anchors the renglón of
   its pipe-table row (`analizador._renglon_de_fila`). A line with desestimación text that is not a row of a known
-  renglón (free text, a PDF line, a header row, the page header) anchors every renglón of the block. A `desestimada`
+  renglón (free text, a PDF line, a header row, the page header, a row whose first cell is empty: a
+  continuation or a merged renglón cell) anchors every renglón of the block. A `desestimada`
   offer is anchored when its renglón is. A block with no source text is left unchanged.
 - S5. Correction (parent, from S2): every unanchored `desestimada` offer gets `desestimada = False`; every other field
   stays as read. One `desestimada_sin_nota` problem per corrected renglón, severity `advertencia`, naming the
@@ -25,7 +26,7 @@ them) when their row holds no desestimación text. The agent removes the flag an
   corrected readings. Never a reprocess round, never in `Traza.reprocesos`; the warnings join the block's problems
   (`Traza.problemas`). An exception in one block's check keeps its reading with a `desestimada_sin_nota` warning
   naming the error class; if the re-evaluation raises, the document keeps its uncorrected result and each corrected
-  block gets that warning instead.
+  block gets that warning instead; a correction of that block that raised keeps its own failure warning.
 - S7. Screen (parent): the validar-extraccion screen labels the new type "Desestimada sin nota".
 - S8. Measurement (parent): replay FARMACIA and the reference set from the model cache only (no Gemini), and count
   included offers that match the expected CSV, with and without the correction.
@@ -55,3 +56,10 @@ them) when their row holds no desestimación text. The agent removes the flag an
   unchanged. Unit + orchestrator tests: 15 + 3 new; `test_no_included_offer_fails_as_before` now gives its
   `desestimada` offer a note in its row (with no note the offer is included, which is this task's change).
 - L5. 2026-12-08: full suite 3391 passed, 4 skipped. Slice boundary: c476d53 (404 lines, code + tests + label) is one work unit; the docs commit follows.
+- L6. Independent verify 2026-12-08: S1-S7 met, risk item 3 (shared final-correction step) no regression
+  (shifted-column output byte-identical to ed84a7c on 6 probes); S8 not rerun by the verifier. Findings, all
+  advisory: (1) with a correction that raised, another that changed the block and a failed re-evaluation, the
+  "No se pudo revisar" warning was lost; (2) a continuation row (`| | 500 mg | | SE DESESTIMA |`) or a merged
+  renglón cell anchored a wrong renglón ("500 mg", "100"); (3) a renglón written "R-07" in the cell and "7"
+  by the model counts as no note (not seen in the 26 documents; left as is). 1 and 2 fixed in T4 with RED
+  tests; tests/extraccion_agente + tests/scripts 1006 passed, agent facade/config 42 passed.
