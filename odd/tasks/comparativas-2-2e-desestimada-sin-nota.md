@@ -38,6 +38,8 @@ them) when their row holds no desestimación text. The agent removes the flag an
 - [x] T2 (S6-S7) Test-first: orchestrator wiring + `test_orquestador.py`; screen label + its test. Route: inline.
   Commit: c476d53.
 - [x] T3 (S8) Cache-only replay with and without the correction; record in tasks.md 2.2e. Route: inline. Commit: docs(comparativas) after c476d53.
+- [x] T4 (S4, S6) Verifier findings 1-2: keep a failed check's warning when the re-evaluation fails; a row
+  with an empty first cell anchors the whole block. Route: inline. Commit: acbb52d.
 
 ## Log
 
