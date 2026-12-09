@@ -37,6 +37,12 @@ what was used. No format memory (3.x) yet, and the trace is returned, not persis
   re-evaluation of the corrected readings raises, the document keeps its uncorrected result and each block
   that had moves gets a columna_corrida warning instead (task 2.2d T7, S16). The warnings are merged in
   block index order (S18).
+- Desestimada without a note (task 2.2e, correccion_desestimadas): in the same final step and before the
+  shifted columns, each kept reading's `desestimada` offers whose renglón has no desestimación text in the
+  block lose the flag, with one desestimada_sin_nota warning per renglón. Same rules as the shifted columns:
+  no model call, never a round, not in Traza.reprocesos; a block whose check raises keeps its reading with a
+  desestimada_sin_nota warning, and a failed re-evaluation keeps the uncorrected result with that warning on
+  each block it had changed.
 """
 
 from __future__ import annotations
@@ -45,11 +51,12 @@ import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 from .analizador import analizar_estructura
 from .bloques import cortar_en_bloques
 from .correccion_columnas import corregir_columnas
+from .correccion_desestimadas import corregir_desestimadas
 from .extractor import extraer_bloques, normalizar_renglon, unir_resultados
 from .modelos import (
     MAX_RONDAS_REPROCESO,
@@ -61,6 +68,7 @@ from .modelos import (
     ProblemaRonda,
     ResultadoBloque,
     RondaBloque,
+    TipoProblema,
     Traza,
 )
 from .postproceso import CRITERIOS_OFERTA_VERSION, MARCAS_TIPEO_VERSION, aplicar_postproceso
@@ -295,39 +303,56 @@ def validar_y_reprocesar(
         elif reemplazos:
             actual = _rearmar(actual, reemplazos, perfil, postprocesar, por_indice)
     reproceso.historial.sort(key=lambda lectura: (lectura.bloque, lectura.ronda))
-    reproceso.evaluacion = _corregir_columnas(actual, perfil, postprocesar, por_indice)
+    reproceso.evaluacion = _corregir_lecturas(actual, perfil, postprocesar, por_indice)
     return reproceso
 
 
-def _corregir_columnas(
+def _correcciones(perfil: PerfilEstructura) -> list[tuple[TipoProblema, str, Callable[[Bloque, ResultadoBloque], Any]]]:
+    """The final corrections in the order they apply to one block's reading: (warning type, what they revise,
+    corrector). Looked up on each call so a patched module function is the one used."""
+    return [
+        ("desestimada_sin_nota", "desestimadas", lambda bloque, resultado: corregir_desestimadas(bloque, resultado)),
+        ("columna_corrida", "columnas", lambda bloque, resultado: corregir_columnas(bloque, resultado, perfil)),
+    ]
+
+
+def _corregir_lecturas(
     actual: _Evaluacion, perfil: PerfilEstructura, postprocesar: Postproceso, por_indice: dict[int, Bloque],
 ) -> _Evaluacion:
-    """The final state with the shifted offers moved (task 2.2d T5, module doc): the corrected readings
-    are post-processed and validated again, then each block's columna_corrida warnings are appended (over
-    the union of the blocks with problems and with warnings, task 2.2d T6 S14).
+    """The final state with each block's reading corrected (module doc): desestimada offers without a note
+    included (task 2.2e, correccion_desestimadas), then the shifted offers moved (task 2.2d T5). The corrected
+    readings are post-processed and validated again, then each block's correction warnings are appended (over
+    the union of the blocks with problems and with warnings, task 2.2d T6 S14), in correction order.
 
-    An unexpected exception mapping or correcting one block (S12) never aborts the document: the block
-    keeps its reading, the error is logged and the block gets a columna_corrida warning naming the error
-    class; the other blocks are corrected as usual. If the re-evaluation of the corrected readings raises
-    (S16), the state stays as before the correction, the error is logged and each block that had moves
-    gets a columna_corrida warning naming the error class instead of its move warnings. The merged
-    problems are keyed in block index order (S18)."""
+    An unexpected exception in one correction of one block (2.2d S12, 2.2e S6) never aborts the document:
+    that correction leaves the block's reading as it was, the error is logged and the block gets a warning
+    of that correction's type naming the error class; its other correction and the other blocks run as
+    usual. If the re-evaluation of the corrected readings raises (2.2d S16), the state stays as before the
+    corrections, the error is logged and each corrected block gets, per correction that changed it, a
+    warning naming the error class instead of its correction warnings. The merged problems are keyed in
+    block index order (S18)."""
     corregidos: dict[int, ResultadoBloque] = {}
     avisos: dict[int, list[Problema]] = {}
+    cambios: dict[int, list[tuple[TipoProblema, str]]] = {}   # block -> the corrections that changed it
     for resultado in actual.resultados:
-        try:
-            correccion = corregir_columnas(por_indice[resultado.bloque], resultado, perfil)
-        except Exception as error:  # noqa: BLE001 - one block's check must not abort the document (S12)
-            logger.exception("Agente: no se pudo revisar las columnas del bloque %d", resultado.bloque)
-            avisos[resultado.bloque] = [Problema(
-                tipo="columna_corrida", severidad="advertencia", bloque=resultado.bloque, renglon=None,
-                detalle=(f"No se pudo revisar las columnas del bloque {resultado.bloque} "
-                         f"({type(error).__name__}): las ofertas quedan como se leyeron"))]
-            continue
-        if correccion.resultado is not resultado:
-            corregidos[resultado.bloque] = correccion.resultado
-        if correccion.problemas:
-            avisos[resultado.bloque] = correccion.problemas
+        indice, lectura = resultado.bloque, resultado
+        for tipo, que, corregir in _correcciones(perfil):
+            try:
+                correccion = corregir(por_indice[indice], lectura)
+            except Exception as error:  # noqa: BLE001 - one block's check must not abort the document (S12)
+                logger.exception("Agente: no se pudo revisar las %s del bloque %d", que, indice)
+                avisos.setdefault(indice, []).append(Problema(
+                    tipo=tipo, severidad="advertencia", bloque=indice, renglon=None,
+                    detalle=(f"No se pudo revisar las {que} del bloque {indice} ({type(error).__name__}): "
+                             f"las ofertas quedan como se leyeron")))
+                continue
+            if correccion.resultado is not lectura:
+                lectura = correccion.resultado
+                cambios.setdefault(indice, []).append((tipo, que))
+            avisos.setdefault(indice, []).extend(correccion.problemas)
+        if lectura is not resultado:
+            corregidos[indice] = lectura
+    avisos = {indice: lista for indice, lista in avisos.items() if lista}
     if not avisos:
         return actual
     final = actual
@@ -335,13 +360,16 @@ def _corregir_columnas(
         try:
             final = _rearmar(actual, corregidos, perfil, postprocesar, por_indice)
         except Exception as error:  # noqa: BLE001 - the correction must not abort the document (S16)
-            logger.exception("Agente: no se pudo aplicar la corrección de columnas de los bloques %s",
-                             sorted(corregidos))
+            aplicadas = {que for indice in corregidos for _, que in cambios[indice]}
+            ques = [que for _, que, _ in _correcciones(perfil) if que in aplicadas]
+            logger.exception("Agente: no se pudo aplicar la corrección de %s de los bloques %s",
+                             " y ".join(ques), sorted(corregidos))
             for indice in corregidos:
                 avisos[indice] = [Problema(
-                    tipo="columna_corrida", severidad="advertencia", bloque=indice, renglon=None,
-                    detalle=(f"No se pudo aplicar la corrección de columnas del bloque {indice} "
-                             f"({type(error).__name__}): las ofertas quedan como se leyeron"))]
+                    tipo=tipo, severidad="advertencia", bloque=indice, renglon=None,
+                    detalle=(f"No se pudo aplicar la corrección de {que} del bloque {indice} "
+                             f"({type(error).__name__}): las ofertas quedan como se leyeron"))
+                    for tipo, que in cambios[indice]]
     indices = sorted({*final.problemas, *avisos})
     problemas = {indice: [*final.problemas.get(indice, []), *avisos.get(indice, [])] for indice in indices}
     return _Evaluacion(final.resultados, final.ofertas, problemas)

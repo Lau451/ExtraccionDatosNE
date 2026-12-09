@@ -12,7 +12,8 @@ MAX_RONDAS_REPROCESO = 2
 Layout = Literal["proveedores_en_columnas", "proveedores_en_filas", "bloque_por_proveedor", "mixto"]
 
 # One type per validator of design 3.6, plus the extractor's unextracted block (3.5) and the shifted
-# column validator of task 2.2d (columna_corrida, not wired into the orchestrator).
+# column validator of task 2.2d (columna_corrida, not wired into the orchestrator), plus the agent's
+# desestimada correction of task 2.2e (desestimada_sin_nota, a warning).
 TipoProblema = Literal[
     "bloque_sin_extraer",
     "cobertura",
@@ -23,6 +24,7 @@ TipoProblema = Literal[
     "escala_precio",
     "desplazamiento",
     "columna_corrida",
+    "desestimada_sin_nota",
 ]
 
 # Why the post-process left a valid offer out (spec "criterios de oferta válida", design 3.7).

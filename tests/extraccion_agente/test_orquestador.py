@@ -188,6 +188,10 @@ def test_lost_prices_survive_the_json_of_the_stored_result():
     [_o(precio="10", desestimada=True), _o(proveedor="BETA", precio="8", nota="Vto 4/27")],
 ])
 def test_no_included_offer_fails_as_before(pasos, ofertas):
+    # Renglon 1 carries its desestimación note, so the desestimada offer stays excluded (task 2.2e).
+    pasos.cortar.return_value = [BLOQUES[0].model_copy(update={
+        "texto": BLOQUES[0].texto.replace("| ELEA |", "| ELEA | SE DESESTIMA |", 1)}),
+                                 BLOQUES[1]]
     pasos.extraer.return_value = _extraccion(ofertas, problemas=[PERDIDO])
 
     with pytest.raises(json.JSONDecodeError, match="No offer with a valid price in the document"):
@@ -716,7 +720,7 @@ def test_the_warnings_of_a_block_absent_from_the_problems_still_reach_the_trace(
     leido = _leido(bloque, precio="99")   # no destination: a warning, the reading stays
     actual = orq._Evaluacion([leido], [], {})
 
-    final = orq._corregir_columnas(actual, PERFIL, lambda crudas: [], {0: bloque})
+    final = orq._corregir_lecturas(actual, PERFIL, lambda crudas: [], {0: bloque})
 
     assert [(p.tipo, p.severidad, p.renglon) for p in final.problemas[0]] == [
         ("columna_corrida", "advertencia", "1")]
@@ -759,7 +763,7 @@ def test_the_merged_warnings_are_ordered_by_block_index():
     anclaje = Problema(tipo="anclaje", severidad="advertencia", bloque=1, renglon="2", detalle="otro")
     actual = orq._Evaluacion(leidos, [], {1: [anclaje]})
 
-    final = orq._corregir_columnas(actual, PERFIL, lambda crudas: [], {b.indice: b for b in bloques})
+    final = orq._corregir_lecturas(actual, PERFIL, lambda crudas: [], {b.indice: b for b in bloques})
 
     assert list(final.problemas) == [0, 1, 2]
     assert [(p.bloque, p.tipo) for indice in final.problemas for p in final.problemas[indice]] == [
@@ -775,3 +779,92 @@ def test_the_trace_lists_each_blocks_warnings_in_block_order(pasos):
 
     assert [(p.bloque, p.tipo, p.renglon) for p in resultado.traza.problemas] == [
         (0, "columna_corrida", "1"), (1, "anclaje", "2"), (1, "columna_corrida", "2"), (2, "columna_corrida", "3")]
+
+
+# ---------------------------------------------------------------------------
+# Desestimada without a note (task 2.2e T2, S6): the correction runs on the final readings next to the
+# shifted columns; its warnings go to the trace and never trigger a round.
+# ---------------------------------------------------------------------------
+
+
+def _bloque_desestimada(indice: int = 0, nota: str = "") -> Bloque:
+    """ALFA's cell holds 10 on renglon indice + 1; the OBSERVACIONES cell holds nota."""
+    r = str(indice + 1)
+    return Bloque(indice=indice, paginas=(1, 1), texto=f"| {r} | Producto {r} | {nota} | 10 | ELEA |",
+                  contexto="| Renglon | Descripcion | OBSERVACIONES | ALFA | Marca |", renglones=[r])
+
+
+def _leido_desestimado(bloque: Bloque) -> ResultadoBloque:
+    r = bloque.renglones[0]
+    return ResultadoBloque(bloque=bloque.indice, renglones=[r], ofertas=[_o(renglon=r, desestimada=True)])
+
+
+def test_a_desestimada_offer_without_a_note_is_included_with_a_warning_and_no_reprocess(pasos):
+    bloques = [_bloque_desestimada(0), _bloque_desestimada(1, "SE DESESTIMA POR PROVISION CENTRAL")]
+    _documento(pasos, bloques, [_leido_desestimado(b) for b in bloques])
+
+    resultado = agente.ejecutar(RUTA)
+
+    pasos.extraer.assert_called_once()
+    assert resultado.traza.rondas == {}
+    assert resultado.traza.reprocesos == []
+    assert resultado.advertencias == []
+    assert [(o.renglon, o.desestimada, o.incluida, o.motivo_exclusion) for o in resultado.ofertas] == [
+        ("1", False, True, None), ("2", True, False, "desestimada")]
+    # The post-process ran on the corrected offers.
+    assert [o.desestimada for o in pasos.postprocesar.call_args.args[0]] == [False, True]
+    assert [(p.tipo, p.severidad, p.bloque, p.renglon, p.detalle) for p in resultado.traza.problemas] == [
+        ("desestimada_sin_nota", "advertencia", 0, "1",
+         "Renglón 1 del bloque 0: 1 oferta marcada desestimada (ALFA) sin nota de desestimación en el documento; "
+         "se incluye")]
+
+
+def test_a_failure_checking_desestimadas_keeps_the_blocks_reading_and_still_corrects_its_columns(pasos, caplog):
+    """S6: an exception in one block's desestimada check keeps that reading with a warning; the shifted-column
+    correction of the same block and the other blocks' corrections still run."""
+    bloques = [_bloque_corrido(0, "1"), _bloque_desestimada(1)]
+    leido = ResultadoBloque(bloque=0, renglones=["1"], ofertas=[_o(desestimada=True)])
+    _documento(pasos, bloques, [leido, _leido_desestimado(bloques[1])])
+    real = orq.corregir_desestimadas
+
+    def corregir(bloque, resultado):
+        if bloque.indice == 0:
+            raise KeyError("1")
+        return real(bloque, resultado)
+
+    with patch.object(orq, "corregir_desestimadas", side_effect=corregir), \
+         caplog.at_level("ERROR", logger=orq.__name__):
+        resultado = agente.ejecutar(RUTA)
+
+    assert [(o.renglon, o.proveedor, o.desestimada) for o in resultado.ofertas] == [
+        ("1", "BETA", True), ("2", "ALFA", False)]
+    assert [(p.tipo, p.bloque, p.renglon, p.detalle) for p in resultado.traza.problemas] == [
+        ("desestimada_sin_nota", 0, None,
+         "No se pudo revisar las desestimadas del bloque 0 (KeyError): las ofertas quedan como se leyeron"),
+        ("columna_corrida", 0, "1",
+         "Columna corrida en el renglón 1 del bloque 0: el precio 10 se leyó en ALFA y está en la columna de "
+         "BETA; la oferta pasó a BETA"),
+        ("desestimada_sin_nota", 1, "2",
+         "Renglón 2 del bloque 1: 1 oferta marcada desestimada (ALFA) sin nota de desestimación en el documento; "
+         "se incluye"),
+    ]
+    assert any("desestimadas del bloque 0" in r.getMessage() and r.exc_info for r in caplog.records)
+
+
+def test_a_failure_re_evaluating_keeps_the_desestimada_flag_with_a_warning(pasos, caplog):
+    """S6: if the re-evaluation of the corrected readings raises, the document keeps its uncorrected result and
+    the corrected block gets the "no se pudo aplicar" warning of its correction."""
+    bloques = [_bloque_desestimada(0), _bloque_n(1, "2")]
+    _documento(pasos, bloques, [_leido_desestimado(bloques[0]), _leido(bloques[1])])
+
+    with patch.object(orq, "_rearmar", side_effect=RuntimeError("roto")), \
+         caplog.at_level("ERROR", logger=orq.__name__):
+        resultado = agente.ejecutar(RUTA)
+
+    assert [(o.renglon, o.desestimada, o.incluida) for o in resultado.ofertas] == [
+        ("1", True, False), ("2", False, True)]
+    assert [(p.tipo, p.bloque, p.renglon, p.detalle) for p in resultado.traza.problemas] == [
+        ("desestimada_sin_nota", 0, None,
+         "No se pudo aplicar la corrección de desestimadas del bloque 0 (RuntimeError): las ofertas quedan como "
+         "se leyeron")]
+    assert any("corrección de desestimadas" in r.getMessage() and r.exc_info for r in caplog.records)

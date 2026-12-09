@@ -19,6 +19,7 @@ export const ETIQUETA_TIPO_PROBLEMA: Record<string, string> = {
   escala_precio: 'Escala de precio',
   desplazamiento: 'Desplazamiento',
   columna_corrida: 'Columna corrida',
+  desestimada_sin_nota: 'Desestimada sin nota',
 }
 
 /** Un tipo que la pantalla todavía no conoce se muestra tal cual. */

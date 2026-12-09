@@ -41,6 +41,7 @@ describe('etiquetaTipoProblema', () => {
     ['escala_precio', 'Escala de precio'],
     ['desplazamiento', 'Desplazamiento'],
     ['columna_corrida', 'Columna corrida'],
+    ['desestimada_sin_nota', 'Desestimada sin nota'],
   ])('%s -> %s', (tipo, etiqueta) => {
     expect(etiquetaTipoProblema(tipo)).toBe(etiqueta)
   })
