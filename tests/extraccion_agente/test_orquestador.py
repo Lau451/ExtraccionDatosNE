@@ -128,7 +128,7 @@ def test_result_carries_every_processed_offer_providers_and_trace(pasos):
     assert resultado.advertencias == []
     assert resultado.traza == Traza(
         prompt_base="PROMPT_BASE_V1", criterios=CRITERIOS_OFERTA_VERSION, capas=[1, 2, 3], problemas=[],
-        columna_de_marca=False,
+        columna_de_marca=False, clase_documento="comparativa",
     )
     assert resultado.marcas_tipeo == MARCAS_TIPEO_VERSION
     assert resultado.huella == "abc123"
@@ -168,6 +168,32 @@ def test_no_lost_prices_leave_the_trace_empty(pasos):
     resultado = agente.ejecutar(RUTA)
 
     assert resultado.traza.precios_perdidos == {}
+
+
+def test_the_document_class_goes_to_the_trace_and_changes_no_step(pasos):
+    # odd comparativas-presupuestos-sueltos T1 (S2, S7): recorded only; every document keeps its path.
+    sueltos = PERFIL.model_copy(update={"clase_documento": "presupuestos_sueltos"})
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=sueltos, huella="abc123", senales=ANALISIS.senales)
+
+    resultado = agente.ejecutar(RUTA)
+
+    assert resultado.traza.clase_documento == "presupuestos_sueltos"
+    assert [llamada[0] for llamada in pasos.mock_calls] == [
+        "parsear", "analizar", "cortar", "extraer", "postprocesar"]
+    pasos.cortar.assert_called_once_with(FRAGMENTOS, sueltos)
+    pasos.extraer.assert_called_once_with(BLOQUES, sueltos, None)
+
+
+def test_the_document_class_survives_the_json_of_the_stored_result():
+    traza = Traza(prompt_base="PROMPT_BASE_V1", criterios=CRITERIOS_OFERTA_VERSION, clase_documento="presupuestos_sueltos")
+
+    guardada = json.loads(json.dumps(traza.model_dump(mode="json")))
+
+    assert guardada["clase_documento"] == "presupuestos_sueltos"
+    assert Traza.model_validate(guardada) == traza
+    # A result stored before the axis existed has no such key.
+    del guardada["clase_documento"]
+    assert Traza.model_validate(guardada).clase_documento is None
 
 
 def test_lost_prices_survive_the_json_of_the_stored_result():

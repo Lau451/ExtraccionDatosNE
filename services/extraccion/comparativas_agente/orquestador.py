@@ -158,6 +158,7 @@ def ejecutar(ruta_archivo: Path, instrucciones_cliente: Optional[str] = None) ->
             precios_perdidos=precios_perdidos,
             adjudicaciones=adjudicaciones,
             precios_5=precios_5,
+            clase_documento=perfil.clase_documento,
         ),
         huella=analisis.huella,
         marcas_tipeo=MARCAS_TIPEO_VERSION,

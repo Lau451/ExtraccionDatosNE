@@ -32,6 +32,18 @@ def _perfil(**cambios) -> PerfilEstructura:
     return PerfilEstructura(**{**datos, **cambios})
 
 
+def test_perfil_without_clase_documento_loads_as_comparativa():
+    # A profile cached before the axis existed (odd comparativas-presupuestos-sueltos T1): every such
+    # document went through the comparativa path, so it keeps it.
+    assert _perfil().clase_documento == "comparativa"
+    assert PerfilEstructura.model_validate(_perfil().model_dump(exclude={"clase_documento"})).clase_documento == "comparativa"
+
+
+def test_perfil_rejects_an_unknown_clase_documento():
+    with pytest.raises(ValidationError):
+        _perfil(clase_documento="cotizacion")
+
+
 def test_perfil_rejects_an_unknown_layout():
     with pytest.raises(ValidationError):
         _perfil(layout="tabla_libre")

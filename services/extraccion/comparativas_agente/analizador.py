@@ -25,7 +25,7 @@ from services.extraccion.config import generate_with_fallback, get_next_client
 from services.extraccion.gemini_errors import GeminiTruncationError, handle_gemini_errors
 
 from .modelo_ia import MODELO_PRINCIPAL, MODELO_RESPALDO, config_json
-from .modelos import Adjudicacion, Layout, PerfilEstructura, Precio5
+from .modelos import Adjudicacion, ClaseDocumento, Layout, PerfilEstructura, Precio5
 from .postproceso import _precio_en_centavos, claves_parecidas, nombre_de_columna_5
 
 if TYPE_CHECKING:
@@ -778,11 +778,12 @@ _RESPONSE_SCHEMA = types.Schema(
         "numeracion_reinicia_por_seccion": types.Schema(type=types.Type.BOOLEAN),
         "ambiguedades": _LISTA_TEXTOS,
         "confianza": types.Schema(type=types.Type.NUMBER),
+        "clase_documento": types.Schema(type=types.Type.STRING, enum=list(get_args(ClaseDocumento))),
     },
     required=[
         "layout", "patron_renglon", "columnas", "ubicacion_marca", "ubicacion_proveedor",
         "proveedores", "no_cotiza", "encabezados_repetidos", "tablas_partidas_entre_paginas",
-        "numeracion_reinicia_por_seccion", "ambiguedades", "confianza",
+        "numeracion_reinicia_por_seccion", "ambiguedades", "confianza", "clase_documento",
     ],
 )
 
@@ -815,7 +816,11 @@ id column), list those codes. A brand, a laboratory or a note is never a provide
 - encabezados_repetidos, tablas_partidas_entre_paginas, numeracion_reinicia_por_seccion. \
 A table that only lists the providers and their terms (minimum billing, payment terms, \
 validity) is not a section and does not restart the numbering.
-- ambiguedades: anything unclear about the structure. confianza: 0 to 1."""
+- ambiguedades: anything unclear about the structure. confianza: 0 to 1.
+- clase_documento: comparativa (a comparative table of the offers), acta_adjudicacion (an award \
+report), listado_pedido (a list of requested items without offers), presupuestos_sueltos (a set of \
+loose quotations, one per provider, each with its own letterhead or header and its own item table; \
+not a consolidated comparative table) or otro (none of these)."""
 
 
 def _armar_contenido(muestra: list[Muestra], senales: SenalesParser, total: int) -> str:

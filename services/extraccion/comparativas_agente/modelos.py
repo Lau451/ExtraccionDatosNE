@@ -11,6 +11,11 @@ MAX_RONDAS_REPROCESO = 2
 
 Layout = Literal["proveedores_en_columnas", "proveedores_en_filas", "bloque_por_proveedor", "mixto"]
 
+# Closed axis of design 3.2 (DEC-9) plus presupuestos_sueltos (odd comparativas-presupuestos-sueltos S2):
+# loose quotations, one per provider, instead of a comparative table. Recorded only for now: every class
+# takes the same extraction path.
+ClaseDocumento = Literal["comparativa", "acta_adjudicacion", "listado_pedido", "presupuestos_sueltos", "otro"]
+
 # One type per validator of design 3.6, plus the extractor's unextracted block (3.5) and the shifted
 # column validator of task 2.2d (columna_corrida, not wired into the orchestrator), plus the agent's
 # desestimada correction of task 2.2e (desestimada_sin_nota, a warning).
@@ -46,6 +51,9 @@ class PerfilEstructura(BaseModel):
     numeracion_reinicia_por_seccion: bool
     ambiguedades: list[str] = Field(default_factory=list)
     confianza: float = Field(ge=0, le=1)
+    # A profile made before the axis existed loads as comparativa: every such document went through the
+    # comparativa path (otro would mark it as not fitting the catalogue, design 3.9).
+    clase_documento: ClaseDocumento = "comparativa"
 
 
 class Bloque(BaseModel):
@@ -211,6 +219,8 @@ class Traza(BaseModel):
     # Cells of the providers' 5% columns (task 2.0e), stored so re-applying the post-process gives those
     # providers the same 5% price (CO-12); empty when there is none and in results stored before.
     precios_5: list[Precio5] = Field(default_factory=list)
+    # The profile's clase_documento (design 3.2 axes in the trace, task 2.5); None in results stored before.
+    clase_documento: Optional[ClaseDocumento] = None
 
     @model_validator(mode="after")
     def _capas_validas(self) -> Traza:

@@ -249,6 +249,7 @@ _JSON_AGENTE = {
         "precios_perdidos": {},  # task 1.33a: pages whose prices the parser lost
         "adjudicaciones": [],  # task 1.31: rows of the sheet's adjudication block
         "precios_5": [],  # task 2.0e: 5% column prices (compre santafesino)
+        "clase_documento": None,  # presupuestos sueltos T1: the fake trace has no profile class
     },
 }
 

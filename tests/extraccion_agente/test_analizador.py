@@ -465,6 +465,42 @@ def test_schema_restringe_layout_y_representa_columnas_como_lista():
     assert set(an._RESPONSE_SCHEMA.required) == set(PerfilEstructura.model_fields)
 
 
+CLASES_DOCUMENTO = {"comparativa", "acta_adjudicacion", "listado_pedido", "presupuestos_sueltos", "otro"}
+
+
+def test_schema_ofrece_las_cinco_clases_de_documento():
+    # odd comparativas-presupuestos-sueltos S2: closed axis clase_documento (design 3.2, DEC-9).
+    propiedades = an._RESPONSE_SCHEMA.properties
+    assert set(propiedades["clase_documento"].enum) == CLASES_DOCUMENTO
+    assert "clase_documento" in an._RESPONSE_SCHEMA.required
+
+
+def test_prompt_ofrece_las_clases_y_describe_presupuestos_sueltos():
+    prompt = an._PROMPT_ANALISIS
+    for clase in CLASES_DOCUMENTO:
+        assert clase in prompt
+    assert ("presupuestos_sueltos (a set of loose quotations, one per provider, each with its own letterhead "
+            "or header and its own item table; not a consolidated comparative table)") in " ".join(prompt.split())
+
+
+def test_respuesta_presupuestos_sueltos_da_esa_clase(gemini):
+    gemini.return_value = _respuesta(json.dumps({**PERFIL_JSON, "clase_documento": "presupuestos_sueltos"}))
+
+    perfil = an.analizar_estructura(_paginas("texto")).perfil
+
+    assert perfil.clase_documento == "presupuestos_sueltos"
+    assert perfil.layout == "proveedores_en_filas"
+    assert gemini.call_count == 1
+
+
+def test_la_clase_no_cambia_la_huella():
+    # The fingerprint stays headers + layout: a known format is recognized as before.
+    fragmentos = _paginas(_tabla(["Item", "Descripcion"], ["1", "Gasa"]))
+    perfil = PerfilEstructura.model_validate({**PERFIL_JSON, "columnas": {}})
+    sueltos = perfil.model_copy(update={"clase_documento": "presupuestos_sueltos"})
+    assert an.huella_estructural(perfil, fragmentos) == an.huella_estructural(sueltos, fragmentos)
+
+
 def test_prompt_pide_solo_estructura_sin_precios():
     assert "do not transcribe prices" in an._PROMPT_ANALISIS.lower()
 
@@ -487,6 +523,7 @@ def test_prompt_pide_proveedores_por_nombre_propio_y_en_orden():
 @pytest.mark.parametrize("texto", [
     "{no es json",
     json.dumps({**PERFIL_JSON, "layout": "desconocido"}),
+    json.dumps({**PERFIL_JSON, "clase_documento": "cotizacion"}),
     json.dumps({**PERFIL_JSON, "confianza": 1.5}),
     json.dumps({k: v for k, v in PERFIL_JSON.items() if k != "proveedores"}),
     json.dumps({**PERFIL_JSON, "columnas": [{"rol": "", "como_reconocerla": "a"}]}),
