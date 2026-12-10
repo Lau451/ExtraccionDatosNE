@@ -1457,12 +1457,21 @@
       - A revisar en 2.8: umbrales de escala y desplazamiento, y el anclaje por subcadena (laxo: "elea"
         ancla dentro de "telea").
       - Tests: 49 nuevos; suite completa `tests`: 3073 passed.
-- [ ] 2.2b Evaluar un validador aritmético: `cantidad × precio unitario ≈ total` para detectar un total
+- [x] 2.2b Evaluar un validador aritmético: `cantidad × precio unitario ≈ total` para detectar un total
       tomado como precio unitario. Primero contar cuántos documentos del set de referencia y de control
       tienen columnas de cantidad y total; el modelo hoy no devuelve la cantidad, así que habría que sumarla
       una vez por renglón. Si son pocos documentos, se descarta y queda la advertencia de escala. Si se
       adopta: la tolerancia crece con la cantidad de términos y no con el monto, y se suma al requisito de
       validación de la spec.
+      - 2026-12-10, descartado (usuario: "Descartarlo y cerrar 2.2b (Rec.)"). Conteo sobre los encabezados
+        (markdown en caché y perfiles del modelo): entre 14 y 18 de 37 documentos tienen cantidad y un total por
+        oferta (referencia: 10 seguros, hasta 13); la familia "R / CANT / Menor / Proveedor / Total" solo trae el
+        total de la ganadora. Pero una reproducción solo con caché (sin llamadas a Gemini) con el código de
+        72b786c no encontró ningún precio leído como total: 37 documentos medidos (26 de referencia, 11 de
+        control), 21.014 ofertas esperadas, 8 con precio distinto y ninguna con precio = esperado × k entero
+        (k ≥ 2). El único candidato (Comparativa (3), renglón 9, New Drog: 5505.39 contra 1844.34) da 2,985,
+        otro precio y no un total. Sin caché quedaron C1644_medicamentos_menores_precios.xlsx y
+        Precios_minimos_noviembre.xlsx. Queda la advertencia de escala (`escala_precio`, validadores.py).
 - [x] 2.2d Columnas corridas por lectura del modelo sobre texto alineado (de 1.30: FARMACIA 167-170 en dos
       corridas seguidas, sueltas en 624.26, PEDIDO 2099 46-47 y 066 MED). Detectarlas con un validador (precio
       bajo un proveedor cuya celda en el texto del bloque está vacía) y reprocesar el bloque (2.3); evaluar
