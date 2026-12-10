@@ -1468,10 +1468,13 @@
         oferta (referencia: 10 seguros, hasta 13); la familia "R / CANT / Menor / Proveedor / Total" solo trae el
         total de la ganadora. Pero una reproducción solo con caché (sin llamadas a Gemini) con el código de
         72b786c no encontró ningún precio leído como total: 37 documentos medidos (26 de referencia, 11 de
-        control), 21.014 ofertas esperadas, 8 con precio distinto y ninguna con precio = esperado × k entero
-        (k ≥ 2). El único candidato (Comparativa (3), renglón 9, New Drog: 5505.39 contra 1844.34) da 2,985,
-        otro precio y no un total. Sin caché quedaron C1644_medicamentos_menores_precios.xlsx y
-        Precios_minimos_noviembre.xlsx. Queda la advertencia de escala (`escala_precio`, validadores.py).
+        control), 21.014 ofertas esperadas, 133 ofertas de salida sin pareja exacta (renglón, proveedor, precio)
+        y ninguna igual a un precio esperado del mismo renglón × k entero (k ≥ 2), ni del mismo proveedor ni de
+        otro. Los 6 cercanos (razón 2,985 a 114,6; Comparativa (3) renglones 9 y 53, ANAULA 2, 26, 78 y 103)
+        no son múltiplos exactos: son otros precios. LA 48 (0/37, cotizaciones sueltas por OCR, ya conocido)
+        tiene precios × 100 (8189.00 se lee 818900.00): decimales perdidos, no un total. Sin caché quedaron
+        C1644_medicamentos_menores_precios.xlsx y Precios_minimos_noviembre.xlsx (fuera del set: no es
+        comparativa). Queda la advertencia de escala (`escala_precio`, validadores.py).
 - [x] 2.2d Columnas corridas por lectura del modelo sobre texto alineado (de 1.30: FARMACIA 167-170 en dos
       corridas seguidas, sueltas en 624.26, PEDIDO 2099 46-47 y 066 MED). Detectarlas con un validador (precio
       bajo un proveedor cuya celda en el texto del bloque está vacía) y reprocesar el bloque (2.3); evaluar
