@@ -62,7 +62,7 @@ comparative table is classified by the analysis and read from the page images. R
 | T4 | S9, S10 | worker | 51f3b78 |
 | T5 | S11 | parent (expected file outside the repo) | done 2026-12-11 (data file, no commit) |
 | T6 | S10 (revert of the T4 analysis prompt) | parent inline | this commit (revert T6) |
-| T7 | S12 | worker | |
+| T7 | S12 | worker | c2715b7 |
 | T3 | S5 | parent (Gemini run needs user go-ahead) | |
 
 ## Log
@@ -174,3 +174,14 @@ comparative table is classified by the analysis and read from the page images. R
   T1 y quedarse con la guarda (Rec.)"; Ciafarma "Aceptar ambos nombres al medir". S10 rewritten, S12 added; T6
   reverts analizador.py and its test to af44c4b (= T1, unchanged since 5a3090c), so the analysis answers of the
   first live run come back from the cache; T7 adds the measurement alias.
+- L15. T7 2026-12-11 (c2715b7): S12 optional `<ref>/alias_proveedores.json`, `{"<stem in esperado/>":
+  {"<output provider>": "<expected provider>"}}` (`ALIAS_PROVEEDORES`, `cargar_alias_proveedores`,
+  `AliasProveedoresError`); an output offer whose normalized provider equals a normalized alias name is keyed as
+  the expected provider, only in that document; the offer keeps its output spelling and the document gets
+  `alias_proveedores` in medicion.json. Malformed file: exit 2 before measuring. VERSION_MEDICION stays 3 (reference
+  data like esperado/, results without the file byte-identical, pinned by a test). Documented in the module
+  docstring and docs/modulos/extraccion_ia/api.md. Control set file `nuevas compas/alias_proveedores.json` =
+  {"Ofertas de LA 48": {"Compañía Farmacéutica SRL": "Droguería Ciafarma"}}. Re-measure of
+  `nuevas compas/linea_base/20261211-141735` (report in %TEMP%): LA 48 22/37 -> 35/37 (missing Litoral r1/r2,
+  CO-9; invented Litoral r3 ENBRACE), brands 34/35; the other 12 documents identical to that folder's
+  medicion.json; TOTAL 4966 -> 4979/5120. RED 5 failed; GREEN tests/scripts + tests/extraccion_agente 1067 passed.
