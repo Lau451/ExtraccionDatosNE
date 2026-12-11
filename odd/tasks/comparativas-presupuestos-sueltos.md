@@ -55,7 +55,7 @@ comparative table is classified by the analysis and read from the page images. R
 | T1 | S2, S7 | worker | 5a3090c |
 | T2 | S3, S4, S6 | worker | this commit (feat T2) |
 | T2b | S8 | parent inline | |
-| T4 | S9, S10 | worker | |
+| T4 | S9, S10 | worker | 51f3b78 |
 | T5 | S11 | parent (expected file outside the repo) | |
 | T3 | S5 | parent (Gemini run needs user go-ahead) | |
 
@@ -147,3 +147,15 @@ comparative table is classified by the analysis and read from the page images. R
   LEONARDO" (block-path model variation). Others within variation. User answers: Litoral "Dejar CO-9 como está";
   Pharma Center "Pedir la razón social en el prompt de visión (Rec.)"; brands "El fabricante vale: corregir el
   esperado (Rec.)"; PEDIDO 725 "Arreglarlo y volver a medir todo (Rec.)". S5 rewritten, S9-S11 added, T4/T5.
+- L13. T4 2026-12-11 (51f3b78): S9 the vision prompt's proveedor rule asks for the full company name written in the
+  quotation (razón social, "DROGUERIA PHARMA CENTER SRL", letterhead, header or footer), the logo name only when
+  the quotation writes no other name; hospital/buyer and slogan rules kept; `PROMPT_VISION_VERSION` V1 -> V2 (the
+  vision cache entry of LA 48 misses). S10 (a) the analysis prompt splits the line: `ubicacion_marca` is a short
+  description of where the brand is written ("in the description cell, after 'Marca'") or "" with no brand, never
+  a bare code or token; the schema field carries the same description. The analysis prompt and schema changed:
+  every analysis cache entry misses. (b) `prompt_builder._ubicacion_marca`: a bare identifier (regex
+  `[^\W\d][\w-]*`, no spaces, e.g. "en_descripcion") renders "Brand location: <token> (a code, not a
+  description). Write in marca only the brand name ... ("Marca DR GRAY" -> "DR GRAY"); write "" when no brand
+  is written."; a descriptive or empty value renders byte-identical. Risk: a single-word value ("MARCA") is also
+  treated as a token, so its block prompt changes. RED 5 failed (vision prompt, analysis prompt/schema, 3 token
+  cases); GREEN tests/extraccion_agente + tests/scripts + facade 1094 passed. `postproceso.py` untouched.
