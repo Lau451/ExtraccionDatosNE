@@ -63,7 +63,7 @@ comparative table is classified by the analysis and read from the page images. R
 | T5 | S11 | parent (expected file outside the repo) | done 2026-12-11 (data file, no commit) |
 | T6 | S10 (revert of the T4 analysis prompt) | parent inline | this commit (revert T6) |
 | T7 | S12 | worker | c2715b7 |
-| T3 | S5 | parent (Gemini run needs user go-ahead) | |
+| T3 | S5 | parent (Gemini run needs user go-ahead) | this commit (L16) |
 
 ## Log
 
@@ -185,3 +185,13 @@ comparative table is classified by the analysis and read from the page images. R
   `nuevas compas/linea_base/20261211-141735` (report in %TEMP%): LA 48 22/37 -> 35/37 (missing Litoral r1/r2,
   CO-9; invented Litoral r3 ENBRACE), brands 34/35; the other 12 documents identical to that folder's
   medicion.json; TOTAL 4966 -> 4979/5120. RED 5 failed; GREEN tests/scripts + tests/extraccion_agente 1067 passed.
+- L16. T3 third run 2026-12-11 (8d170de, analysis answers of the first live run from the cache, LA 48 vision V2 from
+  the second; `Ejemplos-comparativas/linea_base/20261211-145628`, `nuevas compas/linea_base/20261211-150320`,
+  13 min): LA 48 35/37 (S5 target), brands 34/35, critic 0; missing Litoral r1/r2 (CO-9, user L12), invented
+  Litoral r3 ENBRACE 11750.75 (model flags r5 as the alternative). PEDIDO Nº 725 offers 160/160, brands 158/160
+  (first live run 0). Against the cache-only baseline of 350aacc: reference set offers 16173/16210 equal, brands
+  15807 -> 15791 (ANAULA -15, 725 -2), critic 5 -> 7 (624.26 +1, PEDIDO 2099 +1); control set PEDIDO 1924
+  237 -> 241/241, COTI 2204 2576 -> 2563 (13 critic, one block's provider "STARICCO MULLER C. LEONARDO").
+  These deltas are the same as the first live run's re-asked analysis (L12), i.e. model run-to-run variation
+  of the re-asked analysis and block calls, not the vision path. C1644 and Precios_minimos (no baseline cache)
+  100%. T3 closed.
