@@ -43,6 +43,12 @@ what was used. No format memory (3.x) yet, and the trace is returned, not persis
   no model call, never a round, not in Traza.reprocesos; a block whose check raises keeps its reading with a
   desestimada_sin_nota warning, and a failed re-evaluation keeps the uncorrected result with that warning on
   each block it had changed.
+- Loose quotations (odd comparativas-presupuestos-sueltos T2): a PDF or image whose profile is
+  presupuestos_sueltos is read from its page images (lector_vision) instead of cut and extracted by blocks;
+  its offers take the same post-process. No validators and no reprocess (they read the blocks' text); the
+  reader's bloque_sin_extraer problems are warnings as the extractor's. The providers are the ones read,
+  in order; the trace has prompt_base PROMPT_VISION_V<n>, no capas and Traza.vision. Every other class and
+  format keeps the block path.
 """
 
 from __future__ import annotations
@@ -58,6 +64,8 @@ from .bloques import cortar_en_bloques
 from .correccion_columnas import corregir_columnas
 from .correccion_desestimadas import corregir_desestimadas
 from .extractor import extraer_bloques, normalizar_renglon, unir_resultados
+from .lector_vision import EXTENSIONES as EXTENSIONES_VISION
+from .lector_vision import PROMPT_VISION_VERSION, leer_presupuestos
 from .modelos import (
     MAX_RONDAS_REPROCESO,
     Bloque,
@@ -107,6 +115,8 @@ def ejecutar(ruta_archivo: Path, instrucciones_cliente: Optional[str] = None) ->
     fragmentos = parse_document_fragmentos(ruta_archivo)
     analisis = analizar_estructura(fragmentos)
     perfil = analisis.perfil
+    if perfil.clase_documento == "presupuestos_sueltos" and ruta_archivo.suffix.lower() in EXTENSIONES_VISION:
+        return _ejecutar_vision(ruta_archivo, instrucciones_cliente, analisis, fragmentos)
     bloques = cortar_en_bloques(fragmentos, perfil)
     extraccion = extraer_bloques(bloques, perfil, instrucciones_cliente)
     # The brand decision comes from the document headers, not from the profile's roles (task 1.29).
@@ -137,11 +147,7 @@ def ejecutar(ruta_archivo: Path, instrucciones_cliente: Optional[str] = None) ->
     )
     if not incluidas:
         raise json.JSONDecodeError("No offer with a valid price in the document", "", 0)
-    precios_perdidos = {
-        fragmento.paginas[0]: fragmento.precios_perdidos
-        for fragmento in fragmentos
-        if fragmento.precios_perdidos and fragmento.paginas
-    }
+    precios_perdidos = _precios_perdidos(fragmentos)
 
     return ResultadoAgente(
         ofertas=ofertas,
@@ -159,6 +165,49 @@ def ejecutar(ruta_archivo: Path, instrucciones_cliente: Optional[str] = None) ->
             adjudicaciones=adjudicaciones,
             precios_5=precios_5,
             clase_documento=perfil.clase_documento,
+        ),
+        huella=analisis.huella,
+        marcas_tipeo=MARCAS_TIPEO_VERSION,
+    )
+
+
+def _precios_perdidos(fragmentos: Sequence[Any]) -> dict[int, int]:
+    return {
+        fragmento.paginas[0]: fragmento.precios_perdidos
+        for fragmento in fragmentos
+        if fragmento.precios_perdidos and fragmento.paginas
+    }
+
+
+def _ejecutar_vision(
+    ruta_archivo: Path, instrucciones_cliente: Optional[str], analisis: Any, fragmentos: Sequence[Any],
+) -> ResultadoAgente:
+    """A presupuestos_sueltos PDF or image (module doc)."""
+    perfil, senales = analisis.perfil, analisis.senales
+    lectura = leer_presupuestos(ruta_archivo, perfil, instrucciones_cliente)
+    ofertas = aplicar_postproceso(
+        lectura.ofertas, perfil, columna_de_marca=senales.columna_de_marca,
+        adjudicaciones=list(senales.adjudicaciones), precios_5=list(senales.precios_5),
+    )
+    incluidas = sum(oferta.incluida for oferta in ofertas)
+    logger.info("Agente (visión): %d páginas en %d tramos, %d ofertas (%d incluidas), %d problemas",
+                lectura.traza.paginas, len(lectura.traza.tramos), len(ofertas), incluidas, len(lectura.problemas))
+    if not incluidas:
+        raise json.JSONDecodeError("No offer with a valid price in the document", "", 0)
+    return ResultadoAgente(
+        ofertas=ofertas,
+        advertencias=[p.detalle for p in lectura.problemas],
+        proveedores=list(dict.fromkeys(oferta.proveedor for oferta in lectura.ofertas)),
+        traza=Traza(
+            prompt_base=PROMPT_VISION_VERSION,
+            criterios=CRITERIOS_OFERTA_VERSION,
+            problemas=lectura.problemas,
+            columna_de_marca=senales.columna_de_marca,
+            precios_perdidos=_precios_perdidos(fragmentos),
+            adjudicaciones=list(senales.adjudicaciones),
+            precios_5=list(senales.precios_5),
+            clase_documento=perfil.clase_documento,
+            vision=lectura.traza,
         ),
         huella=analisis.huella,
         marcas_tipeo=MARCAS_TIPEO_VERSION,

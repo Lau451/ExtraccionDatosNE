@@ -16,9 +16,11 @@ import services.extraccion.comparativas_agente.analizador as analizador
 import services.extraccion.comparativas_agente.orquestador as orq
 from services.extraccion.comparativas_agente.analizador import AnalisisEstructuraError, ResultadoAnalisis, SenalesParser
 from services.extraccion.comparativas_agente.extractor import ResultadoExtraccion
+from services.extraccion.comparativas_agente.lector_vision import PROMPT_VISION_VERSION, LecturaPresupuestos
 from services.extraccion.comparativas_agente.modelos import (
     Adjudicacion,
     Bloque,
+    LecturaVision,
     OfertaExtraida,
     PerfilEstructura,
     Precio5,
@@ -170,18 +172,68 @@ def test_no_lost_prices_leave_the_trace_empty(pasos):
     assert resultado.traza.precios_perdidos == {}
 
 
-def test_the_document_class_goes_to_the_trace_and_changes_no_step(pasos):
-    # odd comparativas-presupuestos-sueltos T1 (S2, S7): recorded only; every document keeps its path.
-    sueltos = PERFIL.model_copy(update={"clase_documento": "presupuestos_sueltos"})
-    pasos.analizar.return_value = ResultadoAnalisis(perfil=sueltos, huella="abc123", senales=ANALISIS.senales)
+SUELTOS = PERFIL.model_copy(update={"clase_documento": "presupuestos_sueltos", "proveedores": ["Lider regional"]})
 
-    resultado = agente.ejecutar(RUTA)
 
-    assert resultado.traza.clase_documento == "presupuestos_sueltos"
+def _lectura_vision(ofertas, problemas=()) -> LecturaPresupuestos:
+    return LecturaPresupuestos(resultados=[ResultadoBloque(bloque=0, ofertas=list(ofertas))], ofertas=list(ofertas),
+                               problemas=list(problemas), traza=LecturaVision(paginas=8, tramos=[(1, 8)]))
+
+
+@pytest.mark.parametrize("ruta", [Path("Ofertas de LA 48.pdf"), Path("presupuesto.JPG"), Path("scan.tiff")])
+def test_a_presupuestos_sueltos_pdf_or_image_is_read_by_vision_and_post_processed(pasos, ruta):
+    # odd comparativas-presupuestos-sueltos T2 (S2, S3, S4): only this class, only PDF or image.
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=SUELTOS, huella="abc123", senales=ANALISIS.senales)
+    leidas = [_o(proveedor="Labelec", nota="VTO 06/27"), _o(renglon="3", proveedor="Litoral", alt=True),
+              _o(renglon="2", proveedor="Litoral", precio="8.189,00")]
+    with patch.object(orq, "leer_presupuestos", return_value=_lectura_vision(leidas, [PERDIDO])) as leer:
+        pasos.attach_mock(leer, "leer")
+        resultado = agente.ejecutar(ruta, "instr")
+
+    assert [llamada[0] for llamada in pasos.mock_calls] == ["parsear", "analizar", "leer", "postprocesar"]
+    leer.assert_called_once_with(ruta, SUELTOS, "instr")
+    assert [(o.renglon, o.proveedor, o.precio_normalizado, o.motivo_exclusion) for o in resultado.ofertas] == [
+        ("1", "Labelec", "10.00", "vencimiento"), ("3", "Litoral", "10.00", "alt"), ("2", "Litoral", "8189.00", None)]
+    assert resultado.proveedores == ["Labelec", "Litoral"]
+    assert resultado.advertencias == [PERDIDO.detalle]
+    assert resultado.traza == Traza(
+        prompt_base=PROMPT_VISION_VERSION, criterios=CRITERIOS_OFERTA_VERSION, problemas=[PERDIDO],
+        columna_de_marca=False, clase_documento="presupuestos_sueltos", vision=LecturaVision(paginas=8, tramos=[(1, 8)]),
+    )
+
+
+@pytest.mark.parametrize("clase, ruta", [("comparativa", RUTA), ("otro", RUTA), ("presupuestos_sueltos", Path("a.xlsx"))])
+def test_any_other_class_or_a_spreadsheet_keeps_the_block_path(pasos, clase, ruta):
+    perfil = PERFIL.model_copy(update={"clase_documento": clase})
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=perfil, huella="abc123", senales=ANALISIS.senales)
+    with patch.object(orq, "leer_presupuestos") as leer:
+        resultado = agente.ejecutar(ruta)
+
+    leer.assert_not_called()
     assert [llamada[0] for llamada in pasos.mock_calls] == [
         "parsear", "analizar", "cortar", "extraer", "postprocesar"]
-    pasos.cortar.assert_called_once_with(FRAGMENTOS, sueltos)
-    pasos.extraer.assert_called_once_with(BLOQUES, sueltos, None)
+    pasos.extraer.assert_called_once_with(BLOQUES, perfil, None)
+    assert (resultado.traza.clase_documento, resultado.traza.vision, resultado.traza.prompt_base) == (
+        clase, None, "PROMPT_BASE_V1")
+
+
+def test_a_vision_reading_without_included_offers_fails_as_the_block_path(pasos):
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=SUELTOS, huella="abc123", senales=ANALISIS.senales)
+    with patch.object(orq, "leer_presupuestos", return_value=_lectura_vision([], [PERDIDO])), \
+         pytest.raises(json.JSONDecodeError):
+        agente.ejecutar(RUTA)
+
+
+def test_the_vision_reading_survives_the_json_and_an_older_trace_has_none():
+    traza = Traza(prompt_base=PROMPT_VISION_VERSION, criterios=CRITERIOS_OFERTA_VERSION,
+                  vision=LecturaVision(paginas=12, tramos=[(1, 10), (11, 12)]))
+
+    guardada = json.loads(json.dumps(traza.model_dump(mode="json")))
+
+    assert guardada["vision"] == {"paginas": 12, "tramos": [[1, 10], [11, 12]]}
+    assert Traza.model_validate(guardada) == traza
+    del guardada["vision"]
+    assert Traza.model_validate(guardada).vision is None
 
 
 def test_the_document_class_survives_the_json_of_the_stored_result():

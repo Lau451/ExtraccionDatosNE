@@ -20,8 +20,10 @@ comparative table is classified by the analysis and read from the page images. R
   alternatives and "NO COTIZA" rows flagged.
 - S4. Offers of the vision path go through the same post-process as the other offers: alternatives excluded
   (user, Litoral renglón 3 ENBRACE ENERGY HP X 500 ML, $ 11.750,7456: "Es alternativa: queda fuera"),
-  "NO COTIZA"/zero price excluded, expiry rules CO-5/CO-7 as today ("VTO 06/27" excluded, "VTO.PROMEDIO:13
-  MESES" kept). Renglón has no section prefix ("1-1", "3-7" today).
+  "NO COTIZA"/zero price excluded, expiry rules CO-5/CO-7 as today ("VTO 06/27" excluded). An average shelf
+  life ("VTO.PROMEDIO:13 MESES") is not an expiry, only on this path (user: "No, pero solo en presupuestos
+  sueltos"): the offer is kept; CO-5 is unchanged for every other document. Renglón has no section prefix
+  ("1-1", "3-7" today).
 - S5. Measurement: LA 48 reaches 37/37 against `nuevas compas/esperado/Ofertas de LA 48.csv` (expected
   unchanged, Litoral renglón 3 stays out). The other documents of the reference (26) and control sets keep
   their results.
@@ -33,8 +35,8 @@ comparative table is classified by the analysis and read from the page images. R
 
 | ID | Specs | Route | Commit |
 |---|---|---|---|
-| T1 | S2, S7 | worker | this commit (feat T1) |
-| T2 | S3, S4, S6 | worker | |
+| T1 | S2, S7 | worker | 5a3090c |
+| T2 | S3, S4, S6 | worker | this commit (feat T2) |
 | T3 | S5 | parent (Gemini run needs user go-ahead) | |
 
 ## Log
@@ -65,3 +67,40 @@ comparative table is classified by the analysis and read from the page images. R
 - L6. Parent 2026-12-10: facade test expected trace gets `"clase_documento": None` (32 passed). Full suite:
   3410 passed, 4 skipped. Risk: item 3 (the analysis prompt and schema are shared by every document); covered by
   the independent verify after T2 and the live measurement of T3.
+- L7. T2 2026-12-10: new `lector_vision.py` (`leer_presupuestos`): PyMuPDF render to PNG (native width, max 3000 px
+  per side; PDF, png/jpg/jpeg/tif/tiff), one model call (English prompt with the S3 rules + client instructions,
+  spike schema, `config_json` 65,536, `generate_with_fallback` principal/fallback, `handle_gemini_errors`) per
+  chunk of `MAX_PAGINAS_POR_LLAMADA = 12` consecutive pages (more than one chunk is logged and visible in
+  the trace). Mapping: proveedor as `_nombre_de_proveedor`, renglón `_numero_de_renglon` ("Item 3" -> "3"),
+  price as a decimal string, `alternativa` -> `alt`, row `texto` -> `nota` (the offer's own text, read by
+  CO-5/CO-6), `marca`; a no_cotiza / zero row or one without renglón is dropped (CO-1, as the extractor);
+  `unir_resultados` with section numbering off (no "1-1" prefix). A failed, truncated, invalid-JSON or
+  bad-shape answer is a `bloque_sin_extraer` error of its chunk ("No se pudo extraer (páginas a a b): ..."),
+  never an exception. Routing in `orquestador.ejecutar`: `presupuestos_sueltos` + PDF/image -> vision, then
+  the same `aplicar_postproceso` (brand signal, adjudications, 5% from the parser signals); no validators nor
+  reprocess (they read block text); reader problems are advertencias; providers = those read, in order.
+  Trace: `prompt_base = PROMPT_VISION_V1`, `capas = []`, new `Traza.vision: LecturaVision {paginas, tramos:
+  [(first, last)]}` (None for the block path and in older traces). S6: `CacheModelo.clave` keys an inline
+  image Part as `{mime_type, sha256}` (text-only keys unchanged), `instalar_cache` also patches
+  `lector_vision.get_next_client`; solo_cache raises SinCacheError on a miss. FINDING (S4/S5): with the row
+  text as the offer's own text, real CO-5 excludes "VTO. PROMEDIO: 13 MESES" (vencimiento) as it excludes
+  "VTO 06/27": the 6 Fresenius offers of LA 48 would be lost in T3 unless CO-5/CO-7 or the mapping changes
+  (parent decision). The spike also read Litoral renglón 3 ENBRACE as not alternative (the PREFIBRA row is
+  the flagged one), so it would stay included. Tests: tests/extraccion_agente + tests/scripts + facade: 1067
+  passed. Diff: 6 tracked files 192+/20-, plus lector_vision.py (205) and test_lector_vision.py (183).
+- L8. User 2026-12-10, on T2's finding that CO-5 excludes "VTO. PROMEDIO: 13 MESES" (the 6 Fresenius offers
+  of LA 48): question "VTO. PROMEDIO: 13 MESES (vida útil promedio, sin fecha) ¿cuenta como vencimiento a
+  excluir?", answer "No, pero solo en presupuestos sueltos". S4 rewritten. Parent: `lector_vision._nota` drops
+  the expiry word right before PROMEDIO (VTO/VCTO/VENC*) from the note; "VTO 06/27" and "VTO: 03/27 PROMEDIO DE
+  LOTES" keep it. RED 3 failed (2 parametrized + the LA 48 post-process test), GREEN: test_lector_vision 14
+  passed; tests/extraccion_agente + tests/scripts + facade 1071 passed. Open for T3: the spike did not flag
+  Litoral renglón 3 ENBRACE as alternativa (S4 says it is one).
+- L9. Verify 2026-12-11 (gentle-ai-verify, Risk item 3, scratch baseline 5a3090c vs working tree, no Gemini/network):
+  PASS S2, S3, S4, S6, S7; S1/S5 left to T3. Text-only cache keys byte-identical to baseline; block path only
+  moves the lost-prices dict into `_precios_perdidos`; `postproceso.py` untouched. Advisories, no fix: A1 "CORTO
+  VENC PROMEDIO" keeps the offer; A2 one non-object presupuesto makes its whole chunk unreadable; A3 a
+  cache-only miss retries 4 times across both models before the problem; A4 a vision provider takes the analysis
+  profile's spelling when normalized names match; A5 a page-render error raises (outside the per-chunk try).
+  Parent added its proposed pins to test_lector_vision (narrow average-shelf-life rule, CO-5 unchanged outside
+  the vision path, empty/non-object answer is a problem): 25 passed. Full suite before the pins: 3433 passed,
+  4 skipped.

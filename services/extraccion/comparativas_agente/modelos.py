@@ -12,8 +12,8 @@ MAX_RONDAS_REPROCESO = 2
 Layout = Literal["proveedores_en_columnas", "proveedores_en_filas", "bloque_por_proveedor", "mixto"]
 
 # Closed axis of design 3.2 (DEC-9) plus presupuestos_sueltos (odd comparativas-presupuestos-sueltos S2):
-# loose quotations, one per provider, instead of a comparative table. Recorded only for now: every class
-# takes the same extraction path.
+# loose quotations, one per provider, instead of a comparative table. A presupuestos_sueltos PDF or image is
+# read from its page images (lector_vision, T2); every other class takes the block path.
 ClaseDocumento = Literal["comparativa", "acta_adjudicacion", "listado_pedido", "presupuestos_sueltos", "otro"]
 
 # One type per validator of design 3.6, plus the extractor's unextracted block (3.5) and the shifted
@@ -194,6 +194,15 @@ class RondaBloque(BaseModel):
     decision: Optional[Literal["reemplaza", "conserva"]] = None
 
 
+class LecturaVision(BaseModel):
+    """The vision reading of a presupuestos_sueltos document (odd comparativas-presupuestos-sueltos T2):
+    pages sent and, per model call, its first and last page (1-based); more than one tramo means the document
+    exceeded lector_vision.MAX_PAGINAS_POR_LLAMADA and was read in consecutive page chunks."""
+
+    paginas: int = Field(ge=0)
+    tramos: list[tuple[int, int]] = Field(default_factory=list)
+
+
 class Traza(BaseModel):
     """What one extraction used and found, stored in processing_sessions.traza (design 4)."""
 
@@ -221,6 +230,8 @@ class Traza(BaseModel):
     precios_5: list[Precio5] = Field(default_factory=list)
     # The profile's clase_documento (design 3.2 axes in the trace, task 2.5); None in results stored before.
     clase_documento: Optional[ClaseDocumento] = None
+    # The vision reading (presupuestos sueltos T2); None for the block path and in results stored before.
+    vision: Optional[LecturaVision] = None
 
     @model_validator(mode="after")
     def _capas_validas(self) -> Traza:

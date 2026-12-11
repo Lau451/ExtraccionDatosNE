@@ -844,3 +844,50 @@ def test_instalar_cache_por_defecto_sigue_leyendo_y_escribiendo(monkeypatch, tmp
 def test_nombre_en_pipeline_corta_solo_los_nombres_largos():
     assert lb.nombre_en_pipeline(Path("c.pdf")) == "c.pdf"
     assert lb.nombre_en_pipeline(Path("L" * 100 + ".xlsx")) == "L" * lb.MAX_STEM + ".xlsx"
+
+
+# ---------------------------------------------------------------------------
+# Vision calls (odd comparativas-presupuestos-sueltos T2, S6): page images keyed by their bytes
+# ---------------------------------------------------------------------------
+
+
+def _imagen(datos: bytes, mime_type: str = "image/png"):
+    return types.Part.from_bytes(data=datos, mime_type=mime_type)
+
+
+def test_la_clave_de_una_imagen_es_el_hash_de_sus_bytes_y_su_tipo():
+    import hashlib
+
+    clave = lambda *partes: lb.CacheModelo.clave("m", [*partes, "prompt"], None)  # noqa: E731
+
+    assert clave(_imagen(b"pagina 1")) == clave(_imagen(b"pagina 1"))
+    assert len({clave(_imagen(b"pagina 1")), clave(_imagen(b"pagina 2")), clave(_imagen(b"pagina 1", "image/jpeg")),
+                clave(_imagen(b"pagina 1"), _imagen(b"pagina 2"))}) == 4
+    esperado = {"inline_data": {"mime_type": "image/png", "sha256": hashlib.sha256(b"pagina 1").hexdigest()}}
+    assert lb.CacheModelo.clave("m", [esperado, "prompt"], None) == clave(_imagen(b"pagina 1"))
+    # A text-only request keeps the key it had before (the stored answers still hit).
+    assert lb.CacheModelo.clave("m", "prompt", None) == hashlib.sha256(json.dumps(
+        {"model": "m", "config": None, "contents": "prompt"}, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def test_instalar_cache_cubre_la_lectura_por_vision_y_solo_cache_levanta_en_un_fallo(monkeypatch, tmp_path):
+    from services.extraccion.comparativas_agente import lector_vision
+
+    interno = _ClienteFalso([_respuesta('{"presupuestos": []}')])
+    produccion = lambda: interno  # noqa: E731
+    monkeypatch.setattr(lector_vision, "get_next_client", produccion)
+    contenido = [_imagen(b"pagina 1"), "prompt"]
+    cache = lb.CacheModelo(tmp_path / "cache")
+
+    with lb.instalar_cache(cache):
+        for _ in range(2):
+            assert lector_vision._llamar_gemini(contenido) == '{"presupuestos": []}'
+    with lb.instalar_cache(cache, solo_cache=True):
+        assert lector_vision._llamar_gemini([_imagen(b"pagina 1"), "prompt"]) == '{"presupuestos": []}'
+        with pytest.raises(lb.SinCacheError):
+            lector_vision.get_next_client().models.generate_content(
+                model="m", contents=[_imagen(b"pagina 2"), "prompt"], config=None)
+
+    assert len(interno.llamadas) == 1
+    assert (cache.hits, cache.misses) == (2, 2)
+    assert lector_vision.get_next_client is produccion

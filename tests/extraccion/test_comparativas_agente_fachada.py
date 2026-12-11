@@ -250,6 +250,7 @@ _JSON_AGENTE = {
         "adjudicaciones": [],  # task 1.31: rows of the sheet's adjudication block
         "precios_5": [],  # task 2.0e: 5% column prices (compre santafesino)
         "clase_documento": None,  # presupuestos sueltos T1: the fake trace has no profile class
+        "vision": None,  # presupuestos sueltos T2: the block path, no vision reading
     },
 }
 

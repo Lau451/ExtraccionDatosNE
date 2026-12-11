@@ -7,8 +7,9 @@ Usage (from the repository root):
 With file names, only those files of the folder are processed (to rerun failures).
 
 Model cache (task 2.9, measurement only): the agent's model answers (the per-document
-analysis call and every block extraction call) are kept in <ref>/cache_modelo/, or in
---cache-dir DIR. The key is a hash of the model id, the generation config and the full
+analysis call, every block extraction call and the vision call of a loose-quotation document,
+its page images keyed by mime type and sha256 of their bytes) are kept in <ref>/cache_modelo/,
+or in --cache-dir DIR. The key is a hash of the model id, the generation config and the full
 request (base prompt, block text and context), so a change to a criterion, the post-process
 or a validator re-asks only the calls whose request changed, and a post-process-only change
 replays a document with no model call. Only usable answers are kept (finish_reason STOP,
@@ -109,6 +110,8 @@ class CacheModelo:
         full request (its text carries the base prompt, the block and its context)."""
         if config is not None and hasattr(config, "model_dump"):
             config = config.model_dump(mode="json", exclude_none=True)
+        if isinstance(contents, list):   # a vision call (lector_vision): page images by their bytes
+            contents = [_parte_de_clave(parte) for parte in contents]
         datos = {"model": model, "config": config, "contents": contents}
         texto = json.dumps(datos, ensure_ascii=False, sort_keys=True, default=repr)
         return hashlib.sha256(texto.encode("utf-8")).hexdigest()
@@ -149,6 +152,15 @@ class CacheModelo:
     def contadores(self) -> tuple[int, int]:
         with self._lock:
             return self.hits, self.misses
+
+
+def _parte_de_clave(parte: Any) -> Any:
+    """An inline image Part (presupuestos sueltos T2, S6) as its mime type and the sha256 of its bytes, so the
+    key is deterministic and small; text and any other part as they are."""
+    datos = getattr(getattr(parte, "inline_data", None), "data", None)
+    if isinstance(datos, bytes):
+        return {"inline_data": {"mime_type": parte.inline_data.mime_type, "sha256": hashlib.sha256(datos).hexdigest()}}
+    return parte
 
 
 def _usable(respuesta: Any) -> Optional[str]:
@@ -213,12 +225,12 @@ class ClienteConCache:
 
 @contextlib.contextmanager
 def instalar_cache(cache: CacheModelo, solo_cache: bool = False) -> Iterator[CacheModelo]:
-    """Route the agent's model calls (analysis and blocks) through the cache while inside, by
+    """Route the agent's model calls (analysis, blocks and vision) through the cache while inside, by
     wrapping the client each module gets from get_next_client; restored on exit. With solo_cache
     no production client is even requested: a miss raises SinCacheError."""
-    from services.extraccion.comparativas_agente import analizador, extractor  # noqa: PLC0415
+    from services.extraccion.comparativas_agente import analizador, extractor, lector_vision  # noqa: PLC0415
 
-    originales = {modulo: modulo.get_next_client for modulo in (analizador, extractor)}
+    originales = {modulo: modulo.get_next_client for modulo in (analizador, extractor, lector_vision)}
     try:
         for modulo, original in originales.items():
             if solo_cache:
