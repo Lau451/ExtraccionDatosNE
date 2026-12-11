@@ -1,0 +1,59 @@
+# Comparativas stage 3a: capture the corrections made when validating (tasks 4.1, 4.2, 4.2b)
+
+When a user validates a comparativa extraction, the difference between the extracted rows shown (top 3 per
+renglón) and the confirmed rows is stored in `extraccion_correcciones`, classified without AI. Source:
+openspec/changes/comparativas-agente-formatos (tasks.md:1684-1694, design.md:347-361, §6 401-404, §7 419-423, DEC-8).
+
+## Specs
+
+- S1. Migration `supabase/migrations/0050_extraccion_correcciones.sql` (+ `.down.sql`) creates the table with the
+  design columns (design.md:348-361): `id UUID PK DEFAULT gen_random_uuid()`, `drogueria_id UUID NOT NULL REFERENCES
+  droguerias (id)`, `extraction_id UUID NOT NULL REFERENCES extraction_results (id) ON DELETE CASCADE`, `formato_id
+  UUID NULL`, `filas_agregadas JSONB NOT NULL DEFAULT '[]'`, `filas_eliminadas JSONB NOT NULL DEFAULT '[]'`,
+  `filas_modificadas JSONB NOT NULL DEFAULT '[]'` (`[{clave, campo, antes, despues}]`), `clases_error TEXT[] NOT NULL
+  DEFAULT '{}'`, `sin_cambios BOOLEAN NOT NULL`, `procesada BOOLEAN NOT NULL DEFAULT FALSE`, `validado_por UUID NOT
+  NULL`, `created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`.
+- S2. RLS (user: "Admins de su droguería, en lectura"): RLS enabled; one SELECT policy for roles superadmin and admin
+  of the same tenant (`get_rol()` + `mismo_tenant(drogueria_id)`, pattern of 0043); no INSERT/UPDATE/DELETE policy for
+  authenticated (only the backend writes with service_role); GRANT SELECT to authenticated, all to service_role;
+  PostgREST reload. Raw corrections never reach an extraction prompt (spec.md:171).
+- S3. On `POST /extracciones/{id}/validar` of a comparativa, after materializing, the backend computes the
+  difference between the extracted rows shown (`_top_3_por_renglon` of the CSV; PA-1 option B, design.md:392-396)
+  and the confirmed rows (the edited rows sent, or the same rows when none were sent) and stores one row in
+  `extraccion_correcciones`. "guardar la diferencia al validar, también sin cambios": a validation without changes is
+  stored with `sin_cambios = TRUE` and empty lists.
+- S4. Saving the correction never makes the validation fail: an error is logged (`logger.exception`) and the
+  validation result is unchanged (as the notification at service.py:1583-1599).
+- S5. Row identity: renglón + proveedor normalized with the same rules as `scripts/medir_comparativas.py`
+  (norm_renglon, norm_proveedor, precio in cents, norm_marca). The pure functions move to a services module that the
+  measurement script imports; the measurement results stay byte-identical.
+- S6. Classes (`clases_error`, computed in code without AI, task 4.2b): "precio distinto, proveedor distinto, oferta
+  faltante, oferta inventada, columna corrida, marca". Same renglón and price with another provider (user: "Sí, así
+  (Rec.)"): when the confirmed provider also quotes in the document it is `columna_corrida`; when it is a name that
+  does not appear in the document (typo, different name) it is `proveedor_distinto`. An extracted row the user
+  removed is `oferta_inventada`; a confirmed row the user added is `oferta_faltante`; same key with another price is
+  `precio_distinto`; same key and price with another brand is `marca`.
+- S7. The migration is applied to the project's Supabase database at the end (user: "Aplicala vos al terminar").
+
+## Tasks
+
+| ID | Specs | Route | Commit |
+|---|---|---|---|
+| T1 | S1, S2 | parent inline | this commit (feat T1) |
+| T2 | S5, S6, S3, S4 | worker | |
+| T3 | S7 | parent (apply after review) | |
+
+## Log
+
+- L1. User 2026-12-11, after closing presupuestos sueltos: "pushea y deimec on que podemos seguir"; chose "Etapa 3a:
+  guardar las correcciones (Rec.)".
+- L2. User decisions 2026-12-11: RLS read "Admins de su droguería, en lectura"; classes "Sí, así (Rec.)" (columna
+  corrida = the price goes to another provider of the document, proveedor distinto = the provider is renamed);
+  migration "Aplicala vos al terminar". Parent decisions: next number 0050 (0049 taken); saving is fire-and-forget
+  (S4); identity functions move from scripts to services (S5). Map: validar_extraccion service.py:1485, hook after
+  :1581; original rows = _top_3_por_renglon(_leer_filas_csv(csv_disk_path)); usuario_id -> validado_por; formato_id
+  NULL until stage 3.
+- L3. T1 2026-12-11: `supabase/migrations/0050_extraccion_correcciones.sql` (+ `.down.sql`), static test
+  tests/extraccion/test_migracion_0050_correcciones.py (RED 5 failed: files missing; GREEN 5 passed), table and
+  policy added to docs/schema/extractor_final.sql and rls_final.sql. Indexes on extraction_id and (drogueria_id,
+  created_at DESC). tests/extraccion/test_service.py + tests/pcp/test_matriz_roles.py + new test: 128 passed.

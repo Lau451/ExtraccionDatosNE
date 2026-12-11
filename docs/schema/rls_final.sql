@@ -289,6 +289,11 @@ CREATE POLICY er_ins ON extraction_results FOR INSERT WITH CHECK ((select get_ro
 CREATE POLICY er_upd ON extraction_results FOR UPDATE USING ((select get_rol()) IN ('admin','gerencia','lider_comercial','comercial','compras') AND (select mismo_tenant(drogueria_id))) WITH CHECK ((select get_rol()) IN ('admin','gerencia','lider_comercial','comercial','compras') AND (select mismo_tenant(drogueria_id)));
 CREATE POLICY er_del ON extraction_results FOR DELETE USING ((select es_superadmin()));
 
+-- extraccion_correcciones (0050): leen los admins de la misma droguería y superadmin; sin políticas de
+-- escritura para authenticated (la escribe solo el backend con service_role al validar).
+ALTER TABLE extraccion_correcciones ENABLE ROW LEVEL SECURITY;
+CREATE POLICY ecorr_sel ON extraccion_correcciones FOR SELECT USING ((select get_rol()) IN ('superadmin','admin') AND (select mismo_tenant(drogueria_id)));
+
 ALTER TABLE chunk_results ENABLE ROW LEVEL SECURITY;
 CREATE POLICY chunk_sel ON chunk_results FOR SELECT USING ((select mismo_tenant(drogueria_id)));
 CREATE POLICY chunk_ins ON chunk_results FOR INSERT WITH CHECK ((select mismo_tenant(drogueria_id)));

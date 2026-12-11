@@ -592,6 +592,26 @@ COMMENT ON COLUMN extraction_results.grupo_id IS 'NULL = extracción suelta (cas
 COMMENT ON COLUMN extraction_results.error_msg IS 'Mensaje legible (español): el error cuando status=''failed'', o las partes que no se pudieron extraer cuando status=''partial''. NULL en cualquier otro estado. Agregada en 0028 (procesamiento asíncrono); uso en partial desde 0047.';
 COMMENT ON COLUMN extraction_results.resultado_path IS 'Ruta al JSON en disco (junto al CSV) con el resultado completo: todas las ofertas y las advertencias. NULL si el tipo de documento no lo genera o la extracción es anterior a 0048. Agregada en 0048.';
 
+-- extraccion_correcciones (0050): una fila por validación de una comparativa, con la diferencia entre
+-- las filas extraídas mostradas (top 3 por renglón) y las confirmadas, clasificada sin IA. La escribe
+-- solo el backend (presupuestacion/extraccion) al validar; nunca va a un prompt de extracción.
+CREATE TABLE extraccion_correcciones (
+    id                  UUID            PRIMARY KEY DEFAULT gen_random_uuid(),
+    drogueria_id        UUID            NOT NULL REFERENCES droguerias (id),
+    extraction_id       UUID            NOT NULL REFERENCES extraction_results (id) ON DELETE CASCADE,
+    formato_id          UUID            NULL,             -- sin FK hasta la etapa 3 (formatos_documento)
+    filas_agregadas     JSONB           NOT NULL DEFAULT '[]',
+    filas_eliminadas    JSONB           NOT NULL DEFAULT '[]',
+    filas_modificadas   JSONB           NOT NULL DEFAULT '[]',   -- [{clave, campo, antes, despues}]
+    clases_error        TEXT[]          NOT NULL DEFAULT '{}',   -- precio_distinto, proveedor_distinto, oferta_faltante, oferta_inventada, columna_corrida, marca
+    sin_cambios         BOOLEAN         NOT NULL,
+    procesada           BOOLEAN         NOT NULL DEFAULT FALSE,
+    validado_por        UUID            NOT NULL,
+    created_at          TIMESTAMPTZ     NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_ecorr_extraction ON extraccion_correcciones (extraction_id);
+CREATE INDEX idx_ecorr_drogueria ON extraccion_correcciones (drogueria_id, created_at DESC);
+
 CREATE TABLE chunk_results (
     id              UUID            NOT NULL DEFAULT gen_random_uuid(),
     session_id      UUID            NOT NULL,
