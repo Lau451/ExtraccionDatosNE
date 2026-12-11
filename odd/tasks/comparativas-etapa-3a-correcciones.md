@@ -41,7 +41,7 @@ openspec/changes/comparativas-agente-formatos (tasks.md:1684-1694, design.md:347
 |---|---|---|---|
 | T1 | S1, S2 | parent inline | c99e26b |
 | T2 | S5, S6, S3, S4 | worker | c500489 |
-| T3 | S7 | parent (apply after review) | |
+| T3 | S7 | parent (apply after review) | blocked: read-only MCP, user applies (L7) |
 
 ## Log
 
@@ -76,3 +76,14 @@ openspec/changes/comparativas-agente-formatos (tasks.md:1684-1694, design.md:347
   Advisory for stage 3: columna_corrida is recorded only when the user changes a row's provider; fixing a shifted
   column by editing prices records oferta_faltante/precio_distinto (medir_comparativas would call it a shift).
   Parent added the verify's S6 boundary pins to test_correcciones_identidad.py: 40 passed.
+- L6. Native review 2026-12-11 of 84da430..ca1b410 (lenses risk/resilience/reliability, escalated item 2, lineage
+  review-937510b55871e65a): approved, authority burned. Advisories (follow-up): R3-001 `_emparejar` is quadratic and
+  runs inside POST validar after validado is committed (about 3000 top-3 rows on a large comparativa could add
+  seconds); R3-002 `precio_centavos` raises ValueError on "NaN" (moved unchanged; the hook catches it, the correction
+  row is lost); R3-003 no test of "correction insert fails + reemplazo=True still notifies"; R4-001 deploy order:
+  apply 0050 before deploying the hook, or corrections of that window are lost (logged only).
+- L7. T3 2026-12-11: blocked. The Supabase MCP connection is read-only (`transaction_read_only = on`); no Supabase
+  CLI or psql on this machine. Read-only check: 0049 is applied (processing_sessions.traza exists),
+  `extraccion_correcciones` does not exist; `list_migrations` stops at 0034, so later migrations were applied by
+  hand (SQL editor). The user applies 0050 (supabase/migrations/0050_extraccion_correcciones.sql) before the backend
+  with c500489 is deployed; the parent then checks the table and policy with a read-only query.
