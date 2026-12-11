@@ -104,3 +104,11 @@ comparative table is classified by the analysis and read from the page images. R
   Parent added its proposed pins to test_lector_vision (narrow average-shelf-life rule, CO-5 unchanged outside
   the vision path, empty/non-object answer is a problem): 25 passed. Full suite before the pins: 3433 passed,
   4 skipped.
+- L10. Native review 2026-12-11 of 020d83b (base 5a3090c, lenses risk/reliability/resilience, lineage
+  review-f1bba5ef3e50410e): approved, authority burned. 11 non-blocking advisories, follow-up work: render zoom
+  taken from the first page image (a small letterhead logo makes the page illegible; R3-001, R4-002); every page
+  rendered to PNG in memory with no size budget per chunk (R1-001, R4-001); per-chunk `except Exception` swallows
+  SinCacheError in a cache-only replay (silent partial result; R3-002, R4-005, verify A3); page render outside the
+  per-chunk try (R3-005, R4-003, verify A5); no block-path fallback when every chunk fails, real cause lost
+  (R4-004); "CORTO VENC PROMEDIO" keeps the offer (R3-003, verify A1); one malformed quotation drops its chunk
+  (R3-004, verify A2).
