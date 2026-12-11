@@ -621,18 +621,3 @@ def test_huella_cambia_con_un_encabezado_o_con_el_layout():
                                    "Descripción del producto con la marca que prefiera el oferente y otros datos"])
 def test_celda_que_no_nombra_una_columna_de_marca(celda):
     assert an._nombra_columna_de_marca(celda) is False
-
-
-def test_prompt_y_schema_piden_ubicacion_marca_descriptiva_o_vacia(gemini):
-    # S10 (Log L12): PEDIDO Nº 725 got ubicacion_marca "en_descripcion" and lost every brand.
-    gemini.return_value = _respuesta(json.dumps(PERFIL_JSON))
-    an.analizar_estructura(_paginas("texto"))
-    enviado = " ".join(gemini.call_args.args[1].split())
-
-    assert ("ubicacion_marca: a short description of where the brand is written (for example "
-            "\"in the description cell, after 'Marca'\"), or \"\" when the document has no brand; "
-            "never a bare code or token.") in enviado
-    assert "ubicacion_proveedor: where the provider name is found." in enviado
-    descripcion = an._RESPONSE_SCHEMA.properties["ubicacion_marca"].description
-    assert "short description of where the brand is written" in descripcion
-    assert "never a bare code or token" in descripcion

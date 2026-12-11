@@ -40,10 +40,14 @@ comparative table is classified by the analysis and read from the page images. R
 - S9. Vision provider name (user L12: "Pedir la razón social en el prompt de visión (Rec.)"): the provider is the
   full company name written in the quotation (razón social, e.g. "DROGUERIA PHARMA CENTER SRL"); the logo name
   only when the quotation writes no other name.
-- S10. Brand location of the analysis (user L12: "Arreglarlo y volver a medir todo (Rec.)"): `ubicacion_marca` is
-  a description of where the brand is written, or empty when the document has no brand; a bare token such as
+- S10. Brand location of the analysis (user L12: "Arreglarlo y volver a medir todo (Rec.)"; user L14: "Volver al
+  prompt de T1 y quedarse con la guarda (Rec.)"): the analysis prompt and schema stay as in T1 (5a3090c); a bare
+  token such as
   "en_descripcion" never makes the block extractor copy the product description as the brand (PEDIDO Nº 725:
   baseline "sin marca" on 160/160 rows, live run 0/160 with the description as brand).
+- S12. Measurement provider aliases (user L14: "Aceptar ambos nombres al medir"): the measurement accepts, per
+  document, an alias of a provider name: in LA 48 "Compañía Farmacéutica SRL" (the razón social the vision
+  path reads, S9) equals the expected "Droguería Ciafarma". Only the named document is affected.
 - S11. Expected of LA 48 (user L12: "El fabricante vale: corregir el esperado (Rec.)"): the Fresenius rows that
   say "sin marca" take FRESENIUS KABI and the Nueva Era rows NESTLE (11 rows), in
   `nuevas compas/esperado/Ofertas de LA 48.csv`.
@@ -56,7 +60,9 @@ comparative table is classified by the analysis and read from the page images. R
 | T2 | S3, S4, S6 | worker | this commit (feat T2) |
 | T2b | S8 | parent inline | |
 | T4 | S9, S10 | worker | 51f3b78 |
-| T5 | S11 | parent (expected file outside the repo) | |
+| T5 | S11 | parent (expected file outside the repo) | done 2026-12-11 (data file, no commit) |
+| T6 | S10 (revert of the T4 analysis prompt) | parent inline | this commit (revert T6) |
+| T7 | S12 | worker | |
 | T3 | S5 | parent (Gemini run needs user go-ahead) | |
 
 ## Log
@@ -159,3 +165,12 @@ comparative table is classified by the analysis and read from the page images. R
   is written."; a descriptive or empty value renders byte-identical. Risk: a single-word value ("MARCA") is also
   treated as a token, so its block prompt changes. RED 5 failed (vision prompt, analysis prompt/schema, 3 token
   cases); GREEN tests/extraccion_agente + tests/scripts + facade 1094 passed. `postproceso.py` untouched.
+- L14. T3 second live run 2026-12-11 (a68cda1; `Ejemplos-comparativas/linea_base/20261211-130937`, `nuevas
+  compas/linea_base/20261211-141735`): PEDIDO Nº 725 brands back to 160/160; Pharma Center now "DROGUERIA PHARMA
+  CENTER SRL" (matches). New: LA 48 22/37, Ciafarma read as its razón social "Compañía Farmacéutica SRL" (13
+  critic, prices equal); the re-asked analysis (S10a prompt text) brought regressions absent in the first run:
+  COMPARA CP 30-26 1066 -> 0 (provider "4853 - SEISEME SA"), 624.26 10 prices under the wrong provider, COTI 2204
+  109 critic (" C." appended to every provider of renglones 184-197). User answers: analysis "Volver al prompt de
+  T1 y quedarse con la guarda (Rec.)"; Ciafarma "Aceptar ambos nombres al medir". S10 rewritten, S12 added; T6
+  reverts analizador.py and its test to af44c4b (= T1, unchanged since 5a3090c), so the analysis answers of the
+  first live run come back from the cache; T7 adds the measurement alias.

@@ -769,13 +769,7 @@ _RESPONSE_SCHEMA = types.Schema(
                 required=["rol", "como_reconocerla"],
             ),
         ),
-        # S10 (odd comparativas-presupuestos-sueltos): a bare token such as "en_descripcion" made the
-        # block extractor copy the product description as the brand (PEDIDO Nº 725).
-        "ubicacion_marca": types.Schema(
-            type=types.Type.STRING,
-            description='A short description of where the brand is written, or "" when the document has no '
-                        'brand; never a bare code or token.',
-        ),
+        "ubicacion_marca": types.Schema(type=types.Type.STRING),
         "ubicacion_proveedor": types.Schema(type=types.Type.STRING),
         "proveedores": _LISTA_TEXTOS,
         "no_cotiza": _LISTA_TEXTOS,
@@ -812,9 +806,7 @@ offer with the provider in a cell), bloque_por_proveedor (one section per provid
 - patron_renglon: how an item (renglon) number looks, as a regex or a short description.
 - columnas: one entry per column role (renglon, descripcion, cantidad, precio_unitario, \
 precio_total, marca, or another role if needed), with how to recognize that column.
-- ubicacion_marca: a short description of where the brand is written (for example "in the \
-description cell, after 'Marca'"), or "" when the document has no brand; never a bare code or token.
-- ubicacion_proveedor: where the provider name is found.
+- ubicacion_marca and ubicacion_proveedor: where the brand and the provider name are found.
 - proveedores: one entry per provider column or block, in order, with each name exactly as written. \
 Use the provider's own name: when a header has a generic label ("OFERENTE Nº 3", "Proveedor 3", \
 "Oferta 3") and the name in another header row, give the name. When a provider column has no name \
