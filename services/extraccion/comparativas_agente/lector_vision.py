@@ -38,7 +38,7 @@ from .postproceso import es_oferta
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VISION_VERSION = "PROMPT_VISION_V1"
+PROMPT_VISION_VERSION = "PROMPT_VISION_V2"
 EXTENSIONES = frozenset({".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff"})
 # Pages per model call: the LA 48 spike read 8 pages in one call (9,076 input / 6,006 output tokens).
 MAX_PAGINAS_POR_LLAMADA = 12
@@ -53,8 +53,9 @@ suppliers for the same hospital tender (it is not a comparative table). Each quo
 and may span one or more pages. Read every quotation and return its offers.
 
 Rules:
-- proveedor: the company issuing the quotation (logo, letterhead or company name of the issuer), never the \
-hospital or the buyer. If the letterhead only has a logo, read the name in the logo. Never use a slogan.
+- proveedor: the full company name of the issuer as written in the quotation (its razón social, for example \
+"DROGUERIA PHARMA CENTER SRL", in the letterhead, the header or the footer), never the hospital or the buyer. \
+Use the name in the logo only when the quotation writes no other name. Never use a slogan.
 - paginas: the pages (1-based, in the order given) the quotation occupies.
 - renglon: the tender item number as the quotation numbers it ("Item 3" -> "3"). If the quotation does not \
 number its rows (for example a transposed table), deduce the renglon by comparing description and quantity \

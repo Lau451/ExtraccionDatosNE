@@ -280,3 +280,18 @@ def test_render_zoom_comes_from_the_widest_page_image_never_from_a_small_logo(tm
 
     assert fitz.Pixmap(logo).width == 400   # S8 (a): the no-image default 2.0, not 20 px
     assert fitz.Pixmap(scan).width == 600   # the scan's native width
+
+
+def test_the_prompt_asks_for_the_full_company_name_and_the_logo_only_as_a_last_resort(modelo):
+    # S9 (Log L12): Pharma Center was read from its logo ("PHARMA CENTER") instead of the razon social.
+    cliente = modelo(_respuesta(LA48), paginas=1)
+    _leer()
+    enviado = " ".join(cliente.llamadas[0]["contents"][1].split())
+
+    assert ('proveedor: the full company name of the issuer as written in the quotation (its razón social, '
+            'for example "DROGUERIA PHARMA CENTER SRL"') in enviado
+    assert "Use the name in the logo only when the quotation writes no other name." in enviado
+    assert "never the hospital or the buyer" in enviado
+    assert "Never use a slogan." in enviado
+    assert "If the letterhead only has a logo, read the name in the logo." not in enviado
+    assert lv.PROMPT_VISION_VERSION == "PROMPT_VISION_V2"

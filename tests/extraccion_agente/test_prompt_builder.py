@@ -495,3 +495,28 @@ def test_ambiguities_alone_do_not_ask_to_re_read():
     armado = pb.construir_prompt(_perfil(ambiguedades=["La marca puede estar en la descripción"]), _bloque())
 
     assert "Re-read" not in armado.texto
+
+
+# --- S10 (odd comparativas-presupuestos-sueltos, Log L12): a bare ubicacion_marca token ---------------
+
+def _linea_marca(perfil: PerfilEstructura) -> str:
+    capa = _seccion(pb.construir_prompt(perfil, _bloque()).texto, pb.TITULO_CAPA_2)
+    return next(linea for linea in capa.splitlines() if linea.startswith("Brand location:"))
+
+
+@pytest.mark.parametrize("token", ["en_descripcion", "EN_DESCRIPCION", "descripcion"])
+def test_a_bare_brand_location_token_becomes_an_explicit_instruction(token):
+    # PEDIDO Nº 725: "Brand location: en_descripcion" made the extractor copy the description as brand.
+    linea = _linea_marca(_perfil(ubicacion_marca=f" {token} "))
+
+    assert linea.startswith(f"Brand location: {token} (a code, not a description).")
+    assert "Write in marca only the brand name, never the whole product description" in linea
+    assert '"Marca DR GRAY" -> "DR GRAY"' in linea
+    assert 'write "" when no brand is written' in linea
+
+
+@pytest.mark.parametrize("ubicacion", [
+    "columna propia a la derecha del precio", "in the description cell, after 'Marca'", ""])
+def test_a_descriptive_or_empty_brand_location_renders_byte_identical(ubicacion):
+    # Cached block prompts of other documents must not change (S10).
+    assert _linea_marca(_perfil(ubicacion_marca=ubicacion)) == f"Brand location: {ubicacion}"

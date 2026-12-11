@@ -24,7 +24,8 @@ comparative table is classified by the analysis and read from the page images. R
   life ("VTO.PROMEDIO:13 MESES") is not an expiry, only on this path (user: "No, pero solo en presupuestos
   sueltos"): the offer is kept; CO-5 is unchanged for every other document. Renglón has no section prefix
   ("1-1", "3-7" today).
-- S5. Measurement: LA 48 reaches 37/37 against `nuevas compas/esperado/Ofertas de LA 48.csv` (expected
+- S5. Measurement: LA 48 reaches 35/37 (Litoral renglones 1 and 2 stay excluded by CO-9, user L12: "Dejar CO-9
+  como está") against `nuevas compas/esperado/Ofertas de LA 48.csv` (expected
   unchanged, Litoral renglón 3 stays out). The other documents of the reference (26) and control sets keep
   their results.
 - S6. The vision call goes through the measurement model cache (`scripts/linea_base_comparativas.py`
@@ -36,6 +37,16 @@ comparative table is classified by the analysis and read from the page images. R
   `bloque_sin_extraer` problem, never an exception (R3-005, R4-003); (c) a chunk holds at most
   MAX_PAGINAS_POR_LLAMADA pages and at most MAX_BYTES_POR_LLAMADA image bytes, a single page over the budget
   going alone (R1-001, R4-001). LA 48 renders unchanged (8 pages, 1240 px scans, 751 KB, one chunk).
+- S9. Vision provider name (user L12: "Pedir la razón social en el prompt de visión (Rec.)"): the provider is the
+  full company name written in the quotation (razón social, e.g. "DROGUERIA PHARMA CENTER SRL"); the logo name
+  only when the quotation writes no other name.
+- S10. Brand location of the analysis (user L12: "Arreglarlo y volver a medir todo (Rec.)"): `ubicacion_marca` is
+  a description of where the brand is written, or empty when the document has no brand; a bare token such as
+  "en_descripcion" never makes the block extractor copy the product description as the brand (PEDIDO Nº 725:
+  baseline "sin marca" on 160/160 rows, live run 0/160 with the description as brand).
+- S11. Expected of LA 48 (user L12: "El fabricante vale: corregir el esperado (Rec.)"): the Fresenius rows that
+  say "sin marca" take FRESENIUS KABI and the Nueva Era rows NESTLE (11 rows), in
+  `nuevas compas/esperado/Ofertas de LA 48.csv`.
 
 ## Tasks
 
@@ -44,6 +55,8 @@ comparative table is classified by the analysis and read from the page images. R
 | T1 | S2, S7 | worker | 5a3090c |
 | T2 | S3, S4, S6 | worker | this commit (feat T2) |
 | T2b | S8 | parent inline | |
+| T4 | S9, S10 | worker | |
+| T5 | S11 | parent (expected file outside the repo) | |
 | T3 | S5 | parent (Gemini run needs user go-ahead) | |
 
 ## Log
@@ -123,3 +136,14 @@ comparative table is classified by the analysis and read from the page images. R
   bytes and misses the cache): "Endurecer el lector primero y después medir (Rec.)". S8 added, T2b inline.
   SinCacheError (R3-002, R4-005, A3) left as is: the block extractor swallows it the same way and the cache-only
   replay detects misses through the cache counters (`cache.contadores()`), so no partial result goes unseen.
+- L12. T3 first live run 2026-12-11 (af44c4b; live `Ejemplos-comparativas/linea_base/20261211-103849`, `nuevas
+  compas/linea_base/20261211-114644`; baseline = cache-only replay of 350aacc, `20261211-103919`, `20261211-104305`):
+  LA 48 0/37 -> 31/37 (classified presupuestos_sueltos). Missing: Litoral r1/r2 12402.62 excluded "duplicada" by
+  CO-9 (postproceso.py:531-542; same product and price in two renglones); Pharma Center r7/r9/r10/r12 read as
+  "PHARMA CENTER" vs expected "DROGUERIA PHARMA CENTER SRL". Invented: those 4 plus Litoral r3 ENBRACE 11750.75
+  (model flagged r5 alternative, not r3). Brands 20/31: expected "sin marca" vs FRESENIUS KABI / NESTLE.
+  Regression: PEDIDO Nº 725 brands 160 -> 0 (re-asked analysis returned ubicacion_marca "en_descripcion",
+  prompt_builder.py:261 passes it to the block prompt). COTI 2204 13 critic: one block's provider "STARICCO MULLER C.
+  LEONARDO" (block-path model variation). Others within variation. User answers: Litoral "Dejar CO-9 como está";
+  Pharma Center "Pedir la razón social en el prompt de visión (Rec.)"; brands "El fabricante vale: corregir el
+  esperado (Rec.)"; PEDIDO 725 "Arreglarlo y volver a medir todo (Rec.)". S5 rewritten, S9-S11 added, T4/T5.

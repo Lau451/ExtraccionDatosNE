@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
@@ -231,6 +232,22 @@ def _si_no(valor: bool) -> str:
     return "yes" if valor else "no"
 
 
+# A bare identifier ("en_descripcion") instead of a description (S10, odd comparativas-presupuestos-sueltos):
+# alone it made the extractor copy the whole product description as the brand (PEDIDO Nº 725).
+_TOKEN = re.compile(r"[^\W\d][\w-]*")
+MARCA_DE_UN_TOKEN = (
+    "(a code, not a description). Write in marca only the brand name, never the whole product description: "
+    'when the brand is written inside the description, extract only the brand name ("Marca DR GRAY" -> '
+    '"DR GRAY"); write "" when no brand is written.'
+)
+
+
+def _ubicacion_marca(valor: str) -> str:
+    """A descriptive (or empty) location as written, byte-identical to before; a bare token as an instruction."""
+    token = valor.strip()
+    return f"{token} {MARCA_DE_UN_TOKEN}" if _TOKEN.fullmatch(token) else valor
+
+
 def _capa_estructura(perfil: PerfilEstructura) -> tuple[str, str]:
     """Layer 2 as (title and provider list, other fields). Over the cap only the other fields are
     cut: "p" indexes the list, and a cut list would silently give offers to the wrong provider.
@@ -258,7 +275,7 @@ def _capa_estructura(perfil: PerfilEstructura) -> tuple[str, str]:
         f"Renglon pattern: {perfil.patron_renglon}",
         "Columns:",
         *columnas,
-        f"Brand location: {perfil.ubicacion_marca}",
+        f"Brand location: {_ubicacion_marca(perfil.ubicacion_marca)}",
         f"Provider location: {perfil.ubicacion_proveedor}",
         f"Does not quote texts: {no_cotiza}",
         f"Table headers repeat on every page: {_si_no(perfil.encabezados_repetidos)}",
