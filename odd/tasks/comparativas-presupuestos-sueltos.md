@@ -57,13 +57,13 @@ comparative table is classified by the analysis and read from the page images. R
 | ID | Specs | Route | Commit |
 |---|---|---|---|
 | T1 | S2, S7 | worker | 5a3090c |
-| T2 | S3, S4, S6 | worker | this commit (feat T2) |
-| T2b | S8 | parent inline | |
+| T2 | S3, S4, S6 | worker | 020d83b |
+| T2b | S8 | parent inline | af44c4b |
 | T4 | S9, S10 | worker | 51f3b78 |
 | T5 | S11 | parent (expected file outside the repo) | done 2026-12-11 (data file, no commit) |
-| T6 | S10 (revert of the T4 analysis prompt) | parent inline | this commit (revert T6) |
+| T6 | S10 (revert of the T4 analysis prompt) | parent inline | f78a2bf |
 | T7 | S12 | worker | c2715b7 |
-| T3 | S5 | parent (Gemini run needs user go-ahead) | this commit (L16) |
+| T3 | S5 | parent (Gemini run needs user go-ahead) | 15be8a9 |
 
 ## Log
 
