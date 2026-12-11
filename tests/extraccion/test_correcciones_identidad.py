@@ -255,3 +255,19 @@ def test_las_filas_registradas_solo_llevan_las_cuatro_columnas():
     resultado = calcular_correcciones(_EXTRAIDAS, [*_EXTRAIDAS, nueva])
 
     assert resultado["filas_agregadas"] == [_fila("3", "Delta", "5", "X")]
+
+
+@pytest.mark.parametrize("extraidas, confirmadas, clases", [
+    # S6 boundaries (verify of T2): formatting and "sin marca" are not changes.
+    ([_fila("1", "A", "46.600,72")], [_fila("1", "A", "46600.72")], []),
+    ([_fila("1", "A", "10", "Sin Marca")], [_fila("1", "A", "10", "")], []),
+    # Renamed provider with another brand; another provider of the document with another brand.
+    ([_fila("1", "A", "10", "X")], [_fila("1", "Zeta", "10", "Y")], ["marca", "proveedor_distinto"]),
+    ([_fila("1", "A", "10", "X"), _fila("2", "B", "5")], [_fila("1", "B", "10", "Y"), _fila("2", "B", "5")],
+     ["columna_corrida", "marca"]),
+    # A duplicated extracted row removed; a row moved to another renglón.
+    ([_fila("1", "A", "10"), _fila("1", "A", "10")], [_fila("1", "A", "10")], ["oferta_inventada"]),
+    ([_fila("1", "A", "10")], [_fila("2", "A", "10")], ["oferta_faltante", "oferta_inventada"]),
+])
+def test_classification_boundaries(extraidas, confirmadas, clases):
+    assert calcular_correcciones(extraidas, confirmadas)["clases_error"] == clases

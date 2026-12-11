@@ -40,7 +40,7 @@ openspec/changes/comparativas-agente-formatos (tasks.md:1684-1694, design.md:347
 | ID | Specs | Route | Commit |
 |---|---|---|---|
 | T1 | S1, S2 | parent inline | c99e26b |
-| T2 | S5, S6, S3, S4 | worker | this commit (feat T2) |
+| T2 | S5, S6, S3, S4 | worker | c500489 |
 | T3 | S7 | parent (apply after review) | |
 
 ## Log
@@ -69,3 +69,10 @@ openspec/changes/comparativas-agente-formatos (tasks.md:1684-1694, design.md:347
   `repo.insertar_extraccion_correccion`. RED: collection ModuleNotFoundError, then 8 failed (AttributeError); GREEN:
   tests/extraccion + tests/scripts + test_dependencias 611 passed, 4 skipped; after the move 187 passed (new tests,
   tests/scripts, test_capas, test_dependencias). Docs: extraccion_validacion/flujo.md, base_de_datos.md.
+- L5. Verify 2026-12-11 (gentle-ai-verify, Risk items 2 and 3, scratch base 84da430 vs c500489, no network): PASS
+  S1-S6 (S7 is T3). Measurement reports byte-identical at base and HEAD (completo and top3 on
+  nuevas compas/linea_base/20261211-150320); mismo_tenant lets superadmin read every droguería, as in 0043; writes
+  ordered materializa -> validado -> correccion -> notifica, a failing calculation or insert leaves the result.
+  Advisory for stage 3: columna_corrida is recorded only when the user changes a row's provider; fixing a shifted
+  column by editing prices records oferta_faltante/precio_distinto (medir_comparativas would call it a shift).
+  Parent added the verify's S6 boundary pins to test_correcciones_identidad.py: 40 passed.
