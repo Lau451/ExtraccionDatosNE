@@ -39,8 +39,8 @@ openspec/changes/comparativas-agente-formatos (tasks.md:1684-1694, design.md:347
 
 | ID | Specs | Route | Commit |
 |---|---|---|---|
-| T1 | S1, S2 | parent inline | this commit (feat T1) |
-| T2 | S5, S6, S3, S4 | worker | |
+| T1 | S1, S2 | parent inline | c99e26b |
+| T2 | S5, S6, S3, S4 | worker | this commit (feat T2) |
 | T3 | S7 | parent (apply after review) | |
 
 ## Log
@@ -57,3 +57,15 @@ openspec/changes/comparativas-agente-formatos (tasks.md:1684-1694, design.md:347
   tests/extraccion/test_migracion_0050_correcciones.py (RED 5 failed: files missing; GREEN 5 passed), table and
   policy added to docs/schema/extractor_final.sql and rls_final.sql. Indexes on extraction_id and (drogueria_id,
   created_at DESC). tests/extraccion/test_service.py + tests/pcp/test_matriz_roles.py + new test: 128 passed.
+- L4. T2 2026-12-11 (worker, committed by the parent): identity helpers moved unchanged from
+  scripts/medir_comparativas.py to services/presupuestacion/extraccion/comparativas_identidad.py (the worker put them
+  in services/shared; the parent moved them because docs/reglas-globales.md 1.1 keeps services/shared as the JWT
+  kernel without business logic; the script imports and re-exports them, test_medir_comparativas.py untouched).
+  `calcular_correcciones` in extraccion/correcciones.py pairs one to one: same key+price+brand unchanged; same
+  key+price -> marca; same key -> precio_distinto (+ marca if the brand differs too); same renglón+price with another
+  provider -> columna_corrida if it quotes anywhere in the document CSV (all offers, not only the top 3), else
+  proveedor_distinto (+ marca if the brand differs too); leftovers oferta_inventada / oferta_faltante. Hook
+  `_guardar_correccion_comparativa` after the extraction is marked validado, comparativa only, fire-and-forget;
+  `repo.insertar_extraccion_correccion`. RED: collection ModuleNotFoundError, then 8 failed (AttributeError); GREEN:
+  tests/extraccion + tests/scripts + test_dependencias 611 passed, 4 skipped; after the move 187 passed (new tests,
+  tests/scripts, test_capas, test_dependencias). Docs: extraccion_validacion/flujo.md, base_de_datos.md.

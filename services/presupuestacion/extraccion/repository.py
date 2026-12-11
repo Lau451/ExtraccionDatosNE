@@ -198,6 +198,12 @@ def actualizar_extraction_result(
     )
 
 
+def insertar_extraccion_correccion(client: Client, fila: dict[str, Any]) -> dict[str, Any]:
+    """comparativas stage 3a S3: one row per validated comparativa (only the backend writes,
+    with service_role; migration 0050)."""
+    return client.table("extraccion_correcciones").insert(fila).execute().data[0]
+
+
 def insertar_items_proceso(client: Client, filas: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if not filas:
         return []

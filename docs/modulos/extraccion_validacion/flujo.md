@@ -102,6 +102,8 @@ sequenceDiagram
         end
     end
     S->>DB: UPDATE extraction_results (validado=TRUE)
+    S->>S: calcular_correcciones (top 3 del CSV vs filas confirmadas)
+    S->>DB: INSERT extraccion_correcciones (fire-and-forget)
     S-->>R: ResultadoValidarExtraccion (comparativa_id, reemplazo_version_anterior)
 ```
 
@@ -144,6 +146,23 @@ resolución de `proceso_comercial_id`). A partir de ahí (`_materializar_compara
     RN-EXTRACCIONVALIDACION-012) — con el bypass de `notificaciones/` documentado
     en [`arquitectura.md`](./arquitectura.md).
 14. Marca la extracción como validada (igual que Flujo 1, `service.py:291-296`).
+14b. Guarda la corrección del usuario en `extraccion_correcciones`
+    (`_guardar_correccion_comparativa`, `service.py:1486-1514`; comparativas etapa 3a,
+    `odd/tasks/comparativas-etapa-3a-correcciones.md` S3-S6): compara las filas mostradas
+    (`_top_3_por_renglon` del CSV) con las confirmadas (las filas editadas, o las mismas
+    filas si no se mandaron) con `calcular_correcciones`
+    (`services/presupuestacion/extraccion/correcciones.py`), sin IA. Identidad de una fila:
+    renglón + proveedor normalizados con las reglas de la medición
+    (`services/presupuestacion/extraccion/comparativas_identidad.py`, que importa
+    `scripts/medir_comparativas.py`); precios en centavos, marcas normalizadas. Clases:
+    `precio_distinto` (misma clave, otro precio), `marca` (misma clave y precio, otra
+    marca), `oferta_inventada` (fila extraída que el usuario sacó), `oferta_faltante` (fila
+    que agregó), y mismo renglón y precio con otro proveedor: `columna_corrida` si ese
+    proveedor cotiza en el documento (cualquier oferta del CSV, no solo el top 3),
+    `proveedor_distinto` si no. Una validación sin cambios también se guarda, con
+    `sin_cambios = TRUE` y listas vacías. Es fire-and-forget: cualquier error (CSV ilegible,
+    INSERT fallido) se loguea con `logger.exception` y la validación no cambia
+    (`service.py:1615-1629`). Licitación/cotización no guardan nada.
 15. Retorna `ResultadoValidarExtraccion` con `comparativa_id`, `filas_creadas` =
     cantidad de `ofertas_items` insertadas, `reemplazo_version_anterior`
     (`service.py:298-305`).

@@ -22,6 +22,7 @@ from services.presupuestacion.core.exceptions import (
 )
 from services.presupuestacion.core.texto import normalizar_descripcion
 from services.presupuestacion.extraccion import repository as repo
+from services.presupuestacion.extraccion.correcciones import calcular_correcciones
 from services.presupuestacion.extraccion.models import (
     ESTADOS_VALIDABLES,
     MAX_FILAS_EDITABLES,
@@ -1482,6 +1483,37 @@ def _materializar_comparativa(
     return comparativa["id"], len(ofertas_creadas), reemplazo
 
 
+def _guardar_correccion_comparativa(
+    client: Client,
+    *,
+    extraction: dict[str, Any],
+    usuario_id: str,
+    filas_override: list[dict[str, str]] | None,
+) -> None:
+    """comparativas stage 3a S3: the difference between the rows shown (top 3 per renglón of
+    the CSV, PA-1 option B) and the confirmed ones (the edited rows, or the same rows when
+    none were sent) goes to `extraccion_correcciones`, also without changes. The providers
+    of every CSV offer are the document's (columna_corrida vs proveedor_distinto)."""
+    filas_csv = _leer_filas_csv(extraction["csv_disk_path"])
+    mostradas = _top_3_por_renglon(filas_csv)
+    confirmadas = filas_override if filas_override is not None else mostradas
+    diferencia = calcular_correcciones(
+        mostradas,
+        confirmadas,
+        proveedores_documento=[f.get("proveedor") for f in filas_csv],
+    )
+    repo.insertar_extraccion_correccion(
+        client,
+        {
+            "drogueria_id": extraction["drogueria_id"],
+            "extraction_id": extraction["id"],
+            "formato_id": None,  # until the formats of stage 3 exist
+            **diferencia,
+            "validado_por": usuario_id,
+        },
+    )
+
+
 def validar_extraccion(
     client: Client,
     *,
@@ -1579,6 +1611,22 @@ def validar_extraccion(
         extraction_id=extraction_id,
         campos={"validado": True, "validado_por": usuario_id, "validado_at": ahora},
     )
+
+    # Fire-and-forget (S4 of comparativas stage 3a): the correction is learning material, the
+    # validation is already confirmed in the DB and nothing here may revert or block it.
+    if document_type == "comparativa":
+        try:
+            _guardar_correccion_comparativa(
+                client,
+                extraction=extraction,
+                usuario_id=usuario_id,
+                filas_override=filas_override,
+            )
+        except Exception:  # noqa: BLE001 — deliberado, ver comentario de arriba
+            logger.exception(
+                "No se pudo guardar la corrección de la comparativa (extraction_id=%s)",
+                extraction_id,
+            )
 
     # Fire-and-forget (D6): un aviso no es una aprobación. Nada de lo que pase acá
     # puede revertir ni bloquear una validación que YA está confirmada en la DB.

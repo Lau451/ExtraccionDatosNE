@@ -106,6 +106,30 @@ principal (`service.py:45,260-262`) — una para resolver/validar el
   fila creada en `service.py:227-231` para setear `posicion_precio` y
   `adjudicacion_estimada`.
 
+## `extraccion_correcciones` (escrito por este módulo, tipo comparativa)
+
+Migración `supabase/migrations/0050_extraccion_correcciones.sql` (comparativas etapa 3a,
+`odd/tasks/comparativas-etapa-3a-correcciones.md`). Una fila por comparativa validada: la
+diferencia entre las filas mostradas (top 3 por renglón del CSV) y las confirmadas.
+
+| Columna | Origen/uso en este módulo |
+|---|---|
+| `drogueria_id`, `extraction_id` | De la extracción validada. |
+| `formato_id` | Siempre `NULL` (hasta que existan los formatos de la etapa 3). |
+| `filas_agregadas`, `filas_eliminadas` | Filas `{renglon, proveedor, precio, marca}` (texto sin espacios de borde) que el usuario agregó o sacó. |
+| `filas_modificadas` | `[{clave, campo, antes, despues}]`: `clave` = `{renglon, proveedor}` normalizados de la fila extraída; `campo` = `precio`, `marca` o `proveedor`. |
+| `clases_error` | Conjunto ordenado de `precio_distinto`, `proveedor_distinto`, `oferta_faltante`, `oferta_inventada`, `columna_corrida`, `marca` (reglas en [`flujo.md`](./flujo.md), Flujo 2 paso 14b). |
+| `sin_cambios` | `TRUE` cuando las tres listas están vacías. |
+| `validado_por` | El `usuario_id` que validó. |
+| `procesada`, `created_at`, `id` | Defaults de la tabla; este módulo no los escribe. |
+
+**Operaciones**: `INSERT` — `insertar_extraccion_correccion` (`repository.py:201-204`), con
+el cliente service_role del endpoint, llamado desde `_guardar_correccion_comparativa`
+(`service.py:1486-1514`) después de marcar la extracción como validada. Fire-and-forget: un
+error se loguea y la validación no cambia. RLS: solo lectura para superadmin y admin de la
+misma droguería; ninguna policy de escritura para `authenticated`. Las correcciones crudas
+nunca van a un prompt de extracción.
+
 ## `usuarios` (no es dueño — solo lector)
 
 Dueño real: módulo `usuarios/`.

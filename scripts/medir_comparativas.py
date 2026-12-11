@@ -70,11 +70,19 @@ import json
 import os
 import re
 import sys
-import unicodedata
 from collections import defaultdict
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Optional
+
+# The identity rules (renglón, proveedor, marca, price in cents) live in services: validation
+# compares the confirmed rows with the same rules (comparativas stage 3a S5).
+from services.presupuestacion.extraccion.comparativas_identidad import (  # noqa: F401 (re-exported)
+    FORMAS_SOCIETARIAS,
+    norm_marca,
+    norm_proveedor,
+    norm_renglon,
+    precio_centavos,
+)
 
 ENV_VAR = "COMPARATIVAS_REFERENCIA_DIR"
 VARIANTES = ("completo", "top3")
@@ -88,7 +96,6 @@ ALIAS_PROVEEDORES = "alias_proveedores.json"
 # without it is byte-identical, and a document measured with aliases says so in its report.
 VERSION_MEDICION = 3  # 3: brand contained as whole words is correct (task 1.33e)
 TAMANOS = (("corto", "<=200", 200), ("medio", "<=1000", 1000), ("largo", ">1000", None))
-FORMAS_SOCIETARIAS = {"sa", "srl", "sas", "saic", "saci", "sacif", "sh", "ltda"}
 METRICAS = [
     "renglones_esperados", "renglones_recuperados", "ofertas_esperadas", "ofertas_correctas",
     "marcas_correctas", "ofertas_faltantes", "ofertas_inventadas", "ofertas_precio_distinto",
@@ -97,32 +104,8 @@ METRICAS = [
 
 
 # ---------------------------------------------------------------------------
-# Normalization
+# Normalization (norm_renglon, norm_proveedor, norm_marca, precio_centavos: imported above)
 # ---------------------------------------------------------------------------
-
-def _sin_acentos(texto: str) -> str:
-    return "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))
-
-
-def norm_renglon(valor: str) -> str:
-    valor = valor.strip()
-    if re.fullmatch(r"\d+([.,]0+)?", valor):
-        return str(int(re.split(r"[.,]", valor)[0]))
-    return valor.upper()
-
-
-def norm_proveedor(valor: str) -> str:
-    texto = _sin_acentos(valor.casefold()).replace(".", "")
-    palabras = re.sub(r"[^\w]+", " ", texto).split()
-    while len(palabras) > 1 and palabras[-1] in FORMAS_SOCIETARIAS:
-        palabras.pop()
-    return " ".join(palabras)
-
-
-def norm_marca(valor: str) -> str:
-    texto = " ".join(_sin_acentos(valor.casefold()).split())
-    return "" if texto == "sin marca" else texto
-
 
 def _palabras(marca: str) -> list[str]:
     return re.sub(r"[^\w]+", " ", marca).split()
@@ -138,22 +121,6 @@ def marca_correcta(esperada: str, salida: str) -> bool:
         return False
     n = len(buscadas)
     return any(palabras[i:i + n] == buscadas for i in range(len(palabras) - n + 1))
-
-
-def precio_centavos(valor: str) -> Optional[int]:
-    """Price in cents, half-up. Accepts decimal comma or point and thousands separators."""
-    texto = re.sub(r"[$€\s]|USD|ARS", "", valor.strip())
-    if "," in texto and "." in texto:
-        decimal = "," if texto.rfind(",") > texto.rfind(".") else "."
-        texto = texto.replace("." if decimal == "," else ",", "").replace(",", ".")
-    elif texto.count(",") == 1:
-        texto = texto.replace(",", ".")
-    elif texto.count(",") > 1 or texto.count(".") > 1:
-        texto = texto.replace(",", "").replace(".", "")
-    try:
-        return int((Decimal(texto) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-    except InvalidOperation:
-        return None
 
 
 def _fmt_precio(centavos: int) -> str:
