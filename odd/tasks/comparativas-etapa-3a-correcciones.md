@@ -41,7 +41,7 @@ openspec/changes/comparativas-agente-formatos (tasks.md:1684-1694, design.md:347
 |---|---|---|---|
 | T1 | S1, S2 | parent inline | c99e26b |
 | T2 | S5, S6, S3, S4 | worker | c500489 |
-| T3 | S7 | parent (apply after review) | blocked: read-only MCP, user applies (L7) |
+| T3 | S7 | parent (apply after review) | applied by the user, checked (L8) |
 
 ## Log
 
@@ -87,3 +87,9 @@ openspec/changes/comparativas-agente-formatos (tasks.md:1684-1694, design.md:347
   `extraccion_correcciones` does not exist; `list_migrations` stops at 0034, so later migrations were applied by
   hand (SQL editor). The user applies 0050 (supabase/migrations/0050_extraccion_correcciones.sql) before the backend
   with c500489 is deployed; the parent then checks the table and policy with a read-only query.
+- L8. T3 2026-12-11: user "ya hice la migracion" (applied 0050 by hand). Read-only check on the project database:
+  table present, RLS on, one policy ecorr_sel (SELECT, get_rol() in superadmin/admin AND mismo_tenant), the 12
+  design columns with their defaults and nullability, indexes pkey/idx_ecorr_extraction/idx_ecorr_drogueria.
+  Table privileges: anon and authenticated also hold INSERT/UPDATE/DELETE from Supabase's default privileges on
+  public, the same as progress_archivos and extraction_results; with RLS on and no write policy those writes are
+  denied, so RLS is the only guard, as for the existing tables. T3 closed.
