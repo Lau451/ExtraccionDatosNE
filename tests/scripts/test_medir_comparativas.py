@@ -505,3 +505,74 @@ def test_esperado_con_proveedor_numerado_sigue_distinguiendo_columnas(ref, salid
     _, total = _medir(capsys, salida)
 
     assert total == ["TOTAL", "1/1", "0/2", "0.0%", "0/0", "-", "0", "0", "2", "2", "2"]
+
+
+# ---------------------------------------------------------------------------
+# Provider aliases per document (presupuestos sueltos S12)
+# ---------------------------------------------------------------------------
+
+def _alias(ref_dir: Path, datos) -> None:
+    texto = datos if isinstance(datos, str) else json.dumps(datos, ensure_ascii=False)
+    (ref_dir / "alias_proveedores.json").write_text(texto, encoding="utf-8")
+
+
+def _ciafarma(ref_dir: Path, salida_dir: Path) -> None:
+    _esperado(ref_dir, "LA 48", ["1;Droguería Ciafarma;X;10.00", "2;Droguería Ciafarma;X;5.00",
+                                 "2;Labelec;X;6.00"])
+    _escribir(salida_dir / "LA 48.csv", [CABECERA, "1;Compañía Farmacéutica SRL;X;10.00",
+                                         "2;COMPANIA FARMACEUTICA S.R.L.;X;5.00", "2;Labelec;X;6.00"])
+    _esperado(ref_dir, "otro", ["1;Droguería Ciafarma;X;10.00"])
+    _escribir(salida_dir / "otro.csv", [CABECERA, "1;Compañía Farmacéutica SRL;X;10.00"])
+
+
+def test_alias_de_proveedor_solo_vale_en_su_documento(ref, salida, capsys):
+    _ciafarma(ref, salida)
+    _alias(ref, {"LA 48": {"Compañía Farmacéutica SRL": "Droguería Ciafarma"}})
+
+    out, total = _medir(capsys, salida)
+
+    docs = {d["documento"]: d for d in _reporte(salida)["documentos"]}
+    la48, otro = docs["LA 48"], docs["otro"]
+    # the alias matches the output name normalized (case, accents, legal form) and only in LA 48
+    assert (la48["ofertas_correctas"], la48["ofertas_inventadas"], la48["ofertas_faltantes"]) == (3, 0, 0)
+    assert la48["alias_proveedores"] == {"Compañía Farmacéutica SRL": "Droguería Ciafarma"}
+    assert (otro["ofertas_correctas"], otro["ofertas_inventadas"], otro["ofertas_faltantes"]) == (0, 1, 1)
+    assert "alias_proveedores" not in otro
+    assert total[2] == "3/4"
+    assert _reporte(salida)["version_medicion"] == 3
+
+
+def test_sin_archivo_de_alias_el_reporte_no_cambia(ref, salida, tmp_path, capsys):
+    """Without alias_proveedores.json, and with one that names another document, every result of
+    the measured documents is byte-identical."""
+    _ciafarma(ref, salida)
+    out_sin, _ = _medir(capsys, salida)
+    sin = (salida / "medicion.json").read_bytes()
+    reporte = json.loads(sin)
+    assert all("alias_proveedores" not in d for d in reporte["documentos"])
+    assert reporte["total"]["ofertas_correctas"] == 1
+
+    _alias(ref, {"no existe": {"Compañía Farmacéutica SRL": "Droguería Ciafarma"}})
+    out_otro, _ = _medir(capsys, salida)
+
+    assert (salida / "medicion.json").read_bytes() == sin
+    assert out_otro == out_sin
+
+
+@pytest.mark.parametrize("contenido", [
+    "{no es json",
+    '["LA 48"]',
+    '{"LA 48": ["Compañía Farmacéutica SRL"]}',
+    '{"LA 48": {"Compañía Farmacéutica SRL": 3}}',
+])
+def test_alias_mal_formado_corta_con_mensaje(ref, salida, capsys, contenido):
+    _ciafarma(ref, salida)
+    _alias(ref, contenido)
+
+    with pytest.raises(SystemExit) as exc:
+        mc.main([str(salida)])
+
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "alias_proveedores.json" in err
+    assert not (salida / "medicion.json").exists()

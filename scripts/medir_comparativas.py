@@ -42,6 +42,20 @@ pipeline failed on it) or whose output cannot be read is listed and counts in TO
 as fully missing; an output without expected result, or whose expected result
 cannot be read, is listed and left out of TOTAL. After TOTAL come the totals by
 document size (expected offers: corto <= 200, medio <= 1000, largo above).
+
+Provider aliases (optional, presupuestos sueltos S12): <ref>/alias_proveedores.json maps,
+per document (the stem of its expected file in esperado/), an output provider name to the
+expected one, when the document writes the provider under two names (LA 48: the razón
+social of the quotation vs the name in the expected file):
+
+    {"Ofertas de LA 48": {"Compañía Farmacéutica SRL": "Droguería Ciafarma"}}
+
+An output offer whose provider equals the alias name (normalized as above) is measured as
+the expected name, only in that document; the offer keeps its output spelling in the
+report, and the document gets "alias_proveedores" with the aliases applied. Without the
+file, or for a document the file does not name, nothing changes. A malformed file stops
+the script with exit code 2 before anything is measured.
+
 The JSON report (default SALIDA_DIR/medicion.json) carries version_medicion, the
 metrics and the offending offers of each document; measurements of different
 versions are not comparable. Exit code is 0 whatever the metrics are.
@@ -68,7 +82,10 @@ VARIANTES = ("completo", "top3")
 # out, never an output to measure.
 NO_MEDIDOS = ("excluidas",)
 REPORTE = "medicion.json"
+ALIAS_PROVEEDORES = "alias_proveedores.json"
 # Bump when a rule of the measurement changes; reports of different versions are not comparable.
+# Not bumped for alias_proveedores.json (S12): it is reference data like esperado/, every result
+# without it is byte-identical, and a document measured with aliases says so in its report.
 VERSION_MEDICION = 3  # 3: brand contained as whole words is correct (task 1.33e)
 TAMANOS = (("corto", "<=200", 200), ("medio", "<=1000", 1000), ("largo", ">1000", None))
 FORMAS_SOCIETARIAS = {"sa", "srl", "sas", "saic", "saci", "sacif", "sh", "ltda"}
@@ -183,6 +200,41 @@ def leer_ofertas(path: Path) -> tuple[list[dict], int]:
 
 def _publica(oferta: dict) -> dict:
     return {k: v for k, v in oferta.items() if not k.startswith("_")}
+
+
+class AliasProveedoresError(ValueError):
+    """alias_proveedores.json is not valid JSON or not {"<document>": {"<output>": "<expected>"}}."""
+
+
+def cargar_alias_proveedores(ref_dir: Path) -> dict[str, dict[str, str]]:
+    """The provider aliases of each document, {} when ref_dir has no alias_proveedores.json.
+
+    Raises:
+        AliasProveedoresError: the file exists but is malformed.
+    """
+    path = ref_dir / ALIAS_PROVEEDORES
+    if not path.is_file():
+        return {}
+    try:
+        datos = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise AliasProveedoresError(f"{path} no es JSON válido: {exc}") from exc
+    valido = isinstance(datos, dict) and all(
+        isinstance(alias, dict) and all(isinstance(v, str) for v in alias.values())
+        for alias in datos.values()
+    )
+    if not valido:
+        raise AliasProveedoresError(
+            f'{path} debe ser un objeto {{"<documento>": {{"<proveedor de salida>": "<proveedor esperado>"}}}}.'
+        )
+    return datos
+
+
+def _con_alias(salidas: list[dict], alias: dict[str, str]) -> list[dict]:
+    """Output offers whose normalized provider is an alias, re-keyed to the expected provider."""
+    destino = {norm_proveedor(origen): norm_proveedor(esperado) for origen, esperado in alias.items()}
+    return [{**s, "_clave": (s["_clave"][0], destino[s["_clave"][1]])}
+            if s["_clave"][1] in destino else s for s in salidas]
 
 
 # ---------------------------------------------------------------------------
@@ -354,7 +406,11 @@ def _tamano(ofertas_esperadas: int) -> str:
     raise AssertionError("TAMANOS must end with an open bucket")
 
 
-def medir(salida_dir: Path, ref_dir: Path, variante: str = "completo") -> dict:
+def medir(salida_dir: Path, ref_dir: Path, variante: str = "completo",
+          alias_proveedores: Optional[dict[str, dict[str, str]]] = None) -> dict:
+    """alias_proveedores: as cargar_alias_proveedores returns it; None reads it from ref_dir."""
+    if alias_proveedores is None:
+        alias_proveedores = cargar_alias_proveedores(ref_dir)
     pares, sin_salida, sin_esperado = emparejar(salida_dir, ref_dir / "esperado", variante)
     documentos = []
     total = dict.fromkeys(METRICAS, 0)
@@ -383,6 +439,10 @@ def medir(salida_dir: Path, ref_dir: Path, variante: str = "completo") -> dict:
                                "ofertas_esperadas": faltante["ofertas_esperadas"]})
             sumar(faltante)
             continue
+        alias = alias_proveedores.get(stem)
+        if alias is not None:
+            salidas = _con_alias(salidas, alias)
+            doc["alias_proveedores"] = alias
         resultado = comparar(esperadas, salidas)
         documentos.append({**doc, "estado": "ok", "filas_ignoradas": ignoradas, **resultado})
         sumar(resultado)
@@ -459,7 +519,13 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"La carpeta de salida no existe: {args.salida_dir}", file=sys.stderr)
         raise SystemExit(2)
 
-    reporte = medir(args.salida_dir, ref_dir, args.variante)
+    try:
+        alias_proveedores = cargar_alias_proveedores(ref_dir)
+    except AliasProveedoresError as exc:
+        print(f"No se puede leer {ALIAS_PROVEEDORES}: {exc}", file=sys.stderr)
+        raise SystemExit(2)
+
+    reporte = medir(args.salida_dir, ref_dir, args.variante, alias_proveedores)
     destino = args.reporte or args.salida_dir / REPORTE
     destino.parent.mkdir(parents=True, exist_ok=True)
     destino.write_text(json.dumps(reporte, ensure_ascii=False, indent=2), encoding="utf-8")
