@@ -224,6 +224,34 @@ def test_a_vision_reading_without_included_offers_fails_as_the_block_path(pasos)
         agente.ejecutar(RUTA)
 
 
+def test_a_failed_vision_reading_names_the_reader_problems_in_the_error(pasos):
+    # odd comparativas-presupuestos-sueltos T8 (S13): the cause is not lost when every chunk fails.
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=SUELTOS, huella="abc123", senales=ANALISIS.senales)
+    cuota = Problema(tipo="bloque_sin_extraer", severidad="error", bloque=0,
+                     detalle="No se pudo extraer (páginas 1 a 12): Gemini quota exceeded")
+    truncada = Problema(tipo="bloque_sin_extraer", severidad="error", bloque=1,
+                        detalle="No se pudo extraer (páginas 13 a 14): Respuesta truncada")
+    with patch.object(orq, "leer_presupuestos", return_value=_lectura_vision([], [cuota, truncada])), \
+         pytest.raises(json.JSONDecodeError) as error:
+        agente.ejecutar(RUTA)
+
+    assert error.value.msg == (
+        "No offer with a valid price in the document. Vision reading problems: "
+        "No se pudo extraer (páginas 1 a 12): Gemini quota exceeded | "
+        "No se pudo extraer (páginas 13 a 14): Respuesta truncada")
+
+
+def test_a_vision_reading_without_problems_keeps_the_plain_error(pasos):
+    # Offers read but all excluded by the post-process: nothing to add to the error.
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=SUELTOS, huella="abc123", senales=ANALISIS.senales)
+    excluida = _o(proveedor="Litoral", alt=True)
+    with patch.object(orq, "leer_presupuestos", return_value=_lectura_vision([excluida])), \
+         pytest.raises(json.JSONDecodeError) as error:
+        agente.ejecutar(RUTA)
+
+    assert error.value.msg == "No offer with a valid price in the document"
+
+
 def test_the_vision_reading_survives_the_json_and_an_older_trace_has_none():
     traza = Traza(prompt_base=PROMPT_VISION_VERSION, criterios=CRITERIOS_OFERTA_VERSION,
                   vision=LecturaVision(paginas=12, tramos=[(1, 10), (11, 12)]))

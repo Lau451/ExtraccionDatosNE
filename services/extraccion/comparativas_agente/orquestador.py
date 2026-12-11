@@ -22,7 +22,8 @@ what was used. No format memory (3.x) yet, and the trace is returned, not persis
   the rounds and warnings, escala included) go to Traza.problemas only: task 2.3 changes neither
   the advertencias nor the status.
 - No included offer left fails as the previous flow does (json.JSONDecodeError "No offer with a
-  valid price in the document"): the extraction ends in failed (design 3.8).
+  valid price in the document"): the extraction ends in failed (design 3.8). On the vision path the
+  message also names the reader problems, the only trace of the cause there.
 - The analyzer's errors (AnalisisEstructuraError, Gemini errors) propagate: there is no profile
   to cut or extract with.
 - Pages whose prices the parser lost (Fragmento.precios_perdidos, task 1.33a) go to the trace
@@ -193,7 +194,12 @@ def _ejecutar_vision(
     logger.info("Agente (visión): %d páginas en %d tramos, %d ofertas (%d incluidas), %d problemas",
                 lectura.traza.paginas, len(lectura.traza.tramos), len(ofertas), incluidas, len(lectura.problemas))
     if not incluidas:
-        raise json.JSONDecodeError("No offer with a valid price in the document", "", 0)
+        # A vision document has no block path to fall back to: the reader problems (quota, truncation,
+        # render) are the cause, so the failed extraction names them (odd presupuestos sueltos T8, S13).
+        mensaje = "No offer with a valid price in the document"
+        if lectura.problemas:
+            mensaje += ". Vision reading problems: " + " | ".join(p.detalle for p in lectura.problemas)
+        raise json.JSONDecodeError(mensaje, "", 0)
     return ResultadoAgente(
         ofertas=ofertas,
         advertencias=[p.detalle for p in lectura.problemas],

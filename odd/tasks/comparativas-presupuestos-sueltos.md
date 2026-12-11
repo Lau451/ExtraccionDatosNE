@@ -48,6 +48,10 @@ comparative table is classified by the analysis and read from the page images. R
 - S12. Measurement provider aliases (user L14: "Aceptar ambos nombres al medir"): the measurement accepts, per
   document, an alias of a provider name: in LA 48 "Compañía Farmacéutica SRL" (the razón social the vision
   path reads, S9) equals the expected "Droguería Ciafarma". Only the named document is affected.
+- S13. A failed vision reading says why (user 2026-12-11, "si encaralo" on the review advisory R4-004): when a
+  `presupuestos_sueltos` document ends with no included offer, the error keeps the message "No offer with a valid
+  price in the document" and adds the reader problems (". Vision reading problems: <detalle> | <detalle>"); with
+  no reader problem the message is unchanged. No fallback to the block path (LA 48 read 0/37 there).
 - S11. Expected of LA 48 (user L12: "El fabricante vale: corregir el esperado (Rec.)"): the Fresenius rows that
   say "sin marca" take FRESENIUS KABI and the Nueva Era rows NESTLE (11 rows), in
   `nuevas compas/esperado/Ofertas de LA 48.csv`.
@@ -64,6 +68,7 @@ comparative table is classified by the analysis and read from the page images. R
 | T6 | S10 (revert of the T4 analysis prompt) | parent inline | f78a2bf |
 | T7 | S12 | worker | c2715b7 |
 | T3 | S5 | parent (Gemini run needs user go-ahead) | 15be8a9 |
+| T8 | S13 | parent inline | this commit (fix T8) |
 
 ## Log
 
@@ -195,3 +200,7 @@ comparative table is classified by the analysis and read from the page images. R
   These deltas are the same as the first live run's re-asked analysis (L12), i.e. model run-to-run variation
   of the re-asked analysis and block calls, not the vision path. C1644 and Precios_minimos (no baseline cache)
   100%. T3 closed.
+- L17. T8 2026-12-11 (parent inline, after the push of a94f73f): user "si encaralo" on fixing review advisory R4-004
+  before enabling the agent in production. `orquestador._ejecutar_vision` appends the reader problems to the "No
+  offer with a valid price in the document" error. RED: the new test got the plain message; GREEN:
+  tests/extraccion_agente + tests/scripts + facade + csv_completo 1108 passed. The block path is unchanged.
