@@ -195,6 +195,34 @@ def test_a_long_document_is_read_in_consecutive_page_chunks(modelo, monkeypatch)
     assert [o.proveedor for o in lectura.ofertas] == ["Labelec ingeniería"] * 2 + ["FRESENIUS KABI"] * 2
 
 
+@pytest.mark.parametrize("presupuesto, tramos", [
+    (8, [(1, 2), (3, 3)]),        # S8 (c): two 4-byte pages fill the budget
+    (3, [(1, 1), (2, 2), (3, 3)]),  # a page over the budget goes alone
+])
+def test_a_chunk_stays_within_the_image_byte_budget(modelo, monkeypatch, presupuesto, tramos):
+    monkeypatch.setattr(lv, "MAX_BYTES_POR_LLAMADA", presupuesto)
+    cliente = modelo(_respuesta({"presupuestos": []}), paginas=3)
+
+    lectura = _leer()
+
+    assert lectura.traza.tramos == tramos
+    assert [len(ll["contents"]) - 1 for ll in cliente.llamadas] == [h - d + 1 for d, h in tramos]
+
+
+def test_a_document_that_cannot_be_rendered_is_an_unextracted_problem_never_a_crash(modelo, monkeypatch):
+    cliente = modelo(_respuesta(LA48))
+
+    def roto(ruta):
+        raise RuntimeError("cannot authenticate document")
+    monkeypatch.setattr(lv, "paginas_png", roto)
+
+    lectura = _leer()
+
+    assert [(p.tipo, p.severidad) for p in lectura.problemas] == [("bloque_sin_extraer", "error")]
+    assert "cannot authenticate document" in lectura.problemas[0].detalle
+    assert lectura.ofertas == [] and cliente.llamadas == []
+
+
 @pytest.mark.parametrize("respuesta, motivo", [
     (_respuesta(LA48, finish_reason=types.FinishReason.MAX_TOKENS), "truncada"),
     (_respuesta('{"presupuestos": [{"proveedor": "X", "ofer'), "JSON"),
@@ -229,3 +257,26 @@ def test_render_gives_one_png_per_pdf_page_and_one_for_an_image(tmp_path):
 
     assert len(paginas) == 2 and all(p.startswith(b"\x89PNG") for p in paginas + [unica])
     assert fitz.Pixmap(unica).width == 40
+
+
+def _imagen(fitz, ancho, alto):
+    pixmap = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, ancho, alto), False)
+    pixmap.clear_with(255)
+    return pixmap
+
+
+def test_render_zoom_comes_from_the_widest_page_image_never_from_a_small_logo(tmp_path):
+    fitz = pytest.importorskip("fitz")
+    pdf = fitz.open()
+    solo_logo = pdf.new_page(width=200, height=300)
+    solo_logo.insert_image(fitz.Rect(10, 10, 30, 20), pixmap=_imagen(fitz, 20, 10))
+    escaneada = pdf.new_page(width=200, height=300)
+    escaneada.insert_image(fitz.Rect(10, 10, 30, 20), pixmap=_imagen(fitz, 20, 10))   # logo first
+    escaneada.insert_image(fitz.Rect(0, 0, 200, 300), pixmap=_imagen(fitz, 600, 900))
+    pdf.save(tmp_path / "doc.pdf")
+    pdf.close()
+
+    logo, scan = lv.paginas_png(tmp_path / "doc.pdf")
+
+    assert fitz.Pixmap(logo).width == 400   # S8 (a): the no-image default 2.0, not 20 px
+    assert fitz.Pixmap(scan).width == 600   # the scan's native width

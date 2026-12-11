@@ -2,17 +2,17 @@
 
 A document the analysis classifies presupuestos_sueltos (a PDF or an image) is read from its page images:
 each page is rendered to PNG (PyMuPDF at the scan's native width, at most MAX_LADO_PX per side) and the
-pages go with PROMPT to the model in one call, or in consecutive chunks of MAX_PAGINAS_POR_LLAMADA pages
-(a quotation cut by a chunk boundary, or a transposed one whose renglones are deduced from the others, may
+pages go with PROMPT to the model in one call, or in consecutive chunks of at most MAX_PAGINAS_POR_LLAMADA
+pages and MAX_BYTES_POR_LLAMADA image bytes (a quotation cut by a chunk boundary, or a transposed one whose renglones are deduced from the others, may
 then read worse; LecturaVision.tramos records the chunks). The answer, per quotation (provider, pages,
 rows), becomes the agent's OfertaExtraida, so the orchestrator's post-process applies to them as to any
 offer (S4): alternativa -> alt (CO-2), the row text -> nota (the offer's own text, read by CO-5/CO-6), a
 "no cotiza" row or price 0 is dropped as the block extractor drops it (CO-1). The renglón keeps the item
 number only ("Item 3" -> "3") and never gets a section prefix.
 
-A failed call (API error after retries), a truncated answer (MAX_TOKENS or invalid JSON) or one without
-the shape of RESPONSE_SCHEMA is a bloque_sin_extraer problem of that chunk (bloque = chunk index), never
-an exception. The client comes from this module's get_next_client, so the measurement cache
+A document that cannot be rendered, a failed call (API error after retries), a truncated answer (MAX_TOKENS
+or invalid JSON) or one without the shape of RESPONSE_SCHEMA is a bloque_sin_extraer problem (of the
+chunk, bloque = chunk index; of bloque 0 for the render), never an exception. The client comes from this module's get_next_client, so the measurement cache
 (scripts/linea_base_comparativas.instalar_cache) covers the call (S6).
 """
 
@@ -42,7 +42,10 @@ PROMPT_VISION_VERSION = "PROMPT_VISION_V1"
 EXTENSIONES = frozenset({".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff"})
 # Pages per model call: the LA 48 spike read 8 pages in one call (9,076 input / 6,006 output tokens).
 MAX_PAGINAS_POR_LLAMADA = 12
+# Image bytes per model call, under the 20 MB inline request limit of the Gemini API (LA 48: 751 KB).
+MAX_BYTES_POR_LLAMADA = 15_000_000
 MAX_LADO_PX = 3000
+_ZOOM_SIN_IMAGEN = 2.0
 _MAX_SALIDA = 65_536
 
 PROMPT = """These images are the pages of a scanned document that gathers loose quotations from different \
@@ -93,7 +96,10 @@ class LecturaPresupuestos:
 
 
 def paginas_png(ruta: Path) -> list[bytes]:
-    """One PNG per page of a PDF or image (a TIFF may have several), at the scan's native width."""
+    """One PNG per page of a PDF or image (a TIFF may have several), at the scan's native width.
+
+    A PDF page takes the width of its widest image (the scan, not a letterhead logo) and never a zoom below
+    the no-image default (feature S8 a); an image file is rendered at its own width."""
     import fitz  # noqa: PLC0415 - PyMuPDF, as robot_orden_compra
 
     origen = fitz.open(str(ruta))
@@ -101,10 +107,11 @@ def paginas_png(ruta: Path) -> list[bytes]:
         documento = origen if origen.is_pdf else fitz.open("pdf", origen.convert_to_pdf())
         salida = []
         for pagina in documento:
-            zoom = 2.0
+            zoom = _ZOOM_SIN_IMAGEN
             imagenes = pagina.get_images(full=True)
             if imagenes and pagina.rect.width:
-                zoom = imagenes[0][2] / pagina.rect.width   # native width in px
+                nativo = max(imagen[2] for imagen in imagenes) / pagina.rect.width   # native width in px
+                zoom = max(nativo, _ZOOM_SIN_IMAGEN) if origen.is_pdf else nativo
             lado = max(pagina.rect.width, pagina.rect.height) * zoom
             if lado > MAX_LADO_PX:
                 zoom *= MAX_LADO_PX / lado
@@ -181,19 +188,41 @@ def _ofertas_de(texto: str, perfil: PerfilEstructura) -> list[OfertaExtraida]:
     return salida
 
 
+def _tramos(tamanios: list[int]) -> list[tuple[int, int]]:
+    """Consecutive (first, last) 1-based page chunks of at most MAX_PAGINAS_POR_LLAMADA pages and
+    MAX_BYTES_POR_LLAMADA bytes; a page over the byte budget goes alone (S8 c)."""
+    tramos: list[tuple[int, int]] = []
+    desde, bytes_tramo = 1, 0
+    for pagina, tamanio in enumerate(tamanios, start=1):
+        paginas_tramo = pagina - desde
+        if paginas_tramo and (paginas_tramo >= MAX_PAGINAS_POR_LLAMADA
+                              or bytes_tramo + tamanio > MAX_BYTES_POR_LLAMADA):
+            tramos.append((desde, pagina - 1))
+            desde, bytes_tramo = pagina, 0
+        bytes_tramo += tamanio
+    if tamanios:
+        tramos.append((desde, len(tamanios)))
+    return tramos
+
+
 def leer_presupuestos(
     ruta: Path, perfil: PerfilEstructura, instrucciones_cliente: Optional[str] = None,
 ) -> LecturaPresupuestos:
     """Read the quotations of a presupuestos_sueltos PDF or image (module doc). Never raises for a chunk."""
-    imagenes = paginas_png(ruta)
+    try:
+        imagenes = paginas_png(ruta)
+    except Exception as exc:   # damaged or encrypted file, unsupported image: nothing to read (S8 b)
+        logger.error("Lectura por visión, no se pudo renderizar el documento: %s", exc)
+        return LecturaPresupuestos(resultados=[], ofertas=[], traza=LecturaVision(paginas=0, tramos=[]),
+                                   problemas=[Problema(tipo="bloque_sin_extraer", severidad="error", bloque=0,
+                                                       detalle=f"No se pudo renderizar el documento: {exc}")])
     prompt = PROMPT
     if instrucciones_cliente and instrucciones_cliente.strip():
         prompt = f"{PROMPT}\n{_TITULO_INSTRUCCIONES}\n{instrucciones_cliente.strip()}"
-    tramos = [(desde + 1, min(desde + MAX_PAGINAS_POR_LLAMADA, len(imagenes)))
-              for desde in range(0, len(imagenes), MAX_PAGINAS_POR_LLAMADA)]
+    tramos = _tramos([len(png) for png in imagenes])
     if len(tramos) > 1:
-        logger.warning("Lectura por visión: %d páginas en %d tramos de hasta %d", len(imagenes), len(tramos),
-                       MAX_PAGINAS_POR_LLAMADA)
+        logger.warning("Lectura por visión: %d páginas en %d tramos de hasta %d páginas y %d bytes",
+                       len(imagenes), len(tramos), MAX_PAGINAS_POR_LLAMADA, MAX_BYTES_POR_LLAMADA)
     resultados = []
     for indice, (desde, hasta) in enumerate(tramos):
         contenido = [types.Part.from_bytes(data=png, mime_type="image/png") for png in imagenes[desde - 1:hasta]]

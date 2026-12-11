@@ -30,6 +30,12 @@ comparative table is classified by the analysis and read from the page images. R
 - S6. The vision call goes through the measurement model cache (`scripts/linea_base_comparativas.py`
   `CacheModelo`/`ClienteConCache`), so a cache-only replay of LA 48 makes no Gemini call.
 - S7. `clase_documento` is recorded in the session trace (task 2.5) with the other profile data.
+- S8. Hardening before the measurement (user: "Endurecer el lector primero y después medir (Rec.)"): (a) the
+  render zoom of a PDF page comes from the widest image of the page, never below the no-image default 2.0 (an
+  image file keeps its native width; a small letterhead logo no longer makes the page illegible; R3-001, R4-002); (b) a page that cannot be rendered is a
+  `bloque_sin_extraer` problem, never an exception (R3-005, R4-003); (c) a chunk holds at most
+  MAX_PAGINAS_POR_LLAMADA pages and at most MAX_BYTES_POR_LLAMADA image bytes, a single page over the budget
+  going alone (R1-001, R4-001). LA 48 renders unchanged (8 pages, 1240 px scans, 751 KB, one chunk).
 
 ## Tasks
 
@@ -37,6 +43,7 @@ comparative table is classified by the analysis and read from the page images. R
 |---|---|---|---|
 | T1 | S2, S7 | worker | 5a3090c |
 | T2 | S3, S4, S6 | worker | this commit (feat T2) |
+| T2b | S8 | parent inline | |
 | T3 | S5 | parent (Gemini run needs user go-ahead) | |
 
 ## Log
@@ -112,3 +119,7 @@ comparative table is classified by the analysis and read from the page images. R
   per-chunk try (R3-005, R4-003, verify A5); no block-path fallback when every chunk fails, real cause lost
   (R4-004); "CORTO VENC PROMEDIO" keeps the offer (R3-003, verify A1); one malformed quotation drops its chunk
   (R3-004, verify A2).
+- L11. User 2026-12-11, asked whether to measure now or harden first (a render change after T3 changes the image
+  bytes and misses the cache): "Endurecer el lector primero y después medir (Rec.)". S8 added, T2b inline.
+  SinCacheError (R3-002, R4-005, A3) left as is: the block extractor swallows it the same way and the cache-only
+  replay detects misses through the cache counters (`cache.contadores()`), so no partial result goes unseen.
