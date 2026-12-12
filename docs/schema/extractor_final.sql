@@ -702,6 +702,8 @@ CREATE TABLE formato_ejemplos (
 CREATE INDEX idx_flec_vigentes ON formato_lecciones (drogueria_id, doc_type, ambito, estado) WHERE retirada_en IS NULL;
 CREATE INDEX idx_flec_cli ON formato_lecciones (cliente_id) WHERE cliente_id IS NOT NULL;
 CREATE INDEX idx_flec_fdoc ON formato_lecciones (formato_id) WHERE formato_id IS NOT NULL;
+CREATE INDEX idx_flec_origen ON formato_lecciones (origen_correccion_id) WHERE origen_correccion_id IS NOT NULL;
+CREATE INDEX idx_flec_reemplaza ON formato_lecciones (reemplaza_a) WHERE reemplaza_a IS NOT NULL;
 CREATE INDEX idx_fej_fdoc ON formato_ejemplos (formato_id);
 
 CREATE TABLE chunk_results (

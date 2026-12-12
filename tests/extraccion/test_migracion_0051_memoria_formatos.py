@@ -166,6 +166,10 @@ def test_indexes_the_lesson_retrieval_and_the_foreign_keys():
         "(drogueria_id, doc_type, ambito, estado) WHERE retirada_en IS NULL",
         "CREATE INDEX IF NOT EXISTS idx_flec_cli ON formato_lecciones (cliente_id) WHERE cliente_id IS NOT NULL",
         "CREATE INDEX IF NOT EXISTS idx_flec_fdoc ON formato_lecciones (formato_id) WHERE formato_id IS NOT NULL",
+        # Review R3-origen-fk-unindexed: deleting a correction or a lesson does not scan formato_lecciones.
+        "CREATE INDEX IF NOT EXISTS idx_flec_origen ON formato_lecciones (origen_correccion_id) "
+        "WHERE origen_correccion_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_flec_reemplaza ON formato_lecciones (reemplaza_a) WHERE reemplaza_a IS NOT NULL",
         "CREATE INDEX IF NOT EXISTS idx_fej_fdoc ON formato_ejemplos (formato_id)",
     ]
     for indice in indices:
@@ -188,8 +192,11 @@ def test_ties_the_existing_format_columns_to_formatos_documento_in_the_same_tena
 def test_the_origin_correction_is_unique_per_tenant_before_the_lessons_reference_it():
     # User 2026-12-12 (verify warning 1): a lesson cannot point to another droguería's correction.
     sql = _sentencias(MIGRACION)
-    unica = ("ALTER TABLE extraccion_correcciones DROP CONSTRAINT IF EXISTS uq_ecorr_id_drog; "
-             "ALTER TABLE extraccion_correcciones ADD CONSTRAINT uq_ecorr_id_drog UNIQUE (id, drogueria_id);")
+    # Added only when missing (review R3-rerun-uq-ecorr): on a rerun fk_flec_origen depends on it, so a DROP fails.
+    unica = ("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'uq_ecorr_id_drog' "
+             "AND conrelid = 'extraccion_correcciones'::regclass) THEN "
+             "ALTER TABLE extraccion_correcciones ADD CONSTRAINT uq_ecorr_id_drog UNIQUE (id, drogueria_id); "
+             "END IF; END $$;")
     assert unica in sql
     assert sql.index(unica) < sql.index("CREATE TABLE IF NOT EXISTS formato_lecciones")
 

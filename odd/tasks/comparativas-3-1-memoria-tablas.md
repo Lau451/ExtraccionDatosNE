@@ -85,3 +85,9 @@ by droguería, without `embedding` (task 3.6). The user applies it by hand (the 
   drogueria_id) on extraccion_correcciones (before formato_lecciones) and fk_flec_origen (origen_correccion_id,
   drogueria_id) -> extraccion_correcciones (id, drogueria_id) ON DELETE SET NULL (origen_correccion_id); down drops
   uq_ecorr_id_drog last. RED 3 failed / 7 passed, GREEN 0050 + 0051 15 passed. Docs updated.
+- L8. Native review 2026-12-12 of 04b77b4..a8cecd6 (lenses risk/reliability, escalated item 2, lineage
+  review-caebcd2ee7776205): approved, authority burned. Fixed before handing 0051 to the user: R3-rerun-uq-ecorr (a
+  rerun failed at DROP CONSTRAINT uq_ecorr_id_drog because fk_flec_origen depends on it -> added only when missing, DO
+  block over pg_constraint); R3-origen-fk-unindexed (partial indexes idx_flec_origen, idx_flec_reemplaza). RED 2 failed /
+  8 passed, GREEN 15 passed; pglast parses 0051 (30 statements), down (7) and the PL/pgSQL block. Not taken:
+  R3-tipo-ejes-unproved (CHECK truth table pinned only by the L5 manual probe; a DB-gated test is a follow-up).

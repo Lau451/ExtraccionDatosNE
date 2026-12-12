@@ -37,9 +37,15 @@ CREATE TABLE IF NOT EXISTS formatos_documento (
 );
 
 -- A lesson's origin correction is tied to the same droguería (user 2026-12-12, verify warning 1): the composite
--- foreign key below needs this unique key (extraccion_correcciones was empty when 0051 was written).
-ALTER TABLE extraccion_correcciones DROP CONSTRAINT IF EXISTS uq_ecorr_id_drog;
-ALTER TABLE extraccion_correcciones ADD CONSTRAINT uq_ecorr_id_drog UNIQUE (id, drogueria_id);
+-- foreign key below needs this unique key (extraccion_correcciones was empty when 0051 was written). Added only when
+-- missing: on a rerun fk_flec_origen depends on it and a DROP would fail (review R3-rerun-uq-ecorr).
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'uq_ecorr_id_drog'
+                 AND conrelid = 'extraccion_correcciones'::regclass) THEN
+    ALTER TABLE extraccion_correcciones ADD CONSTRAINT uq_ecorr_id_drog UNIQUE (id, drogueria_id);
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS formato_lecciones (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -107,6 +113,10 @@ CREATE INDEX IF NOT EXISTS idx_flec_vigentes ON formato_lecciones
 -- Lessons of a cliente / formato (also serve the foreign keys when a cliente or formato is deleted).
 CREATE INDEX IF NOT EXISTS idx_flec_cli ON formato_lecciones (cliente_id) WHERE cliente_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_flec_fdoc ON formato_lecciones (formato_id) WHERE formato_id IS NOT NULL;
+-- Deleting a correction (SET NULL) or a lesson (replacement chain) does not scan formato_lecciones.
+CREATE INDEX IF NOT EXISTS idx_flec_origen ON formato_lecciones (origen_correccion_id)
+    WHERE origen_correccion_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_flec_reemplaza ON formato_lecciones (reemplaza_a) WHERE reemplaza_a IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_fej_fdoc ON formato_ejemplos (formato_id);
 
 -- ---------- foreign keys pending from 0049 / 0050 ----------
