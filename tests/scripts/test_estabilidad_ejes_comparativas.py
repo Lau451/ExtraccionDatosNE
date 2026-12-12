@@ -255,3 +255,30 @@ def test_sin_argumentos_ni_variable(tmp_path, monkeypatch, fake, capsys):
         ee.main(["--salida", str(tmp_path / "r.json")])
     assert exc.value.code == 2
     assert ee.ENV_VAR in capsys.readouterr().err
+
+
+def test_una_falla_al_borrar_la_copia_no_corta_la_medicion(fake, tmp_path, monkeypatch):
+    # Review R3-001: on Windows a handle left open on the work copy makes the cleanup raise.
+    fake({"a": [_perfil()] * 3})
+    [doc] = _escribir(tmp_path, {"a.pdf": "a"})
+
+    def rmtree_que_falla(*_args, **_kwargs):
+        raise PermissionError("archivo en uso")
+
+    monkeypatch.setattr(ee.shutil, "rmtree", rmtree_que_falla)
+    resultado = ee.medir([doc], corridas=3)
+    assert resultado["totales"]["estables"] == 1
+    assert resultado["documentos"][0]["errores"] == [None, None, None]
+
+
+def test_un_parser_que_no_devuelve_fragmentos_es_un_error_en_cada_corrida(fake, tmp_path, monkeypatch):
+    # Review R3-002: a parser returning None (instead of raising) is recorded, never an UnboundLocalError.
+    f = fake({"a": [_perfil()] * 2})
+    monkeypatch.setattr(ee, "_parsear", lambda _ruta: None)
+    [doc] = _escribir(tmp_path, {"a.pdf": "a"})
+    resultado = ee.medir([doc], corridas=2)
+    documento = resultado["documentos"][0]
+    assert documento["errores"] == ["el parser no devolvió fragmentos"] * 2
+    assert documento["estable"] is False
+    assert resultado["totales"]["con_errores"] == 1
+    assert f.llamadas == []

@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
 import tempfile
 from datetime import datetime
@@ -87,11 +88,15 @@ def medir_documento(original: Path, corridas: int,
     analizar = analizar or _analizar
     valores: dict[str, list[Any]] = {eje: [] for eje in EJES}
     errores: list[Optional[str]] = []
-    with tempfile.TemporaryDirectory(prefix="ee-") as tmp:
+    fallo_parseo: Optional[str] = None
+    tmp = tempfile.mkdtemp(prefix="ee-")
+    try:
         try:
             fragmentos = parsear(lb.copia_de_trabajo(original, Path(tmp)))
         except Exception as exc:  # noqa: BLE001 - one bad document must not stop the measurement
             fragmentos, fallo_parseo = None, _error(exc)
+        if fragmentos is None and fallo_parseo is None:
+            fallo_parseo = "el parser no devolvió fragmentos"
         for _ in range(corridas):
             if fragmentos is None:
                 ejes, error = dict.fromkeys(EJES), fallo_parseo
@@ -103,6 +108,12 @@ def medir_documento(original: Path, corridas: int,
             for eje in EJES:
                 valores[eje].append(ejes[eje])
             errores.append(error)
+    finally:
+        # A handle left open on the work copy (Windows) must not abort the whole measurement (review R3-001).
+        try:
+            shutil.rmtree(tmp)
+        except OSError:
+            pass
 
     ok = [i for i, error in enumerate(errores) if error is None]
     cambiantes = [eje for eje in EJES if len({json.dumps(valores[eje][i]) for i in ok}) > 1]
