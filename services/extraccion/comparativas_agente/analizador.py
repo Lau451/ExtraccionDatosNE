@@ -819,13 +819,16 @@ id column), list those codes. A brand, a laboratory or a note is never a provide
 A table that only lists the providers and their terms (minimum billing, payment terms, \
 validity) is not a section and does not restart the numbering.
 - ambiguedades: anything unclear about the structure. confianza: 0 to 1.
-- clase_documento: comparativa (a comparative table of the offers), acta_adjudicacion (an award \
-report), listado_pedido (a list of requested items without offers), presupuestos_sueltos (a set of \
+- clase_documento: comparativa (a comparative table of the offers; a pre-adjudication sheet that still \
+lists the offers of several bidders per item is comparativa), acta_adjudicacion (an award report that \
+lists only the winning offer of each item), listado_pedido (a list of requested items without offers), presupuestos_sueltos (a set of \
 loose quotations, one per provider, each with its own letterhead or header and its own item table; \
 not a consolidated comparative table) or otro (none of these).
-- marca_en: where the brand is written. columna_propia (the brand has its own column), \
-celda_del_precio (the brand is inside the same cell as the price), fila_aparte (the brand is in a \
-separate row from the price), no_informada (the document gives no brand) or otro (none of these).
+- marca_en: where the brand is written. columna_propia (the brand has its own column or its own field \
+next to each offer), celda_del_precio (the brand is inside the same cell as the price), fila_aparte (the \
+brand is in a separate row from the price), no_informada (no offer in the document gives a brand; use \
+it, not otro, when there is no brand at all) or otro (brands are given, but in a place none of these \
+values describes).
 - hojas: how many sheets carry a comparativa. una (a single sheet), varias_una_valida (several sheets, \
 but only one is a valid comparativa) or varias_validas (several sheets with valid comparativas). \
 A PDF or an image, which has no sheets, is una."""
