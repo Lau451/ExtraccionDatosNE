@@ -551,6 +551,7 @@ CREATE TABLE processing_sessions (
     status                  TEXT            NOT NULL DEFAULT 'running',
     error_msg               TEXT            NULL,
     formato_usado_id        UUID            NULL,
+    formato_documento_id    UUID            NULL,             -- 0049; FK fk_ps_fdoc a formatos_documento (0051)
     created_at              TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
     completed_at            TIMESTAMPTZ     NULL,
     updated_at              TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
@@ -599,7 +600,7 @@ CREATE TABLE extraccion_correcciones (
     id                  UUID            PRIMARY KEY DEFAULT gen_random_uuid(),
     drogueria_id        UUID            NOT NULL REFERENCES droguerias (id),
     extraction_id       UUID            NOT NULL REFERENCES extraction_results (id) ON DELETE CASCADE,
-    formato_id          UUID            NULL,             -- sin FK hasta la etapa 3 (formatos_documento)
+    formato_id          UUID            NULL,             -- FK fk_ecorr_fdoc a formatos_documento (0051)
     filas_agregadas     JSONB           NOT NULL DEFAULT '[]',
     filas_eliminadas    JSONB           NOT NULL DEFAULT '[]',
     filas_modificadas   JSONB           NOT NULL DEFAULT '[]',   -- [{clave, campo, antes, despues}]
@@ -609,8 +610,99 @@ CREATE TABLE extraccion_correcciones (
     validado_por        UUID            NOT NULL,
     created_at          TIMESTAMPTZ     NOT NULL DEFAULT NOW()
 );
+-- (0051) unique key for the composite foreign key of formato_lecciones.origen_correccion_id
+ALTER TABLE extraccion_correcciones ADD CONSTRAINT uq_ecorr_id_drog UNIQUE (id, drogueria_id);
 CREATE INDEX idx_ecorr_extraction ON extraccion_correcciones (extraction_id);
 CREATE INDEX idx_ecorr_drogueria ON extraccion_correcciones (drogueria_id, created_at DESC);
+
+-- Memoria de formatos del agente de comparativas (0051, design.md sección 4): formatos_documento,
+-- formato_lecciones y formato_ejemplos. Dueño: extraccion_ia. Todas por droguería, sin filas compartidas;
+-- cada referencia es una FK compuesta con el drogueria_id de la fila. Sin embedding (tarea 3.6). Los ejes
+-- cerrados repiten los valores de comparativas_agente/modelos.py (ClaseDocumento, MarcaEn, Hojas, Layout).
+-- Las escribe solo el backend (service_role).
+CREATE TABLE formatos_documento (
+    id                      UUID            PRIMARY KEY DEFAULT gen_random_uuid(),
+    drogueria_id            UUID            NOT NULL REFERENCES droguerias (id),
+    doc_type                TEXT            NOT NULL,         -- 'comparativa' (deja lugar a otros tipos)
+    nombre                  TEXT            NOT NULL,
+    huella                  TEXT            NOT NULL,
+    clase_documento         TEXT            NOT NULL,         -- ejes de la sección 3.2 (layout va en perfil)
+    marca_en                TEXT            NOT NULL,
+    hojas                   TEXT            NOT NULL,
+    perfil                  JSONB           NOT NULL,         -- PerfilEstructura sin la lista de proveedores
+    descripcion             TEXT            NOT NULL,         -- texto que se embebe (tarea 3.6)
+    usos                    INTEGER         NOT NULL DEFAULT 0,
+    validadas_sin_cambios   INTEGER         NOT NULL DEFAULT 0,
+    activo                  BOOLEAN         NOT NULL DEFAULT TRUE,
+    created_at              TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
+    updated_at              TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_fdoc_huella UNIQUE (drogueria_id, doc_type, huella),
+    CONSTRAINT uq_fdoc_id_drog UNIQUE (id, drogueria_id),
+    CONSTRAINT ck_fdoc_clase CHECK (clase_documento IN ('comparativa', 'acta_adjudicacion', 'listado_pedido', 'presupuestos_sueltos', 'otro')),
+    CONSTRAINT ck_fdoc_marca_en CHECK (marca_en IN ('columna_propia', 'celda_del_precio', 'fila_aparte', 'no_informada', 'otro')),
+    CONSTRAINT ck_fdoc_hojas CHECK (hojas IN ('una', 'varias_una_valida', 'varias_validas'))
+);
+
+CREATE TABLE formato_lecciones (
+    id                      UUID            PRIMARY KEY DEFAULT gen_random_uuid(),
+    drogueria_id            UUID            NOT NULL REFERENCES droguerias (id),
+    doc_type                TEXT            NOT NULL DEFAULT 'comparativa',
+    ambito                  TEXT            NOT NULL CHECK (ambito IN ('cliente', 'formato', 'tipo')),
+    cliente_id              UUID            NULL,             -- ámbito cliente
+    formato_id              UUID            NULL,             -- ámbito formato
+    tipo_ejes               JSONB           NULL,             -- ámbito tipo: {layout, clase_documento, marca_en, hojas}
+    instruccion             TEXT            NOT NULL,         -- lo que se inyecta al prompt
+    problema                TEXT            NOT NULL,         -- qué error resuelve
+    clase_error             TEXT            NULL,             -- clase del diff que la originó (tarea 4.2b)
+    contenido_hash          TEXT            NOT NULL,         -- instrucción normalizada; evita duplicados
+    version                 INTEGER         NOT NULL DEFAULT 1,
+    reemplaza_a             UUID            NULL,
+    estado                  TEXT            NOT NULL DEFAULT 'candidata'
+                            CHECK (estado IN ('candidata', 'validada', 'rechazada', 'retirada')),
+    origen_correccion_id    UUID            NULL,
+    aprobada_por            UUID            NULL,
+    aprobada_at             TIMESTAMPTZ     NULL,
+    vigente_desde           TIMESTAMPTZ     NULL,             -- al aprobarse
+    retirada_en             TIMESTAMPTZ     NULL,             -- se retira, nunca se borra
+    usos                    INTEGER         NOT NULL DEFAULT 0,
+    usos_sin_correccion     INTEGER         NOT NULL DEFAULT 0,
+    usos_con_correccion     INTEGER         NOT NULL DEFAULT 0,
+    created_at              TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_flec_ambito CHECK ((ambito = 'cliente' AND cliente_id IS NOT NULL)
+        OR (ambito = 'formato' AND formato_id IS NOT NULL)
+        OR (ambito = 'tipo' AND tipo_ejes IS NOT NULL)),
+    -- Exactamente los cuatro ejes, cada uno con un valor de su lista.
+    CONSTRAINT ck_flec_tipo_ejes CHECK (tipo_ejes IS NULL OR (jsonb_typeof(tipo_ejes) = 'object'
+        AND tipo_ejes ?& array['layout', 'clase_documento', 'marca_en', 'hojas']
+        AND tipo_ejes - array['layout', 'clase_documento', 'marca_en', 'hojas'] = '{}'::jsonb
+        AND COALESCE(tipo_ejes->>'layout', '') IN ('proveedores_en_columnas', 'proveedores_en_filas', 'bloque_por_proveedor', 'mixto')
+        AND COALESCE(tipo_ejes->>'clase_documento', '') IN ('comparativa', 'acta_adjudicacion', 'listado_pedido', 'presupuestos_sueltos', 'otro')
+        AND COALESCE(tipo_ejes->>'marca_en', '') IN ('columna_propia', 'celda_del_precio', 'fila_aparte', 'no_informada', 'otro')
+        AND COALESCE(tipo_ejes->>'hojas', '') IN ('una', 'varias_una_valida', 'varias_validas'))),
+    CONSTRAINT uq_flec_contenido UNIQUE (drogueria_id, ambito, contenido_hash, version),
+    CONSTRAINT uq_flec_id_drog UNIQUE (id, drogueria_id),
+    CONSTRAINT fk_flec_cli FOREIGN KEY (cliente_id, drogueria_id) REFERENCES clientes (id, drogueria_id),
+    CONSTRAINT fk_flec_fdoc FOREIGN KEY (formato_id, drogueria_id) REFERENCES formatos_documento (id, drogueria_id),
+    CONSTRAINT fk_flec_reemplaza FOREIGN KEY (reemplaza_a, drogueria_id) REFERENCES formato_lecciones (id, drogueria_id),
+    CONSTRAINT fk_flec_origen FOREIGN KEY (origen_correccion_id, drogueria_id) REFERENCES extraccion_correcciones (id, drogueria_id)
+        ON DELETE SET NULL (origen_correccion_id)
+);
+
+CREATE TABLE formato_ejemplos (
+    id                      UUID            PRIMARY KEY DEFAULT gen_random_uuid(),
+    drogueria_id            UUID            NOT NULL REFERENCES droguerias (id),
+    formato_id              UUID            NOT NULL,
+    fragmento_entrada       TEXT            NOT NULL,         -- con valores sintéticos
+    salida_esperada         JSONB           NOT NULL,         -- con valores sintéticos
+    version_reglas          TEXT            NOT NULL,         -- PROMPT_BASE y CRITERIOS_OFERTA con que se validó
+    aprobado_por            UUID            NULL,
+    created_at              TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
+    CONSTRAINT fk_fej_fdoc FOREIGN KEY (formato_id, drogueria_id) REFERENCES formatos_documento (id, drogueria_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_flec_vigentes ON formato_lecciones (drogueria_id, doc_type, ambito, estado) WHERE retirada_en IS NULL;
+CREATE INDEX idx_flec_cli ON formato_lecciones (cliente_id) WHERE cliente_id IS NOT NULL;
+CREATE INDEX idx_flec_fdoc ON formato_lecciones (formato_id) WHERE formato_id IS NOT NULL;
+CREATE INDEX idx_fej_fdoc ON formato_ejemplos (formato_id);
 
 CREATE TABLE chunk_results (
     id              UUID            NOT NULL DEFAULT gen_random_uuid(),
@@ -1700,6 +1792,9 @@ ALTER TABLE extraction_results          ADD CONSTRAINT fk_er_sess     FOREIGN KE
 ALTER TABLE extraction_results          ADD CONSTRAINT fk_er_drog     FOREIGN KEY (drogueria_id)         REFERENCES droguerias (id);
 ALTER TABLE extraction_results          ADD CONSTRAINT fk_er_proc     FOREIGN KEY (proceso_comercial_id) REFERENCES procesos_comerciales (id);
 ALTER TABLE chunk_results               ADD CONSTRAINT fk_ch_sess     FOREIGN KEY (session_id, drogueria_id) REFERENCES processing_sessions (id, drogueria_id) ON DELETE CASCADE;
+-- 0051: el formato reconocido, en la misma droguería; borrar el formato solo limpia la columna.
+ALTER TABLE processing_sessions         ADD CONSTRAINT fk_ps_fdoc     FOREIGN KEY (formato_documento_id, drogueria_id) REFERENCES formatos_documento (id, drogueria_id) ON DELETE SET NULL (formato_documento_id);
+ALTER TABLE extraccion_correcciones     ADD CONSTRAINT fk_ecorr_fdoc  FOREIGN KEY (formato_id, drogueria_id) REFERENCES formatos_documento (id, drogueria_id) ON DELETE SET NULL (formato_id);
 
 ALTER TABLE items_proceso               ADD CONSTRAINT fk_ip_proc     FOREIGN KEY (proceso_comercial_id, drogueria_id) REFERENCES procesos_comerciales (id, drogueria_id) ON DELETE CASCADE;
 ALTER TABLE items_proceso               ADD CONSTRAINT fk_ip_extr     FOREIGN KEY (extraction_id)        REFERENCES extraction_results (id);

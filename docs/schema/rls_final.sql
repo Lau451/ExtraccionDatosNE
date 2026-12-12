@@ -294,6 +294,16 @@ CREATE POLICY er_del ON extraction_results FOR DELETE USING ((select es_superadm
 ALTER TABLE extraccion_correcciones ENABLE ROW LEVEL SECURITY;
 CREATE POLICY ecorr_sel ON extraccion_correcciones FOR SELECT USING ((select get_rol()) IN ('superadmin','admin') AND (select mismo_tenant(drogueria_id)));
 
+-- formatos_documento / formato_lecciones / formato_ejemplos (0051, memoria de formatos): leen los admins
+-- de la misma droguería y superadmin; sin políticas de escritura para authenticated (las escribe solo el
+-- backend con service_role).
+ALTER TABLE formatos_documento ENABLE ROW LEVEL SECURITY;
+CREATE POLICY fdoc_sel ON formatos_documento FOR SELECT USING ((select get_rol()) IN ('superadmin','admin') AND (select mismo_tenant(drogueria_id)));
+ALTER TABLE formato_lecciones ENABLE ROW LEVEL SECURITY;
+CREATE POLICY flec_sel ON formato_lecciones FOR SELECT USING ((select get_rol()) IN ('superadmin','admin') AND (select mismo_tenant(drogueria_id)));
+ALTER TABLE formato_ejemplos ENABLE ROW LEVEL SECURITY;
+CREATE POLICY fej_sel ON formato_ejemplos FOR SELECT USING ((select get_rol()) IN ('superadmin','admin') AND (select mismo_tenant(drogueria_id)));
+
 ALTER TABLE chunk_results ENABLE ROW LEVEL SECURITY;
 CREATE POLICY chunk_sel ON chunk_results FOR SELECT USING ((select mismo_tenant(drogueria_id)));
 CREATE POLICY chunk_ins ON chunk_results FOR INSERT WITH CHECK ((select mismo_tenant(drogueria_id)));
