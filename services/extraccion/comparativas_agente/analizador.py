@@ -899,6 +899,20 @@ def _perfil_desde_respuesta(texto: str) -> PerfilEstructura:
         raise AnalisisEstructuraError(f"el perfil no cumple PerfilEstructura: {exc}") from exc
 
 
+def fijar_marca_en(perfil: PerfilEstructura, columna_de_marca: bool) -> PerfilEstructura:
+    """The code decides whether the document has a brand, the model only where (user 2026-12-12, change to
+    DEC-9): without a brand column header (SenalesParser.columna_de_marca, the same rule postproceso uses to
+    keep or drop the brand) the axis is no_informada; with one, the model's otro or no_informada becomes
+    columna_propia and its columna_propia, celda_del_precio or fila_aparte stays."""
+    if not columna_de_marca:
+        valor = "no_informada"
+    elif perfil.marca_en in ("otro", "no_informada"):
+        valor = "columna_propia"
+    else:
+        return perfil
+    return perfil.model_copy(update={"marca_en": valor})
+
+
 def analizar_estructura(fragmentos: list[Fragmento]) -> ResultadoAnalisis:
     """Profile and fingerprint of the document. The profile's provider list is completed with the
     names under "OFERENTE Nº n" labels of the whole document (completar_proveedores, task 2.2f T12).
@@ -911,5 +925,5 @@ def analizar_estructura(fragmentos: list[Fragmento]) -> ResultadoAnalisis:
     muestra = seleccionar_muestra(fragmentos)
     senales = calcular_senales(fragmentos)
     perfil = _perfil_desde_respuesta(_llamar_gemini(_armar_contenido(muestra, senales, len(fragmentos))))
-    perfil = completar_proveedores(perfil, fragmentos)
+    perfil = fijar_marca_en(completar_proveedores(perfil, fragmentos), senales.columna_de_marca)
     return ResultadoAnalisis(perfil=perfil, huella=huella_estructural(perfil, fragmentos), senales=senales)

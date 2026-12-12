@@ -131,6 +131,14 @@ analizador clasifica el documento en unos pocos ejes con valores fijos. Gemini s
   instrucciones del cliente. `otro` nunca crea un valor nuevo: agregar un valor es un cambio de código
   con sus documentos de control, decidido por una persona a partir del aviso de la sección 3.9.
 - Los ejes van en la traza de cada sesión (tarea 2.5) y en `formatos_documento`.
+- **Cambio a DEC-9 para `marca_en` (usuario, 2026-12-12, tarea 3.0 T6):** si hay marca lo decide el
+  código, no el modelo. Sin encabezado de columna de marca (`SenalesParser.columna_de_marca`, la misma
+  regla con la que el post-proceso conserva o descarta la marca, decisión 1.16) el eje es `no_informada`.
+  Con encabezado, el modelo elige dónde: se respetan `columna_propia`, `celda_del_precio` y `fila_aparte`,
+  y su `otro` o `no_informada` pasa a `columna_propia` (`analizador.fijar_marca_en`). Motivo: el modelo
+  contestaba dónde está escrita la marca en el texto (por ejemplo dentro de la descripción, `otro`) y el
+  pipeline descarta esa marca; además un `otro` apagaba la recuperación de lecciones de tipo. En la
+  medición de la 3.0, `marca_en` fue el único eje inestable entre corridas.
 
 ### 3.3 Memoria
 

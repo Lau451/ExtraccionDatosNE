@@ -525,15 +525,40 @@ def test_prompt_define_cada_valor_de_marca_en_y_hojas():
     assert "A PDF or an image, which has no sheets, is una" in prompt
 
 
+_CON_MARCA = _tabla(["Item", "MARCA", "P.Unit"], ["1", "ELEA", "10,00"])
+
+
 def test_respuesta_con_marca_en_y_hojas_da_esos_valores(gemini):
     gemini.return_value = _respuesta(json.dumps(
         {**PERFIL_JSON, "marca_en": "celda_del_precio", "hojas": "varias_una_valida"}))
 
-    perfil = an.analizar_estructura(_paginas("texto")).perfil
+    perfil = an.analizar_estructura(_paginas(_CON_MARCA)).perfil
 
     assert (perfil.marca_en, perfil.hojas) == ("celda_del_precio", "varias_una_valida")
     assert perfil.ubicacion_marca == "columna propia"
     assert gemini.call_count == 1
+
+
+@pytest.mark.parametrize("del_modelo", ["columna_propia", "celda_del_precio", "fila_aparte", "otro"])
+def test_sin_encabezado_de_marca_marca_en_es_no_informada(gemini, del_modelo):
+    # User 2026-12-12 (DEC-9 change): the code decides whether there is a brand, as postproceso does.
+    gemini.return_value = _respuesta(json.dumps({**PERFIL_JSON, "marca_en": del_modelo}))
+    resultado = an.analizar_estructura(_paginas(_tabla(["Item", "Descripción", "P.Unit"],
+                                                         ["1", "IBUPROFENO 400 - ELEA", "10,00"])))
+    assert resultado.senales.columna_de_marca is False
+    assert resultado.perfil.marca_en == "no_informada"
+
+
+@pytest.mark.parametrize("del_modelo", ["columna_propia", "celda_del_precio", "fila_aparte"])
+def test_con_encabezado_de_marca_se_respeta_donde_dice_el_modelo(gemini, del_modelo):
+    gemini.return_value = _respuesta(json.dumps({**PERFIL_JSON, "marca_en": del_modelo}))
+    assert an.analizar_estructura(_paginas(_CON_MARCA)).perfil.marca_en == del_modelo
+
+
+@pytest.mark.parametrize("del_modelo", ["otro", "no_informada"])
+def test_con_encabezado_de_marca_otro_o_no_informada_es_columna_propia(gemini, del_modelo):
+    gemini.return_value = _respuesta(json.dumps({**PERFIL_JSON, "marca_en": del_modelo}))
+    assert an.analizar_estructura(_paginas(_CON_MARCA)).perfil.marca_en == "columna_propia"
 
 
 def test_marca_en_y_hojas_no_cambian_la_huella():
