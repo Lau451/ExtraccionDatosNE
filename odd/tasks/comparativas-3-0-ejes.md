@@ -65,3 +65,8 @@ Task 3.0 of openspec `comparativas-agente-formatos` (design 3.2, DEC-9). `clase_
   handoff error) and the matching test assertion. Parent rerun: tests/extraccion_agente tests/extraccion tests/scripts
   1575 passed, 4 skipped. RDD assess 32f79ff..dc2e88f: medium, review not due. Risk: none (additive optional trace
   fields; no step branches on the new axes; prompt quality measured in T3).
+- L6. Native review 2026-12-12 of d0d0a79..d8b63ad (lenses readability/reliability, lineage review-d8ef8f23f31cda86):
+  approved, authority burned. Advisories (follow-up, script only): R3-001 TemporaryDirectory cleanup outside the
+  try/except, a Windows PermissionError would abort the whole run with no report; R2-002/R3-002 fallo_parseo bound only
+  in except; R2-001 default report folder prefers $COMPARATIVAS_REFERENCIA_DIR over the input folder (undocumented);
+  R2-003 duplicated _parsear/_analizar injection; R3-003 prompt test `otro (` also matches clase_documento's otro.
