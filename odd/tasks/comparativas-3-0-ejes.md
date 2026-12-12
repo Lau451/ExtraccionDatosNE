@@ -27,6 +27,10 @@ Task 3.0 of openspec `comparativas-agente-formatos` (design 3.2, DEC-9). `clase_
   documents are stable and which change, with the values per run. Tests never call Gemini.
 - S7. Criterion (user 2026-12-12, "Reportar y ajustar el prompt una vez (Rec.)"): unstable documents are recorded;
   one adjustment of the prompt definitions is tried and measured again; what stays unstable is left as a follow-up.
+- S8. marca_en follow-up (user 2026-12-12, "resolvamos el pendiente y luego 3.1"; rule "Código decide si hay marca,
+  modelo dónde (Rec.)"): "sin encabezado MARCA/LAB/OBS  -> no_informada (código) / con encabezado: modelo:
+  columna_propia | celda_del_precio | fila_aparte -> se respeta / modelo: otro | no_informada -> columna_propia".
+  Recorded in design.md 3.2 as a change to DEC-9.
 
 ## Tasks
 
@@ -37,6 +41,7 @@ Task 3.0 of openspec `comparativas-agente-formatos` (design 3.2, DEC-9). `clase_
 | T3 | S6, S7 | parent (run 3 analyses over the reference set, report) | run only (L7) |
 | T4 | S7 | parent (one prompt adjustment + re-measure, only if T3 shows unstable docs) | 8502998 |
 | T5 | S1 | parent (record in openspec tasks.md 3.0) | see L11 |
+| T6 | S8 | parent inline (fijar_marca_en + design note + re-measure) | |
 
 ## Log
 
@@ -95,3 +100,12 @@ Task 3.0 of openspec `comparativas-agente-formatos` (design 3.2, DEC-9). `clase_
   columna_propia (Pliego 461, may carry an empty brand column), PEDIDO 2099 unstable. Per S7 the remaining marca_en
   instability is a follow-up (before marca_en is used to retrieve formats in 3.2 and in measurement 3.8).
 - L11. T5 2026-12-12: openspec tasks.md 3.0 checked with the commits, both measurements and the marca_en follow-up.
+- L12. User 2026-12-12: "resolvamos el pendiente y luego 3.1". Diagnosis (gentle-ai-explore, cache only): the prompt
+  asks where a brand is written, the pipeline keeps a brand only under a MARCA/LABORATORIO/OBSERVACIONES header
+  (calcular_senales analizador.py:693, postproceso.py:529, decision 1.16); brand inside the description (Comparativa
+  (2), PlanillaPreAdj, F-LPR-034) gives otro but outputs "sin marca"; design.md:148 "Un eje en `otro` no recupera
+  lecciones de tipo". User chose "Código decide si hay marca, modelo dónde (Rec.)".
+- L13. T6: analizador.fijar_marca_en applied in analizar_estructura after completar_proveedores (before huella; the
+  vision path goes through the same call). Tests: no header x4 model values -> no_informada; header keeps
+  columna_propia/celda_del_precio/fila_aparte; header otro/no_informada -> columna_propia; the old values test now
+  uses a page with a MARCA header. RED 6 failed / 79 passed, GREEN tests/extraccion_agente + estabilidad 974 passed.
