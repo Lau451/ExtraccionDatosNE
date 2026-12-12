@@ -257,18 +257,27 @@ def test_sin_argumentos_ni_variable(tmp_path, monkeypatch, fake, capsys):
     assert ee.ENV_VAR in capsys.readouterr().err
 
 
-def test_una_falla_al_borrar_la_copia_no_corta_la_medicion(fake, tmp_path, monkeypatch):
-    # Review R3-001: on Windows a handle left open on the work copy makes the cleanup raise.
+def test_una_falla_al_borrar_la_copia_no_corta_la_medicion(fake, tmp_path, monkeypatch, capsys):
+    # Review R3-001: on Windows a handle left open on the work copy makes the cleanup raise. The leftover
+    # folder is named on stderr (second review R2-001/R3-002) and stays inside tmp_path (R3-003).
     fake({"a": [_perfil()] * 3})
     [doc] = _escribir(tmp_path, {"a.pdf": "a"})
+    temporal = tmp_path / "temporal"
+    temporal.mkdir()
+    monkeypatch.setattr(ee.tempfile, "tempdir", str(temporal))
+    borradas: list[str] = []
 
-    def rmtree_que_falla(*_args, **_kwargs):
+    def rmtree_que_falla(ruta, *_args, **_kwargs):
+        borradas.append(str(ruta))
         raise PermissionError("archivo en uso")
 
     monkeypatch.setattr(ee.shutil, "rmtree", rmtree_que_falla)
     resultado = ee.medir([doc], corridas=3)
     assert resultado["totales"]["estables"] == 1
     assert resultado["documentos"][0]["errores"] == [None, None, None]
+    [copia] = list(temporal.iterdir())
+    assert borradas == [str(copia)]
+    assert f"no se pudo borrar la copia de trabajo {copia}" in capsys.readouterr().err
 
 
 def test_un_parser_que_no_devuelve_fragmentos_es_un_error_en_cada_corrida(fake, tmp_path, monkeypatch):

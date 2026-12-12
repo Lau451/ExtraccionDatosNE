@@ -517,7 +517,7 @@ def test_prompt_define_cada_valor_de_marca_en_y_hojas():
     assert "- marca_en:" in prompt and "- hojas:" in prompt
     # Each axis defines its own values: scope to its line (review R3-003, clase_documento has its own otro).
     marca_en = prompt.split("- marca_en:", 1)[1].split("- hojas:", 1)[0]
-    hojas = prompt.split("- hojas:", 1)[1]
+    hojas = prompt.split("- hojas:", 1)[1].split(" - ", 1)[0]
     for valor in MARCAS_EN:
         assert f"{valor} (" in marca_en
     for valor in HOJAS:

@@ -112,8 +112,8 @@ def medir_documento(original: Path, corridas: int,
         # A handle left open on the work copy (Windows) must not abort the whole measurement (review R3-001).
         try:
             shutil.rmtree(tmp)
-        except OSError:
-            pass
+        except OSError as exc:
+            print(f"aviso: no se pudo borrar la copia de trabajo {tmp}: {exc}", file=sys.stderr, flush=True)
 
     ok = [i for i, error in enumerate(errores) if error is None]
     cambiantes = [eje for eje in EJES if len({json.dumps(valores[eje][i]) for i in ok}) > 1]
