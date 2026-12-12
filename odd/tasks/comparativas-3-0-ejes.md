@@ -36,7 +36,7 @@ Task 3.0 of openspec `comparativas-agente-formatos` (design 3.2, DEC-9). `clase_
 | T2 | S6 | worker (analysis-only stability script) | 475f192 |
 | T3 | S6, S7 | parent (run 3 analyses over the reference set, report) | run only (L7) |
 | T4 | S7 | parent (one prompt adjustment + re-measure, only if T3 shows unstable docs) | 8502998 |
-| T5 | S1 | parent (record in openspec tasks.md 3.0) | |
+| T5 | S1 | parent (record in openspec tasks.md 3.0) | see L11 |
 
 ## Log
 
@@ -81,4 +81,17 @@ Task 3.0 of openspec `comparativas-agente-formatos` (design 3.2, DEC-9). `clase_
   given elsewhere (8502998). Review advisories fixed in 1cb0509: cleanup in try/finally ignoring OSError (R3-001),
   empty parse recorded as "el parser no devolvió fragmentos" (R2-002/R3-002), prompt test scoped per axis (R3-003, in
   8502998). RED 2 failed / 15 passed, GREEN tests/scripts estabilidad + tests/extraccion_agente 965 passed. R2-001 and
-  R2-003 left as follow-ups. Re-measure: estabilidad_ejes/t4-20261212.json (running).
+  R2-003 left as follow-ups. Re-measure: estabilidad_ejes/t4-20261212.json.
+- L9. Native review 2026-12-12 of d8b63ad..91349cd (lineage review-fa496f6cc10c8ff1): approved, authority burned.
+  Advisories: R3-001 T4 effect on the reference set unproved in the candidate (answered by L10); R2-003 columna_propia
+  vs celda_del_precio boundary (follow-up, the one adjustment is spent); R2-001/R3-002 silent leftover copy; R2-002
+  hojas test slice ran to the end of the prompt; R3-003 cleanup test left an orphan folder and did not check the
+  rmtree argument. Fixed R2-001/R3-002 (stderr warning naming the folder), R2-002 (bounded slice), R3-003 (tempdir in
+  tmp_path, rmtree argument asserted): RED 1 failed / 16 passed, GREEN 93 passed.
+- L10. T4 re-measure 2026-12-12 (10 min 36 s, 0 errors): 23 stable, 3 unstable, all on marca_en: ANAULA
+  otro|columna_propia|columna_propia, PEDIDO 2099 otro|columna_propia|otro, medicamentos_nov_26 otro|columna_propia|otro.
+  The 23 stable documents keep every value of T3; clase_documento 26/26 stable (PlanillaPreAdj fixed). Docs whose
+  expected CSV is all "sin marca": 7 no_informada, 4 otro (CP 30-26, Comparativa (2), F-LPR-034, PlanillaPreAdj), 1
+  columna_propia (Pliego 461, may carry an empty brand column), PEDIDO 2099 unstable. Per S7 the remaining marca_en
+  instability is a follow-up (before marca_en is used to retrieve formats in 3.2 and in measurement 3.8).
+- L11. T5 2026-12-12: openspec tasks.md 3.0 checked with the commits, both measurements and the marca_en follow-up.

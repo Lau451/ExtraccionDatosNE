@@ -1697,10 +1697,19 @@
 
 ## Etapa 3 — Memoria de formatos
 
-- [ ] 3.0 Test + analizador: ejes cerrados `clase_documento`, `marca_en` y `hojas` (design 3.2, DEC-9),
+- [x] 3.0 Test + analizador: ejes cerrados `clase_documento`, `marca_en` y `hojas` (design 3.2, DEC-9),
       con `otro` donde corresponde; `layout` no cambia y `ubicacion_marca` sigue como descripción libre.
       Los ejes van en la traza (2.5). Medir que la clasificación del set de referencia sea estable entre
       corridas.
+      Hecho 2026-12-12 (odd/tasks/comparativas-3-0-ejes.md): dc2e88f (marca_en y hojas en perfil, schema,
+      prompt y traza; perfiles viejos cargan otro/una), 475f192 + 1cb0509 (scripts/estabilidad_ejes_comparativas.py:
+      solo el análisis, sin cache, N corridas), 8502998 (un ajuste de definiciones). Medición 3 corridas sobre los
+      26 documentos de referencia: antes del ajuste 23 estables (t3-20261212.json), después 23 estables
+      (t4-20261212.json); los 23 conservan sus valores. clase_documento 26/26 estable (PlanillaPreAdj ya no salta a
+      acta_adjudicacion). Pendiente: marca_en sigue inestable en 3 documentos (ANAULA, PEDIDO 2099,
+      medicamentos_nov_26: otro contra columna_propia/no_informada) y da otro o columna_propia en varios documentos
+      sin marca; columna_propia y celda_del_precio no marcan bien su límite. Revisar antes de usar marca_en para
+      recuperar formatos (3.2) y en la medición 3.8.
 - [ ] 3.1 Migración: `formatos_documento`, `formato_lecciones`, `formato_ejemplos` con RLS por
       droguería (sin la columna `embedding`). Incluye ejes, ámbito de la lección (`cliente`, `formato`,
       `tipo`), versión, vigencia y `contenido_hash` (design sección 4).
