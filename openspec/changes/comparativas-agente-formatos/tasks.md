@@ -1686,12 +1686,14 @@
 > Va antes que la etapa 3: sin diferencias guardadas no hay nada de qué aprender, y capturarlas no
 > toca la extracción. Las tareas conservan su número de la etapa 4.
 
-- [ ] 4.1 Migración: `extraccion_correcciones` con RLS (incluye `clases_error`, design sección 4).
-- [ ] 4.2 Test + cambio en `presupuestacion/extraccion/service.py`: guardar la diferencia al validar,
+- [x] 4.1 Migración: `extraccion_correcciones` con RLS (incluye `clases_error`, design sección 4).
+- [x] 4.2 Test + cambio en `presupuestacion/extraccion/service.py`: guardar la diferencia al validar,
       también sin cambios.
-- [ ] 4.2b Test + clasificación de la diferencia en código, sin IA: precio distinto, proveedor distinto,
+- [x] 4.2b Test + clasificación de la diferencia en código, sin IA: precio distinto, proveedor distinto,
       oferta faltante, oferta inventada, columna corrida, marca. Misma identidad renglón + proveedor que
       `medir_comparativas.py`; se guarda en `clases_error`.
+      Hecho 2026-12-11 (odd/tasks/comparativas-etapa-3a-correcciones.md): 4.1 c99e26b (migración 0050,
+      aplicada y comprobada), 4.2 y 4.2b c500489 + ca1b410; review nativo aprobado sobre 84da430..ca1b410.
 
 ## Etapa 3 — Memoria de formatos
 
