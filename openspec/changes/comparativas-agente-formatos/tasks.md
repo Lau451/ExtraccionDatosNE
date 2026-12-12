@@ -1710,6 +1710,9 @@
       medicamentos_nov_26: otro contra columna_propia/no_informada) y da otro o columna_propia en varios documentos
       sin marca; columna_propia y celda_del_precio no marcan bien su límite. Revisar antes de usar marca_en para
       recuperar formatos (3.2) y en la medición 3.8.
+      Resuelto 2026-12-12 (T6, 2da7bd8; design 3.2, cambio a DEC-9): el código decide si hay marca
+      (sin encabezado de marca -> no_informada) y el modelo dónde (su otro/no_informada con encabezado ->
+      columna_propia). Medición t6-20261212.json: 26/26 estables, sin otro en marca_en.
 - [ ] 3.1 Migración: `formatos_documento`, `formato_lecciones`, `formato_ejemplos` con RLS por
       droguería (sin la columna `embedding`). Incluye ejes, ámbito de la lección (`cliente`, `formato`,
       `tipo`), versión, vigencia y `contenido_hash` (design sección 4).

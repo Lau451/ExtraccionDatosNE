@@ -41,7 +41,7 @@ Task 3.0 of openspec `comparativas-agente-formatos` (design 3.2, DEC-9). `clase_
 | T3 | S6, S7 | parent (run 3 analyses over the reference set, report) | run only (L7) |
 | T4 | S7 | parent (one prompt adjustment + re-measure, only if T3 shows unstable docs) | 8502998 |
 | T5 | S1 | parent (record in openspec tasks.md 3.0) | see L11 |
-| T6 | S8 | parent inline (fijar_marca_en + design note + re-measure) | |
+| T6 | S8 | parent inline (fijar_marca_en + design note + re-measure) | 2da7bd8 |
 
 ## Log
 
@@ -109,3 +109,14 @@ Task 3.0 of openspec `comparativas-agente-formatos` (design 3.2, DEC-9). `clase_
   vision path goes through the same call). Tests: no header x4 model values -> no_informada; header keeps
   columna_propia/celda_del_precio/fila_aparte; header otro/no_informada -> columna_propia; the old values test now
   uses a page with a MARCA header. RED 6 failed / 79 passed, GREEN tests/extraccion_agente + estabilidad 974 passed.
+- L14. Native review 2026-12-12 of 188e043..a30536b (lineage review-cf9d104e6cc51dd8, reliability): approved. R3-001
+  (vision fragments may lack a brand header -> no_informada) is consistent: the vision path post-processes with the
+  same senales.columna_de_marca (orquestador.py:192) and drops those brands; R3-002 answered by L15; R3-003 (profiles
+  stored before T6 may hold otro) matters only once formats are stored (3.1/3.2); today only the trace keeps marca_en
+  and older traces hold None.
+- L15. T6 re-measure 2026-12-12 (estabilidad_ejes/t6-20261212.json, 10 min 16 s, 0 errors): 26/26 stable. layout,
+  clase_documento and hojas identical to T4. marca_en: 15 columna_propia, 10 no_informada, 1 celda_del_precio, no otro.
+  Changed vs T4: CP 30-26, Comparativa (2), F-LPR-034, PlanillaPreAdj, PEDIDO 2099, Pliego 461 -> no_informada (no
+  brand header); ANAULA, medicamentos_nov_26 -> columna_propia; 34-26, PEDIDO 725, Comparativa (3) no_informada ->
+  columna_propia (the parser sees a Marca/Observaciones header; their expected CSV is all "sin marca", so the column is
+  present but empty: structurally a column, as postproceso treats it).
