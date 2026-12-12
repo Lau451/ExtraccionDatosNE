@@ -32,8 +32,8 @@ Task 3.0 of openspec `comparativas-agente-formatos` (design 3.2, DEC-9). `clase_
 
 | ID | Specs | Route | Commit |
 |---|---|---|---|
-| T1 | S2-S5 | worker (axes in model, schema, prompt, trace) | |
-| T2 | S6 | worker (analysis-only stability script) | |
+| T1 | S2-S5 | worker (axes in model, schema, prompt, trace) | dc2e88f |
+| T2 | S6 | worker (analysis-only stability script) | 475f192 |
 | T3 | S6, S7 | parent (run 3 analyses over the reference set, report) | |
 | T4 | S7 | parent (one prompt adjustment + re-measure, only if T3 shows unstable docs) | |
 | T5 | S1 | parent (record in openspec tasks.md 3.0) | |
@@ -50,3 +50,18 @@ Task 3.0 of openspec `comparativas-agente-formatos` (design 3.2, DEC-9). `clase_
   hojas. linea_base CacheModelo key includes prompt and schema: the change misses the analysis cache.
 - L3. User decisions 2026-12-12: old profiles "marca_en=otro, hojas=una (Rec.)"; measurement "Script solo de
   análisis, 3 corridas (Rec.)"; criterion "Reportar y ajustar el prompt una vez (Rec.)".
+- L4. T2 2026-12-12 (worker): scripts/estabilidad_ejes_comparativas.py parses once (parse_document_fragmentos on a
+  short temp copy, lb.copia_de_trabajo) and calls analizar_estructura N times without cache, as orquestador.py:116-117;
+  axes read with getattr (None if missing); report corridas/ejes/documentos/totales (estables, inestables,
+  con_errores); default output <ref>/estabilidad_ejes/<timestamp>.json; exit 2 on bad args/no documents. RED: import
+  error (module missing); GREEN 15 passed; tests/scripts 151 passed. A scanned PDF's parser may itself call Gemini
+  (once per document). Run: `venv/Scripts/python -m scripts.estabilidad_ejes_comparativas "$COMPARATIVAS_REFERENCIA_DIR"
+  --corridas 3`.
+- L5. T1 2026-12-12 (worker, status partial only because T2's test file was mid-write at its final collection):
+  modelos.py MarcaEn/Hojas Literals, PerfilEstructura defaults otro/una, Traza Optional None; analizador.py schema
+  enums + required, prompt definitions; orquestador.py both Traza sites. RED 17 failed / 187 passed, GREEN 204 passed;
+  suite without T2 test 1560 passed, 4 skipped. No doc under docs/ lists profile or trace fields. Parent translated
+  the new prompt definitions to English to match the rest of _PROMPT_ANALISIS (the Spanish wording was a parent
+  handoff error) and the matching test assertion. Parent rerun: tests/extraccion_agente tests/extraccion tests/scripts
+  1575 passed, 4 skipped. RDD assess 32f79ff..dc2e88f: medium, review not due. Risk: none (additive optional trace
+  fields; no step branches on the new axes; prompt quality measured in T3).
