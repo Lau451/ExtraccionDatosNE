@@ -34,8 +34,8 @@ Task 3.0 of openspec `comparativas-agente-formatos` (design 3.2, DEC-9). `clase_
 |---|---|---|---|
 | T1 | S2-S5 | worker (axes in model, schema, prompt, trace) | dc2e88f |
 | T2 | S6 | worker (analysis-only stability script) | 475f192 |
-| T3 | S6, S7 | parent (run 3 analyses over the reference set, report) | |
-| T4 | S7 | parent (one prompt adjustment + re-measure, only if T3 shows unstable docs) | |
+| T3 | S6, S7 | parent (run 3 analyses over the reference set, report) | run only (L7) |
+| T4 | S7 | parent (one prompt adjustment + re-measure, only if T3 shows unstable docs) | 8502998 |
 | T5 | S1 | parent (record in openspec tasks.md 3.0) | |
 
 ## Log
@@ -70,3 +70,15 @@ Task 3.0 of openspec `comparativas-agente-formatos` (design 3.2, DEC-9). `clase_
   try/except, a Windows PermissionError would abort the whole run with no report; R2-002/R3-002 fallo_parseo bound only
   in except; R2-001 default report folder prefers $COMPARATIVAS_REFERENCIA_DIR over the input folder (undocumented);
   R2-003 duplicated _parsear/_analizar injection; R3-003 prompt test `otro (` also matches clase_documento's otro.
+- L7. T3 2026-12-12: Ejemplos-comparativas/estabilidad_ejes/t3-20261212.json (17 min 50 s, 26 docs, 0 errors): 23
+  stable, 3 unstable: ANAULA marca_en columna_propia|otro|columna_propia; PEDIDO 2099 marca_en otro|no_informada|
+  no_informada; PlanillaPreAdj clase_documento comparativa|acta_adjudicacion|comparativa. Expected CSVs: PEDIDO 2099 and
+  PlanillaPreAdj are all "sin marca" (right value no_informada; PlanillaPreAdj stable but wrong, otro x3); ANAULA has a
+  brand on every offer; PlanillaPreAdj has 81 renglones with up to 12 offers each (a comparativa, not an award report).
+- L8. T4 2026-12-12 (one adjustment, S7): prompt clase_documento says a pre-adjudication sheet with several bidders per
+  item is comparativa and acta_adjudicacion lists only the winning offer; marca_en: columna_propia includes its own
+  field next to each offer, no_informada is used (not otro) when no offer gives a brand, otro only when brands are
+  given elsewhere (8502998). Review advisories fixed in 1cb0509: cleanup in try/finally ignoring OSError (R3-001),
+  empty parse recorded as "el parser no devolvió fragmentos" (R2-002/R3-002), prompt test scoped per axis (R3-003, in
+  8502998). RED 2 failed / 15 passed, GREEN tests/scripts estabilidad + tests/extraccion_agente 965 passed. R2-001 and
+  R2-003 left as follow-ups. Re-measure: estabilidad_ejes/t4-20261212.json (running).
