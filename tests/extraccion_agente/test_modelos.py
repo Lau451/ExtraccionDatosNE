@@ -44,6 +44,21 @@ def test_perfil_rejects_an_unknown_clase_documento():
         _perfil(clase_documento="cotizacion")
 
 
+def test_perfil_without_marca_en_and_hojas_loads_as_otro_and_una():
+    # Comparativas 3.0 (S4): a profile cached before the axes existed.
+    assert (_perfil().marca_en, _perfil().hojas) == ("otro", "una")
+    viejo = _perfil().model_dump(exclude={"marca_en", "hojas"})
+    assert "marca_en" not in viejo and "hojas" not in viejo
+    cargado = PerfilEstructura.model_validate(viejo)
+    assert (cargado.marca_en, cargado.hojas) == ("otro", "una")
+
+
+@pytest.mark.parametrize("cambio", [{"marca_en": "encabezado"}, {"hojas": "otro"}, {"hojas": "dos"}])
+def test_perfil_rejects_an_unknown_marca_en_or_hojas(cambio):
+    with pytest.raises(ValidationError):
+        _perfil(**cambio)
+
+
 def test_perfil_rejects_an_unknown_layout():
     with pytest.raises(ValidationError):
         _perfil(layout="tabla_libre")

@@ -493,6 +493,51 @@ def test_respuesta_presupuestos_sueltos_da_esa_clase(gemini):
     assert gemini.call_count == 1
 
 
+# Comparativas 3.0 (S2, S3): closed axes marca_en and hojas (design 3.2, DEC-9).
+MARCAS_EN = {"columna_propia", "celda_del_precio", "fila_aparte", "no_informada", "otro"}
+HOJAS = {"una", "varias_una_valida", "varias_validas"}
+
+
+@pytest.mark.parametrize("eje, valores", [("marca_en", MARCAS_EN), ("hojas", HOJAS)])
+def test_schema_ofrece_los_valores_cerrados_de_marca_en_y_hojas(eje, valores):
+    propiedad = an._RESPONSE_SCHEMA.properties[eje]
+    assert propiedad.type == types.Type.STRING
+    assert set(propiedad.enum) == valores
+    assert eje in an._RESPONSE_SCHEMA.required
+
+
+def test_schema_deja_ubicacion_marca_como_texto_libre():
+    propiedad = an._RESPONSE_SCHEMA.properties["ubicacion_marca"]
+    assert propiedad.type == types.Type.STRING
+    assert propiedad.enum is None
+
+
+def test_prompt_define_cada_valor_de_marca_en_y_hojas():
+    prompt = " ".join(an._PROMPT_ANALISIS.split())
+    for valor in MARCAS_EN | HOJAS:
+        assert f"{valor} (" in prompt
+    assert "- marca_en:" in prompt and "- hojas:" in prompt
+    assert "A PDF or an image, which has no sheets, is una" in prompt
+
+
+def test_respuesta_con_marca_en_y_hojas_da_esos_valores(gemini):
+    gemini.return_value = _respuesta(json.dumps(
+        {**PERFIL_JSON, "marca_en": "celda_del_precio", "hojas": "varias_una_valida"}))
+
+    perfil = an.analizar_estructura(_paginas("texto")).perfil
+
+    assert (perfil.marca_en, perfil.hojas) == ("celda_del_precio", "varias_una_valida")
+    assert perfil.ubicacion_marca == "columna propia"
+    assert gemini.call_count == 1
+
+
+def test_marca_en_y_hojas_no_cambian_la_huella():
+    fragmentos = _paginas(_tabla(["Item", "Descripcion"], ["1", "Gasa"]))
+    perfil = PerfilEstructura.model_validate({**PERFIL_JSON, "columnas": {}})
+    otro = perfil.model_copy(update={"marca_en": "fila_aparte", "hojas": "varias_validas"})
+    assert an.huella_estructural(perfil, fragmentos) == an.huella_estructural(otro, fragmentos)
+
+
 def test_la_clase_no_cambia_la_huella():
     # The fingerprint stays headers + layout: a known format is recognized as before.
     fragmentos = _paginas(_tabla(["Item", "Descripcion"], ["1", "Gasa"]))
@@ -524,6 +569,8 @@ def test_prompt_pide_proveedores_por_nombre_propio_y_en_orden():
     "{no es json",
     json.dumps({**PERFIL_JSON, "layout": "desconocido"}),
     json.dumps({**PERFIL_JSON, "clase_documento": "cotizacion"}),
+    json.dumps({**PERFIL_JSON, "marca_en": "encabezado"}),
+    json.dumps({**PERFIL_JSON, "hojas": "otro"}),
     json.dumps({**PERFIL_JSON, "confianza": 1.5}),
     json.dumps({k: v for k, v in PERFIL_JSON.items() if k != "proveedores"}),
     json.dumps({**PERFIL_JSON, "columnas": [{"rol": "", "como_reconocerla": "a"}]}),

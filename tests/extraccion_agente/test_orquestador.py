@@ -130,7 +130,7 @@ def test_result_carries_every_processed_offer_providers_and_trace(pasos):
     assert resultado.advertencias == []
     assert resultado.traza == Traza(
         prompt_base="PROMPT_BASE_V1", criterios=CRITERIOS_OFERTA_VERSION, capas=[1, 2, 3], problemas=[],
-        columna_de_marca=False, clase_documento="comparativa",
+        columna_de_marca=False, clase_documento="comparativa", marca_en="otro", hojas="una",
     )
     assert resultado.marcas_tipeo == MARCAS_TIPEO_VERSION
     assert resultado.huella == "abc123"
@@ -198,8 +198,30 @@ def test_a_presupuestos_sueltos_pdf_or_image_is_read_by_vision_and_post_processe
     assert resultado.advertencias == [PERDIDO.detalle]
     assert resultado.traza == Traza(
         prompt_base=PROMPT_VISION_VERSION, criterios=CRITERIOS_OFERTA_VERSION, problemas=[PERDIDO],
-        columna_de_marca=False, clase_documento="presupuestos_sueltos", vision=LecturaVision(paginas=8, tramos=[(1, 8)]),
+        columna_de_marca=False, clase_documento="presupuestos_sueltos", marca_en="otro", hojas="una",
+        vision=LecturaVision(paginas=8, tramos=[(1, 8)]),
     )
+
+
+def test_the_trace_carries_marca_en_and_hojas_on_the_block_path(pasos):
+    # Comparativas 3.0 (S5): the axes go in the trace like clase_documento.
+    perfil = PERFIL.model_copy(update={"marca_en": "columna_propia", "hojas": "varias_validas"})
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=perfil, huella="abc123", senales=ANALISIS.senales)
+
+    resultado = agente.ejecutar(RUTA)
+
+    assert (resultado.traza.marca_en, resultado.traza.hojas, resultado.traza.vision) == (
+        "columna_propia", "varias_validas", None)
+
+
+def test_the_trace_carries_marca_en_and_hojas_on_the_vision_path(pasos):
+    perfil = SUELTOS.model_copy(update={"marca_en": "celda_del_precio", "hojas": "una"})
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=perfil, huella="abc123", senales=ANALISIS.senales)
+    with patch.object(orq, "leer_presupuestos", return_value=_lectura_vision([_o(proveedor="Labelec")])):
+        resultado = agente.ejecutar(RUTA)
+
+    assert resultado.traza.prompt_base == PROMPT_VISION_VERSION
+    assert (resultado.traza.marca_en, resultado.traza.hojas) == ("celda_del_precio", "una")
 
 
 @pytest.mark.parametrize("clase, ruta", [("comparativa", RUTA), ("otro", RUTA), ("presupuestos_sueltos", Path("a.xlsx"))])
@@ -274,6 +296,20 @@ def test_the_document_class_survives_the_json_of_the_stored_result():
     # A result stored before the axis existed has no such key.
     del guardada["clase_documento"]
     assert Traza.model_validate(guardada).clase_documento is None
+
+
+def test_marca_en_and_hojas_survive_the_json_and_an_older_trace_has_none():
+    traza = Traza(prompt_base="PROMPT_BASE_V1", criterios=CRITERIOS_OFERTA_VERSION,
+                  marca_en="fila_aparte", hojas="varias_una_valida")
+
+    guardada = json.loads(json.dumps(traza.model_dump(mode="json")))
+
+    assert (guardada["marca_en"], guardada["hojas"]) == ("fila_aparte", "varias_una_valida")
+    assert Traza.model_validate(guardada) == traza
+    # A result stored before the axes existed has no such keys.
+    del guardada["marca_en"], guardada["hojas"]
+    viejo = Traza.model_validate(guardada)
+    assert (viejo.marca_en, viejo.hojas) == (None, None)
 
 
 def test_lost_prices_survive_the_json_of_the_stored_result():

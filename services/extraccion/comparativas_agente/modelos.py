@@ -16,6 +16,12 @@ Layout = Literal["proveedores_en_columnas", "proveedores_en_filas", "bloque_por_
 # read from its page images (lector_vision, T2); every other class takes the block path.
 ClaseDocumento = Literal["comparativa", "acta_adjudicacion", "listado_pedido", "presupuestos_sueltos", "otro"]
 
+# Closed axes of design 3.2 (DEC-9, task 3.0): where the brand is written and how many sheets carry a
+# comparativa. Trace only, no step branches on them; ubicacion_marca stays a free description. hojas has
+# no otro: a PDF or an image, with no sheets, is una.
+MarcaEn = Literal["columna_propia", "celda_del_precio", "fila_aparte", "no_informada", "otro"]
+Hojas = Literal["una", "varias_una_valida", "varias_validas"]
+
 # One type per validator of design 3.6, plus the extractor's unextracted block (3.5) and the shifted
 # column validator of task 2.2d (columna_corrida, not wired into the orchestrator), plus the agent's
 # desestimada correction of task 2.2e (desestimada_sin_nota, a warning).
@@ -54,6 +60,9 @@ class PerfilEstructura(BaseModel):
     # A profile made before the axis existed loads as comparativa: every such document went through the
     # comparativa path (otro would mark it as not fitting the catalogue, design 3.9).
     clase_documento: ClaseDocumento = "comparativa"
+    # A profile made before these axes existed (task 3.0) loads as otro (not classified) and una.
+    marca_en: MarcaEn = "otro"
+    hojas: Hojas = "una"
 
 
 class Bloque(BaseModel):
@@ -230,6 +239,9 @@ class Traza(BaseModel):
     precios_5: list[Precio5] = Field(default_factory=list)
     # The profile's clase_documento (design 3.2 axes in the trace, task 2.5); None in results stored before.
     clase_documento: Optional[ClaseDocumento] = None
+    # The profile's marca_en and hojas (design 3.2 axes, task 3.0); None in results stored before.
+    marca_en: Optional[MarcaEn] = None
+    hojas: Optional[Hojas] = None
     # The vision reading (presupuestos sueltos T2); None for the block path and in results stored before.
     vision: Optional[LecturaVision] = None
 

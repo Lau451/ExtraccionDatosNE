@@ -25,7 +25,7 @@ from services.extraccion.config import generate_with_fallback, get_next_client
 from services.extraccion.gemini_errors import GeminiTruncationError, handle_gemini_errors
 
 from .modelo_ia import MODELO_PRINCIPAL, MODELO_RESPALDO, config_json
-from .modelos import Adjudicacion, ClaseDocumento, Layout, PerfilEstructura, Precio5
+from .modelos import Adjudicacion, ClaseDocumento, Hojas, Layout, MarcaEn, PerfilEstructura, Precio5
 from .postproceso import _precio_en_centavos, claves_parecidas, nombre_de_columna_5
 
 if TYPE_CHECKING:
@@ -779,11 +779,13 @@ _RESPONSE_SCHEMA = types.Schema(
         "ambiguedades": _LISTA_TEXTOS,
         "confianza": types.Schema(type=types.Type.NUMBER),
         "clase_documento": types.Schema(type=types.Type.STRING, enum=list(get_args(ClaseDocumento))),
+        "marca_en": types.Schema(type=types.Type.STRING, enum=list(get_args(MarcaEn))),
+        "hojas": types.Schema(type=types.Type.STRING, enum=list(get_args(Hojas))),
     },
     required=[
         "layout", "patron_renglon", "columnas", "ubicacion_marca", "ubicacion_proveedor",
         "proveedores", "no_cotiza", "encabezados_repetidos", "tablas_partidas_entre_paginas",
-        "numeracion_reinicia_por_seccion", "ambiguedades", "confianza", "clase_documento",
+        "numeracion_reinicia_por_seccion", "ambiguedades", "confianza", "clase_documento", "marca_en", "hojas",
     ],
 )
 
@@ -820,7 +822,13 @@ validity) is not a section and does not restart the numbering.
 - clase_documento: comparativa (a comparative table of the offers), acta_adjudicacion (an award \
 report), listado_pedido (a list of requested items without offers), presupuestos_sueltos (a set of \
 loose quotations, one per provider, each with its own letterhead or header and its own item table; \
-not a consolidated comparative table) or otro (none of these)."""
+not a consolidated comparative table) or otro (none of these).
+- marca_en: where the brand is written. columna_propia (the brand has its own column), \
+celda_del_precio (the brand is inside the same cell as the price), fila_aparte (the brand is in a \
+separate row from the price), no_informada (the document gives no brand) or otro (none of these).
+- hojas: how many sheets carry a comparativa. una (a single sheet), varias_una_valida (several sheets, \
+but only one is a valid comparativa) or varias_validas (several sheets with valid comparativas). \
+A PDF or an image, which has no sheets, is una."""
 
 
 def _armar_contenido(muestra: list[Muestra], senales: SenalesParser, total: int) -> str:
