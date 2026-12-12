@@ -1,0 +1,52 @@
+# Comparativas 3.0: closed analysis axes `clase_documento`, `marca_en`, `hojas`
+
+Task 3.0 of openspec `comparativas-agente-formatos` (design 3.2, DEC-9). `clase_documento` already exists end to end
+(presupuestos sueltos); this adds `marca_en` and `hojas` and measures that the classification is stable across runs.
+
+## Specs
+
+- S1. Task text (openspec tasks.md 3.0): "3.0 Test + analizador: ejes cerrados `clase_documento`, `marca_en` y `hojas`
+  (design 3.2, DEC-9), con `otro` donde corresponde; `layout` no cambia y `ubicacion_marca` sigue como descripción
+  libre. Los ejes van en la traza (2.5). Medir que la clasificación del set de referencia sea estable entre corridas."
+- S2. Values (design.md 3.2 table): `marca_en`: `columna_propia`, `celda_del_precio`, `fila_aparte`, `no_informada`,
+  `otro`; `hojas`: `una`, `varias_una_valida`, `varias_validas` (no `otro`). `clase_documento` keeps its current five
+  values (`comparativa`, `acta_adjudicacion`, `listado_pedido`, `presupuestos_sueltos`, `otro`; `presupuestos_sueltos`
+  is routed by orquestador.py:119 and stays). Design rule: "Gemini solo elige de la lista (enum en
+  `response_schema`); no inventa categorías." and "Un documento que no encaja en un eje queda en `otro` y se procesa
+  igual".
+- S3. Schema and prompt: both new axes are STRING enums in the analysis `response_schema` and in `required`; the
+  prompt defines every value; a value outside the list is an error without retry (as `clase_documento`). `layout`,
+  `ubicacion_marca` (free text) and the fingerprint (huella) do not change.
+- S4. Old profiles (user 2026-12-12, "marca_en=otro, hojas=una (Rec.)"): a stored profile without the axes loads
+  with `marca_en="otro"` and `hojas="una"`.
+- S5. Trace: `Traza.marca_en` and `Traza.hojas` are optional (None for results stored before), set from the profile
+  on the block path and the vision path, like `Traza.clase_documento`.
+- S6. Stability measurement (user 2026-12-12, "Script solo de análisis, 3 corridas (Rec.)"): a script that runs only
+  the analysis call, without model cache, N times (default 3) over the reference set, and compares the axes
+  (`layout`, `clase_documento`, `marca_en`, `hojas`) document by document; it writes a JSON report and prints which
+  documents are stable and which change, with the values per run. Tests never call Gemini.
+- S7. Criterion (user 2026-12-12, "Reportar y ajustar el prompt una vez (Rec.)"): unstable documents are recorded;
+  one adjustment of the prompt definitions is tried and measured again; what stays unstable is left as a follow-up.
+
+## Tasks
+
+| ID | Specs | Route | Commit |
+|---|---|---|---|
+| T1 | S2-S5 | worker (axes in model, schema, prompt, trace) | |
+| T2 | S6 | worker (analysis-only stability script) | |
+| T3 | S6, S7 | parent (run 3 analyses over the reference set, report) | |
+| T4 | S7 | parent (one prompt adjustment + re-measure, only if T3 shows unstable docs) | |
+| T5 | S1 | parent (record in openspec tasks.md 3.0) | |
+
+## Log
+
+- L1. User 2026-12-12: "bien fijate que esas tareas queno estan  tildadasse  completaron y ssi es asi vamos con la
+  3.0" (4.1/4.2/4.2b checked off in 32f79ff).
+- L2. Map (gentle-ai-explore 2026-12-12): modelos.py:17 ClaseDocumento, :39-56 PerfilEstructura (clase_documento
+  default "comparativa"), :231 Traza.clase_documento; analizador.py:756-788 schema (enum via get_args, every field
+  required; test_analizador.py:465 asserts required == model fields), :796-823 prompt, :728-744 huella (layout +
+  headers); orquestador.py:168 and :215 set the trace; fixtures test_lector_vision.py:20 and
+  tests/extraccion/test_comparativas_agente_fachada.py:252 (expected trace dict). No consumer branches on marca_en or
+  hojas. linea_base CacheModelo key includes prompt and schema: the change misses the analysis cache.
+- L3. User decisions 2026-12-12: old profiles "marca_en=otro, hojas=una (Rec.)"; measurement "Script solo de
+  análisis, 3 corridas (Rec.)"; criterion "Reportar y ajustar el prompt una vez (Rec.)".
