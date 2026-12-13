@@ -1795,6 +1795,7 @@ class _FakeFormatosClient:
     def __init__(self, formatos: dict[str, dict]):
         self.formatos = formatos
         self.consultas: list[str] = []
+        self.filtros: list[dict] = []
 
     def table(self, nombre):
         assert nombre == "cliente_formato_documentos"
@@ -1814,6 +1815,7 @@ class _FakeFormatosClient:
 
             def execute(self):
                 fake.consultas.append(filtros["doc_type"])
+                fake.filtros.append(dict(filtros))
                 fila = fake.formatos.get(filtros["doc_type"])
                 # service_role ignores RLS: without a drogueria_id filter the row
                 # of another droguería comes back.
@@ -1864,6 +1866,7 @@ class TestProcesarFormatoCliente:
 
         assert response.status_code == 202
         assert fake.consultas == ["comparativa"]
+        assert fake.filtros[0]["drogueria_id"] == "drogueria-test"
         assert mocks["crear_sesion"].await_args.kwargs["formato_usado_id"] is None
         assert mock_comparativa.call_args.kwargs["instrucciones_extra"] is None
 
@@ -1907,6 +1910,7 @@ class TestProcesarFormatoCliente:
 
         assert response.status_code == 202
         assert fake.consultas == ["comparativa"]
+        assert fake.filtros[0]["drogueria_id"] == "drogueria-test"
         assert mocks["crear_sesion"].await_args.kwargs["formato_usado_id"] == "fmt-comp"
         assert (
             mock_comparativa.call_args.kwargs["instrucciones_extra"]
