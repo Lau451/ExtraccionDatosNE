@@ -1,0 +1,302 @@
+"""Format memory of the comparativas agent (design.md 3.3 and 4, task 3.2): save a document format and
+retrieve the memory of a document from the 0051 tables (formatos_documento, formato_lecciones,
+formato_ejemplos).
+
+Everything belongs to one droguería (DEC-1). The extraction service uses the service_role client, which
+bypasses RLS, so every query here filters by drogueria_id explicitly.
+
+Retrieval, from the most specific level to the most general:
+
+1. cliente: lessons of ámbito cliente for the given cliente_id (only when one is given).
+2. formato: the active format with the document's huella (the client is a priority hint, not a filter)
+   and its lessons of ámbito formato, plus up to MAX_EJEMPLOS of its examples, newest first.
+3. tipo: lessons of ámbito tipo whose axes {layout, clase_documento, marca_en, hojas} equal the
+   document's; an axis in "otro" retrieves no tipo lessons (no query at all).
+
+Hard filters on every level: drogueria_id, doc_type, estado validada and retirada_en IS NULL. Each level
+fetches a bounded candidate set ordered in SQL, sorts it in Python (PostgREST cannot order by "matches
+the client") by client match, usos_sin_correccion desc and recency desc, and cuts it to the level's quota.
+A lesson whose contenido_hash already came from a more specific level is dropped.
+
+Functions are sync and take the supabase client first (callers run them in a thread). Client errors
+propagate: the caller decides how a failed lookup degrades.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Literal, Optional
+
+from services.extraccion.comparativas_agente.modelos import PerfilEstructura
+
+# Quotas per level (user decision 2026-12-13) and examples per format (design 3.3).
+CUPO_CLIENTE = 3
+CUPO_FORMATO = 3
+CUPO_TIPO = 2
+MAX_EJEMPLOS = 2
+
+# Candidates fetched per level before the Python sort and the quota cut.
+_CANDIDATOS = 50
+
+_FORMATOS = "formatos_documento"
+_LECCIONES = "formato_lecciones"
+_EJEMPLOS = "formato_ejemplos"
+
+_COLUMNAS_LECCION = (
+    "id,version,ambito,cliente_id,instruccion,contenido_hash,usos_sin_correccion,vigente_desde,created_at"
+)
+_COLUMNAS_EJEMPLO = "id,fragmento_entrada,salida_esperada,version_reglas,created_at"
+
+Nivel = Literal["cliente", "formato", "tipo"]
+
+
+@dataclass(frozen=True)
+class LeccionRecuperada:
+    """A validated, current lesson and the level it was retrieved from."""
+
+    id: str
+    version: int
+    nivel: Nivel
+    instruccion: str
+    contenido_hash: str
+
+
+@dataclass(frozen=True)
+class EjemploRecuperado:
+    """An example of the retrieved format (synthetic values, design 4)."""
+
+    id: str
+    fragmento_entrada: str
+    salida_esperada: Any
+    version_reglas: str
+
+
+@dataclass
+class MemoriaRecuperada:
+    """What recuperar found: the format, its lessons by level and up to MAX_EJEMPLOS examples."""
+
+    formato_id: Optional[str] = None
+    lecciones: list[LeccionRecuperada] = field(default_factory=list)
+    ejemplos: list[EjemploRecuperado] = field(default_factory=list)
+
+    def referencias(self) -> dict[str, Any]:
+        """Ids and versions for the trace (design 3.3): examples have no version column."""
+        return {
+            "formato_documento_id": self.formato_id,
+            "lecciones": [{"id": l.id, "version": l.version, "nivel": l.nivel} for l in self.lecciones],
+            "ejemplos": [e.id for e in self.ejemplos],
+        }
+
+
+# ---------------------------------------------------------------------------
+# Save
+# ---------------------------------------------------------------------------
+
+
+def _perfil_sin_proveedores(perfil: PerfilEstructura) -> dict[str, Any]:
+    return perfil.model_dump(mode="json", exclude={"proveedores"})
+
+
+def describir_perfil(perfil: PerfilEstructura) -> str:
+    """Deterministic text of a profile without the provider list: the text task 3.6 embeds."""
+    columnas = ", ".join(f"{rol}: {texto}" for rol, texto in sorted(perfil.columnas.items()))
+    lineas = [
+        f"clase_documento: {perfil.clase_documento}",
+        f"layout: {perfil.layout}",
+        f"marca_en: {perfil.marca_en}",
+        f"hojas: {perfil.hojas}",
+        f"patron_renglon: {perfil.patron_renglon}",
+        f"columnas: {columnas}",
+        f"ubicacion_marca: {perfil.ubicacion_marca}",
+        f"ubicacion_proveedor: {perfil.ubicacion_proveedor}",
+        f"no_cotiza: {', '.join(perfil.no_cotiza)}",
+        f"encabezados_repetidos: {perfil.encabezados_repetidos}",
+        f"tablas_partidas_entre_paginas: {perfil.tablas_partidas_entre_paginas}",
+        f"numeracion_reinicia_por_seccion: {perfil.numeracion_reinicia_por_seccion}",
+    ]
+    return "\n".join(lineas)
+
+
+def _buscar_formato_por_huella(client, *, drogueria_id: str, doc_type: str, huella: str) -> Optional[str]:
+    filas = (
+        client.table(_FORMATOS)
+        .select("id")
+        .eq("drogueria_id", drogueria_id)
+        .eq("doc_type", doc_type)
+        .eq("huella", huella)
+        .limit(1)
+        .execute()
+        .data
+    )
+    return filas[0]["id"] if filas else None
+
+
+def guardar_formato(
+    client,
+    *,
+    drogueria_id: str,
+    doc_type: str,
+    nombre: str,
+    huella: str,
+    perfil: PerfilEstructura,
+    descripcion: Optional[str] = None,
+) -> str:
+    """Save a new format and return its id; a known (drogueria_id, doc_type, huella) returns the stored
+    format's id and leaves it untouched. The insert ignores a duplicate, so two concurrent saves of the
+    same huella end with one row and both get its id."""
+    existente = _buscar_formato_por_huella(client, drogueria_id=drogueria_id, doc_type=doc_type, huella=huella)
+    if existente is not None:
+        return existente
+
+    fila = {
+        "drogueria_id": drogueria_id,
+        "doc_type": doc_type,
+        "nombre": nombre,
+        "huella": huella,
+        "clase_documento": perfil.clase_documento,
+        "marca_en": perfil.marca_en,
+        "hojas": perfil.hojas,
+        "perfil": _perfil_sin_proveedores(perfil),
+        "descripcion": descripcion if descripcion is not None else describir_perfil(perfil),
+    }
+    client.table(_FORMATOS).upsert(
+        fila, on_conflict="drogueria_id,doc_type,huella", ignore_duplicates=True
+    ).execute()
+
+    guardado = _buscar_formato_por_huella(client, drogueria_id=drogueria_id, doc_type=doc_type, huella=huella)
+    if guardado is None:
+        raise RuntimeError(f"formato con huella {huella!r} no encontrado después de guardarlo")
+    return guardado
+
+
+# ---------------------------------------------------------------------------
+# Retrieve
+# ---------------------------------------------------------------------------
+
+
+def _consulta_lecciones(client, *, drogueria_id: str, doc_type: str, ambito: Nivel):
+    return (
+        client.table(_LECCIONES)
+        .select(_COLUMNAS_LECCION)
+        .eq("drogueria_id", drogueria_id)
+        .eq("doc_type", doc_type)
+        .eq("ambito", ambito)
+        .eq("estado", "validada")
+        .is_("retirada_en", "null")
+    )
+
+
+def _seleccionar(
+    filas: list[dict], *, nivel: Nivel, cupo: int, cliente_id: Optional[str], vistos: set[str]
+) -> list[LeccionRecuperada]:
+    """Deterministic order inside a level: client match, usos_sin_correccion desc, recency desc, id.
+
+    The most specific level wins: a lesson whose content already came from a previous level (`vistos`)
+    is dropped before the quota is cut, so it does not take a place of this level. Adds the kept
+    hashes to `vistos`."""
+
+    def clave(fila: dict):
+        recencia = fila.get("vigente_desde") or fila.get("created_at") or ""
+        return (
+            cliente_id is not None and fila.get("cliente_id") == cliente_id,
+            fila.get("usos_sin_correccion") or 0,
+            str(recencia),
+            str(fila["id"]),
+        )
+
+    propias = [fila for fila in filas if fila["contenido_hash"] not in vistos]
+    ordenadas = sorted(propias, key=clave, reverse=True)[:cupo]
+    vistos.update(fila["contenido_hash"] for fila in ordenadas)
+    return [
+        LeccionRecuperada(
+            id=fila["id"],
+            version=fila["version"],
+            nivel=nivel,
+            instruccion=fila["instruccion"],
+            contenido_hash=fila["contenido_hash"],
+        )
+        for fila in ordenadas
+    ]
+
+
+def _candidatas(consulta) -> list[dict]:
+    return (
+        consulta.order("usos_sin_correccion", desc=True)
+        .order("vigente_desde", desc=True)
+        .order("created_at", desc=True)
+        .limit(_CANDIDATOS)
+        .execute()
+        .data
+    )
+
+
+def recuperar(
+    client,
+    *,
+    drogueria_id: str,
+    doc_type: str,
+    huella: str,
+    perfil: PerfilEstructura,
+    cliente_id: Optional[str] = None,
+) -> MemoriaRecuperada:
+    """The memory of a document inside one droguería: format by huella, lessons by level with quotas and
+    up to MAX_EJEMPLOS examples of the format."""
+    lecciones: list[LeccionRecuperada] = []
+    vistos: set[str] = set()
+
+    if cliente_id is not None:
+        consulta = _consulta_lecciones(client, drogueria_id=drogueria_id, doc_type=doc_type, ambito="cliente")
+        filas = _candidatas(consulta.eq("cliente_id", cliente_id))
+        lecciones += _seleccionar(filas, nivel="cliente", cupo=CUPO_CLIENTE, cliente_id=cliente_id, vistos=vistos)
+
+    formatos = (
+        client.table(_FORMATOS)
+        .select("id")
+        .eq("drogueria_id", drogueria_id)
+        .eq("doc_type", doc_type)
+        .eq("huella", huella)
+        .eq("activo", True)
+        .limit(1)
+        .execute()
+        .data
+    )
+    formato_id = formatos[0]["id"] if formatos else None
+
+    ejemplos: list[EjemploRecuperado] = []
+    if formato_id is not None:
+        consulta = _consulta_lecciones(client, drogueria_id=drogueria_id, doc_type=doc_type, ambito="formato")
+        filas = _candidatas(consulta.eq("formato_id", formato_id))
+        lecciones += _seleccionar(filas, nivel="formato", cupo=CUPO_FORMATO, cliente_id=cliente_id, vistos=vistos)
+
+        filas_ejemplo = (
+            client.table(_EJEMPLOS)
+            .select(_COLUMNAS_EJEMPLO)
+            .eq("drogueria_id", drogueria_id)
+            .eq("formato_id", formato_id)
+            .order("created_at", desc=True)
+            .limit(MAX_EJEMPLOS)
+            .execute()
+            .data
+        )
+        ejemplos = [
+            EjemploRecuperado(
+                id=fila["id"],
+                fragmento_entrada=fila["fragmento_entrada"],
+                salida_esperada=fila["salida_esperada"],
+                version_reglas=fila["version_reglas"],
+            )
+            for fila in filas_ejemplo
+        ]
+
+    ejes = {
+        "layout": perfil.layout,
+        "clase_documento": perfil.clase_documento,
+        "marca_en": perfil.marca_en,
+        "hojas": perfil.hojas,
+    }
+    if "otro" not in ejes.values():
+        consulta = _consulta_lecciones(client, drogueria_id=drogueria_id, doc_type=doc_type, ambito="tipo")
+        filas = _candidatas(consulta.contains("tipo_ejes", ejes))
+        lecciones += _seleccionar(filas, nivel="tipo", cupo=CUPO_TIPO, cliente_id=cliente_id, vistos=vistos)
+
+    return MemoriaRecuperada(formato_id=formato_id, lecciones=lecciones, ejemplos=ejemplos)
