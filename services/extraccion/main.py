@@ -192,11 +192,17 @@ def _limpiar_archivos_temporales(destino: Path, tmp_dir: Path) -> None:
 _DOC_TYPES_CON_FORMATO_CLIENTE = {"comparativa", "orden_compra"}
 
 
-async def _buscar_formato(client, *, cliente_id: str, doc_type: str) -> tuple[str, str] | None:
-    """(formato_id, instrucciones_prompt) activo para cliente+doc_type, o None."""
+async def _buscar_formato(
+    client, *, cliente_id: str, doc_type: str, drogueria_id: str
+) -> tuple[str, str] | None:
+    """(formato_id, instrucciones_prompt) activo para cliente+doc_type, o None.
+
+    El cliente es service_role (sin RLS): el filtro por droguería va en la consulta,
+    así un cliente_id de otra droguería no trae sus instrucciones."""
     respuesta = await asyncio.to_thread(
         lambda: client.table("cliente_formato_documentos")
         .select("id, instrucciones_prompt")
+        .eq("drogueria_id", drogueria_id)
         .eq("cliente_id", cliente_id)
         .eq("doc_type", doc_type)
         .eq("activo", True)
@@ -210,7 +216,7 @@ async def _buscar_formato(client, *, cliente_id: str, doc_type: str) -> tuple[st
 
 
 async def _resolver_formato_prompt(
-    client, *, cliente_id: str, doc_type: str
+    client, *, cliente_id: str, doc_type: str, drogueria_id: str
 ) -> tuple[str | None, str | None]:
     """§8: si hay instrucciones cargadas para este cliente+doc_type, las devuelve para
     inyectar al prompt de Gemini. (formato_id, instrucciones_prompt) — None, None si el
@@ -220,7 +226,9 @@ async def _resolver_formato_prompt(
         return None, None
 
     try:
-        formato = await _buscar_formato(client, cliente_id=cliente_id, doc_type=doc_type)
+        formato = await _buscar_formato(
+            client, cliente_id=cliente_id, doc_type=doc_type, drogueria_id=drogueria_id
+        )
         if formato is not None:
             return formato
     except Exception as exc:
@@ -572,7 +580,7 @@ async def procesar(
         # chosen at validation, which creates the proceso comercial.
         doc_type = "licitacion"
     formato_id, instrucciones_prompt = await _resolver_formato_prompt(
-        get_client(), cliente_id=cliente_id, doc_type=doc_type
+        get_client(), cliente_id=cliente_id, doc_type=doc_type, drogueria_id=drogueria_id
     )
 
     # ======================

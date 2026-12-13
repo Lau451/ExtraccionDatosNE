@@ -1815,6 +1815,10 @@ class _FakeFormatosClient:
             def execute(self):
                 fake.consultas.append(filtros["doc_type"])
                 fila = fake.formatos.get(filtros["doc_type"])
+                # service_role ignores RLS: without a drogueria_id filter the row
+                # of another droguería comes back.
+                if fila and "drogueria_id" in filtros and fila["drogueria_id"] != filtros["drogueria_id"]:
+                    fila = None
                 return MagicMock(data=[fila] if fila else [])
 
         return _Query()
@@ -1825,8 +1829,43 @@ class TestProcesarFormatoCliente:
     generic prompt; the client format (`cliente_formato_documentos`) stays only
     for comparativas, left for a second stage."""
 
-    FORMATO_LICITACION = {"id": "fmt-lic", "instrucciones_prompt": "Columnas de licitación"}
-    FORMATO_COMPARATIVA = {"id": "fmt-comp", "instrucciones_prompt": "Columnas de comparativa"}
+    FORMATO_LICITACION = {
+        "id": "fmt-lic",
+        "drogueria_id": "drogueria-test",
+        "instrucciones_prompt": "Columnas de licitación",
+    }
+    FORMATO_COMPARATIVA = {
+        "id": "fmt-comp",
+        "drogueria_id": "drogueria-test",
+        "instrucciones_prompt": "Columnas de comparativa",
+    }
+
+    def test_comparativa_no_usa_el_formato_de_otra_drogueria(
+        self, client, headers_json, pdf_bytes, tmp_path, mocker
+    ):
+        """The client format is looked up with service_role, so the query itself
+        must filter by the droguería of the user: a cliente_id of another
+        droguería brings no instructions."""
+        ajeno = {**self.FORMATO_COMPARATIVA, "drogueria_id": "otra-drogueria"}
+        fake = _FakeFormatosClient({"comparativa": ajeno})
+        mocker.patch("services.extraccion.main.get_client", return_value=fake)
+        mocks = _mockear_pipeline_procesar(mocker, tmp_path)
+        mock_comparativa = mocker.patch(
+            "services.extraccion.main.procesar_comparativa",
+            return_value=ResultadoComparativa(csv_path=_mock_csv_output(tmp_path), advertencias=[]),
+        )
+
+        response = client.post(
+            "/procesar",
+            data={"tipo": "comparativas", "cliente_id": "cliente-ajeno"},
+            files={"archivo": ("documento.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+            headers=headers_json,
+        )
+
+        assert response.status_code == 202
+        assert fake.consultas == ["comparativa"]
+        assert mocks["crear_sesion"].await_args.kwargs["formato_usado_id"] is None
+        assert mock_comparativa.call_args.kwargs["instrucciones_extra"] is None
 
     def test_licitacion_ignora_el_formato_del_cliente(
         self, client, headers_json, pdf_bytes, tmp_path, mocker
