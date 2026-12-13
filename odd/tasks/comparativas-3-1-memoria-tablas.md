@@ -45,9 +45,9 @@ by droguería, without `embedding` (task 3.6). The user applies it by hand (the 
 
 | ID | Specs | Route | Commit |
 |---|---|---|---|
-| T1 | S1-S7 | worker (migration 0051 + down + static test + schema docs) | |
-| T2 | S3, S5, S6 | gentle-ai-verify (Risk items 1 and 2: schema and RLS) | |
-| T3 | S1 | user applies 0051; parent checks the live schema read-only and records tasks.md 3.1 | |
+| T1 | S1-S7 | worker (migration 0051 + down + static test + schema docs) | a8cecd6, f4735da (review fixes) |
+| T2 | S3, S5, S6 | gentle-ai-verify (Risk items 1 and 2: schema and RLS) | PASS (L6); native review approved (L8) |
+| T3 | S1 | user applies 0051; parent checks the live schema read-only and records tasks.md 3.1 | DONE 2026-12-13 (L9) |
 
 ## Log
 
@@ -91,3 +91,10 @@ by droguería, without `embedding` (task 3.6). The user applies it by hand (the 
   block over pg_constraint); R3-origen-fk-unindexed (partial indexes idx_flec_origen, idx_flec_reemplaza). RED 2 failed /
   8 passed, GREEN 15 passed; pglast parses 0051 (30 statements), down (7) and the PL/pgSQL block. Not taken:
   R3-tipo-ejes-unproved (CHECK truth table pinned only by the L5 manual probe; a DB-gated test is a follow-up).
+- L9. User 2026-12-13: "aplicada". Parent read-only check on the live DB: the three tables exist with RLS enabled
+  (15, 23 and 8 columns as the migration); policies fdoc_sel, flec_sel, fej_sel (SELECT, get_rol() in superadmin/admin
+  AND mismo_tenant(drogueria_id)); CHECKs ck_fdoc_clase/marca_en/hojas, ck_flec_ambito, ck_flec_tipo_ejes (definition
+  as written); uniques uq_fdoc_huella, uq_fdoc_id_drog, uq_flec_contenido, uq_flec_id_drog, uq_ecorr_id_drog; FKs
+  fk_ps_fdoc, fk_ecorr_fdoc, fk_flec_origen composite with ON DELETE SET NULL of the single column, fk_fej_fdoc CASCADE,
+  fk_flec_cli/fdoc/reemplaza NO ACTION; indexes idx_fej_fdoc, idx_flec_cli/fdoc/origen/reemplaza/vigentes. tasks.md 3.1
+  checked. Task 3.1 DONE.

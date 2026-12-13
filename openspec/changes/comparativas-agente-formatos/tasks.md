@@ -1713,9 +1713,15 @@
       Resuelto 2026-12-12 (T6, 2da7bd8; design 3.2, cambio a DEC-9): el código decide si hay marca
       (sin encabezado de marca -> no_informada) y el modelo dónde (su otro/no_informada con encabezado ->
       columna_propia). Medición t6-20261212.json: 26/26 estables, sin otro en marca_en.
-- [ ] 3.1 Migración: `formatos_documento`, `formato_lecciones`, `formato_ejemplos` con RLS por
+- [x] 3.1 Migración: `formatos_documento`, `formato_lecciones`, `formato_ejemplos` con RLS por
       droguería (sin la columna `embedding`). Incluye ejes, ámbito de la lección (`cliente`, `formato`,
       `tipo`), versión, vigencia y `contenido_hash` (design sección 4).
+      Hecho 2026-12-13 (odd/tasks/comparativas-3-1-memoria-tablas.md): a8cecd6 (0051 + down + test estático +
+      docs/schema), f4735da (correcciones de la revisión: se puede volver a correr, índices de las FK de
+      lecciones). RLS solo SELECT para superadmin/admin de la misma droguería; escrituras por service_role.
+      Aplicada a mano por el usuario; chequeo de solo lectura OK: 3 tablas con RLS, políticas fdoc_sel/flec_sel/
+      fej_sel, CHECK de ejes y tipo_ejes, FK compuestas por droguería (fk_ps_fdoc, fk_ecorr_fdoc, fk_flec_origen
+      con SET NULL de la columna; fk_fej_fdoc CASCADE). Pendiente: test contra base del CHECK de tipo_ejes.
 - [ ] 3.2 Test + `memoria.py`: guardar formato nuevo; recuperar por cliente, por huella y por tipo de
       estructura, con cupos por nivel y solo lecciones `validada` y vigentes (design 3.3).
 - [ ] 3.3 Test + orquestador: omitir el análisis cuando la huella es conocida.
