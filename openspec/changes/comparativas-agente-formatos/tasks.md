@@ -1722,8 +1722,16 @@
       Aplicada a mano por el usuario; chequeo de solo lectura OK: 3 tablas con RLS, políticas fdoc_sel/flec_sel/
       fej_sel, CHECK de ejes y tipo_ejes, FK compuestas por droguería (fk_ps_fdoc, fk_ecorr_fdoc, fk_flec_origen
       con SET NULL de la columna; fk_fej_fdoc CASCADE). Pendiente: test contra base del CHECK de tipo_ejes.
-- [ ] 3.2 Test + `memoria.py`: guardar formato nuevo; recuperar por cliente, por huella y por tipo de
+- [x] 3.2 Test + `memoria.py`: guardar formato nuevo; recuperar por cliente, por huella y por tipo de
       estructura, con cupos por nivel y solo lecciones `validada` y vigentes (design 3.3).
+      Hecho 2026-12-13 (odd/tasks/comparativas-3-2-memoria.md): 3af2e7f (memoria.py: guardar_formato con
+      upsert idempotente por huella y perfil sin proveedores; recuperar por cliente, huella y tipo con cupos
+      3/3/2 y hasta 2 ejemplos, filtro de droguería en cada consulta), 3ab54a8 (orden determinístico, lecciones
+      sin vigente_desde al final, tests del guardado concurrente y con el builder real de postgrest). Antes,
+      58d6953 + 329cc95: main.py busca el formato del cliente filtrando por droguería. Decisiones del usuario:
+      cupos 3/3/2; el formato nuevo se guarda al validar la extracción (se cablea en 3.3). Pendientes: una
+      lección del mismo cliente fuera de las 50 candidatas no se ve; textos libres del perfil pueden nombrar
+      un proveedor; guardar_formato devuelve un formato inactivo de la misma huella (3.3).
 - [ ] 3.3 Test + orquestador: omitir el análisis cuando la huella es conocida.
 - [ ] 3.4 Test + `prompt_builder.py`: capas 4 y 5; solo lecciones `validada`. La traza guarda id y
       versión de cada lección y ejemplo recuperado.

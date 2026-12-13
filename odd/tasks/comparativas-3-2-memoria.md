@@ -36,8 +36,9 @@ Task 3.2 of openspec/changes/comparativas-agente-formatos: functions only, over 
 
 | ID | Specs | Route | Commit |
 |---|---|---|---|
-| T1 | S1-S9 | inline TDD: services/extraccion/comparativas_agente/memoria.py + tests/extraccion_agente/test_memoria.py | |
-| T2 | S2, S5 | gentle-ai-verify (Risk item 2: tenant filter with service_role) + native review | |
+| T1 | S1-S9 | inline TDD: services/extraccion/comparativas_agente/memoria.py + tests/extraccion_agente/test_memoria.py | 3af2e7f |
+| T2 | S2, S5 | gentle-ai-verify (Risk item 2: tenant filter with service_role) + native review | PASS (L6); review-b1e21ab20b2702dc approved |
+| T3 | S3, S7, S2 | worker: review R3-001b/R3-002/R3-003/R3-004 and verify suggestions (L6) | 3ab54a8 |
 
 ## Log
 
@@ -62,3 +63,25 @@ Task 3.2 of openspec/changes/comparativas-agente-formatos: functions only, over 
   Worker risks kept as follow-ups: free-text profile fields (ubicacion_*, columnas, ambiguedades) may still name a
   provider; a same-client lesson beyond the top 50 by usage can be missed; two validated versions with the same hash
   inside one level are both kept.
+- L6. T2 2026-12-13: verify PASS S1-S9, no critical; real postgrest 2.30.0 builder probe (execute patched, no network):
+  every GET carries drogueria_id=eq.<drog>, lesson queries estado/retirada_en/doc_type, upsert ?on_conflict=
+  drogueria_id,doc_type,huella with Prefer resolution=ignore-duplicates, tipo_ejes=cs.{...}. uq_fdoc_huella exists live
+  (L9 of comparativas-3-1). Native review review-b1e21ab20b2702dc (risk, reliability; escalated item 2) approved with
+  advisories: R3-001 SQL pre-cut of 50 has no unique tiebreaker (and the examples query neither); same-client lesson
+  beyond the top 50 at formato/tipo levels can be missed (kept as follow-up); R3-002 no test of the ignored upsert
+  after an empty first select nor of the RuntimeError branch; R3-003 SQL vigente_desde desc puts NULLs first while
+  Python falls back to created_at; R3-004 describir_perfil output not pinned. Verify warnings/suggestions: same NULL
+  order; guardar_formato returns an inactive format of the same huella (3.3 must know); the fake returns whole rows
+  instead of the selected columns; a real-builder test would pin filters and on_conflict.
+- L7. T3 2026-12-13 (worker): SQL order usos_sin_correccion desc, vigente_desde desc nulls last, created_at desc, id desc
+  (examples created_at desc, id desc); Python key: client match, usos, dated above undated, vigente_desde,
+  created_at, id. Fake: select returns only the selected columns, order with Postgres NULL rules, upsert hooks.
+  New tests: id tiebreak at the 50-candidate cut and for examples, NULL vigente_desde last, concurrent save (same id,
+  one row), RuntimeError on empty read-back, exact describir_perfil text, real postgrest 2.30.0 builder (filters,
+  order, on_conflict, Prefer). RED 5 failed / 24 passed, GREEN 29 passed; tests/extraccion_agente + 0051 test 996
+  passed. Native assess of 3af2e7f..3ab54a8: medium, review not due (under budget, no escalation: tenant filters
+  unchanged and now pinned by the real-builder test). Task 3.2 DONE.
+  Open follow-ups: R3-001(a) same-client lesson beyond the top 50 at formato/tipo levels; free-text profile fields
+  (ubicacion_*, columnas, ambiguedades) may name a provider; two validated versions with the same hash inside one
+  level are both kept; the real-builder test depends on postgrest internals; guardar_formato returns an inactive
+  format of the same huella (3.3).
