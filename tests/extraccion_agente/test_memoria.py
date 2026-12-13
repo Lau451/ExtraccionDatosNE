@@ -4,7 +4,9 @@ inside one droguería (the extraction service uses service_role, so the filter i
 
 from __future__ import annotations
 
+import functools
 import itertools
+from collections import deque
 from types import SimpleNamespace
 
 import pytest
@@ -25,12 +27,15 @@ class _Consulta:
     def __init__(self, fake: "_FakeSupabase", tabla: str):
         self.fake, self.tabla = fake, tabla
         self.filtros: list[tuple[str, str, object]] = []
-        self.orden: list[tuple[str, bool]] = []
+        self.orden: list[tuple[str, bool, bool | None]] = []
         self.tope: int | None = None
         self.fila_nueva: dict | None = None
         self.ignorar_duplicados = False
+        self.columnas: list[str] | None = None
 
-    def select(self, *_a, **_k):
+    def select(self, columnas="*", *_a, **_k):
+        # Like PostgREST, only the selected columns come back ("*" = all of them).
+        self.columnas = None if columnas.strip() == "*" else [c.strip() for c in columnas.split(",")]
         return self
 
     def eq(self, columna, valor):
@@ -46,8 +51,8 @@ class _Consulta:
         self.filtros.append(("contains", columna, valor))
         return self
 
-    def order(self, columna, *, desc=False, **_k):
-        self.orden.append((columna, desc))
+    def order(self, columna, *, desc=False, nullsfirst=None, **_k):
+        self.orden.append((columna, desc, nullsfirst))
         return self
 
     def limit(self, n):
@@ -72,26 +77,54 @@ class _Consulta:
                     return False
         return True
 
+    def _comparar(self, a, b):
+        """Postgres ORDER BY: NULLS FIRST by default for desc, NULLS LAST for asc, unless nullsfirst says."""
+        for columna, desc, nulos_primero in self.orden:
+            va, vb = a.get(columna), b.get(columna)
+            if nulos_primero is None:
+                nulos_primero = desc
+            if va is None and vb is None:
+                continue
+            if va is None:
+                return -1 if nulos_primero else 1
+            if vb is None:
+                return 1 if nulos_primero else -1
+            if va == vb:
+                continue
+            antes = va > vb if desc else va < vb
+            return -1 if antes else 1
+        return 0
+
+    @staticmethod
+    def _disparar(fake, nombre):
+        gancho = getattr(fake, nombre)
+        if gancho is not None:
+            setattr(fake, nombre, None)  # fires once
+            gancho()
+
     def execute(self):
         self.fake.consultas.append(self)
         filas = self.fake.tablas.setdefault(self.tabla, [])
         if self.fila_nueva is not None:
-            clave = tuple(self.fila_nueva[c] for c in self.conflicto)
-            if any(tuple(f.get(c) for c in self.conflicto) == clave for f in filas):
-                assert self.ignorar_duplicados
-                return SimpleNamespace(data=[])
-            fila = {"id": f"{self.tabla}-{next(self.fake.ids)}", "activo": True, **self.fila_nueva}
-            filas.append(fila)
-            return SimpleNamespace(data=[fila])
-        resultado = [f for f in filas if self._cumple(f)]
-        for columna, desc in reversed(self.orden):
-            resultado.sort(
-                key=lambda f: (f.get(columna) is None, "" if f.get(columna) is None else f.get(columna)),
-                reverse=desc,
-            )
+            self._disparar(self.fake, "antes_de_upsert")
+            try:
+                clave = tuple(self.fila_nueva[c] for c in self.conflicto)
+                if any(tuple(f.get(c) for c in self.conflicto) == clave for f in filas):
+                    assert self.ignorar_duplicados
+                    return SimpleNamespace(data=[])
+                fila = {"id": f"{self.tabla}-{next(self.fake.ids)}", "activo": True, **self.fila_nueva}
+                filas.append(fila)
+                return SimpleNamespace(data=[fila])
+            finally:
+                self._disparar(self.fake, "despues_de_upsert")
+        resultado = sorted(
+            (f for f in filas if self._cumple(f)), key=functools.cmp_to_key(self._comparar)
+        )
         if self.tope is not None:
             resultado = resultado[: self.tope]
-        return SimpleNamespace(data=[dict(f) for f in resultado])
+        if self.columnas is None:
+            return SimpleNamespace(data=[dict(f) for f in resultado])
+        return SimpleNamespace(data=[{c: f[c] for c in self.columnas} for f in resultado])
 
 
 class _FakeSupabase:
@@ -99,6 +132,9 @@ class _FakeSupabase:
         self.tablas = {k: [dict(f) for f in v] for k, v in tablas.items()}
         self.consultas: list[_Consulta] = []
         self.ids = itertools.count(1)
+        # One-shot hooks around the next upsert: what another save or a delete does in between.
+        self.antes_de_upsert = None
+        self.despues_de_upsert = None
 
     def table(self, nombre):
         return _Consulta(self, nombre)
@@ -206,6 +242,72 @@ class TestGuardarFormato:
 
         assert formato_id != "fmt-ajeno"
         assert {f["drogueria_id"] for f in fake.tablas["formatos_documento"]} == {DROG, OTRA}
+
+    def test_otro_guardado_entre_la_busqueda_y_el_insert_deja_una_fila_y_el_mismo_id(self):
+        """Review R3-002: the first select finds nothing, another save of the same huella inserts the row
+        before this upsert runs, the upsert is ignored and both callers get the stored id."""
+        fake = _FakeSupabase()
+        ids_del_otro = []
+
+        def otro_guardado():
+            ids_del_otro.append(memoria.guardar_formato(
+                fake, drogueria_id=DROG, doc_type="comparativa", nombre="El otro",
+                huella="huella-1", perfil=_perfil(),
+            ))
+
+        fake.antes_de_upsert = otro_guardado
+
+        formato_id = memoria.guardar_formato(
+            fake, drogueria_id=DROG, doc_type="comparativa", nombre="Este", huella="huella-1", perfil=_perfil(),
+        )
+
+        [fila] = fake.tablas["formatos_documento"]
+        assert ids_del_otro == [fila["id"]]
+        assert formato_id == fila["id"]
+        assert fila["nombre"] == "El otro"
+        upserts = [c for c in fake.consultas if c.fila_nueva is not None]
+        assert len(upserts) == 2 and all(c.ignorar_duplicados for c in upserts)
+
+    def test_sin_fila_al_releer_despues_de_guardar_es_un_error(self):
+        """Review R3-002: if the read-back after the upsert finds no row (deleted in between), the save fails
+        loudly instead of returning nothing."""
+        fake = _FakeSupabase()
+        fake.despues_de_upsert = lambda: fake.tablas["formatos_documento"].clear()
+
+        with pytest.raises(RuntimeError, match="formato con huella 'huella-1' no encontrado después de guardarlo"):
+            memoria.guardar_formato(
+                fake, drogueria_id=DROG, doc_type="comparativa", nombre="n", huella="huella-1", perfil=_perfil(),
+            )
+
+
+# ---------------------------------------------------------------------------
+# R3-004: the profile text (the description, embedded by task 3.6)
+# ---------------------------------------------------------------------------
+
+
+class TestDescribirPerfil:
+    def test_texto_exacto_sin_proveedores(self):
+        assert memoria.describir_perfil(_perfil()) == (
+            "clase_documento: comparativa\n"
+            "layout: proveedores_en_columnas\n"
+            "marca_en: columna_propia\n"
+            "hojas: una\n"
+            "patron_renglon: ^\\d+$\n"
+            "columnas: precio: P. Unit., renglon: Renglón\n"
+            "ubicacion_marca: columna Marca\n"
+            "ubicacion_proveedor: encabezado de columna\n"
+            "no_cotiza: No cotiza\n"
+            "encabezados_repetidos: False\n"
+            "tablas_partidas_entre_paginas: False\n"
+            "numeracion_reinicia_por_seccion: False"
+        )
+
+    def test_las_columnas_no_dependen_del_orden_del_dict(self):
+        a = _perfil(columnas={"renglon": "Renglón", "precio": "P. Unit.", "marca": "Marca"})
+        b = _perfil(columnas={"marca": "Marca", "precio": "P. Unit.", "renglon": "Renglón"})
+
+        assert memoria.describir_perfil(a) == memoria.describir_perfil(b)
+        assert "columnas: marca: Marca, precio: P. Unit., renglon: Renglón\n" in memoria.describir_perfil(a)
 
 
 # ---------------------------------------------------------------------------
@@ -373,6 +475,52 @@ class TestRecuperar:
 
         assert ids == ["del-cliente", "nueva-muchos-usos", "vieja-muchos-usos"]
 
+    def test_sin_vigente_desde_queda_debajo_de_cualquier_leccion_con_fecha(self):
+        """Review R3-003: SQL orders vigente_desde desc nulls last; Python ranks the same way (a NULL
+        vigente_desde is older than any date, whatever its created_at), then created_at, then id."""
+        fake = _FakeSupabase(
+            formatos_documento=[_formato()],
+            formato_lecciones=[
+                _leccion("sin-fecha-creada-hace-poco", "formato", formato_id="fmt-1", vigente=None,
+                         created_at="2026-12-10"),
+                _leccion("con-fecha-vieja", "formato", formato_id="fmt-1", vigente="2026-01-01"),
+                _leccion("sin-fecha-creada-antes", "formato", formato_id="fmt-1", vigente=None,
+                         created_at="2026-11-01"),
+            ],
+        )
+
+        ids = [l.id for l in _recuperar(fake).lecciones]
+
+        assert ids == ["con-fecha-vieja", "sin-fecha-creada-hace-poco", "sin-fecha-creada-antes"]
+
+    def test_orden_sql_de_las_candidatas(self):
+        """Review R3-001(b)/R3-003: the 50-candidate pre-cut is deterministic (id last) and its recency
+        agrees with the Python order (vigente_desde desc nulls last)."""
+        fake = _FakeSupabase(formatos_documento=[_formato()])
+
+        _recuperar(fake)
+
+        lecciones = [c for c in fake.consultas if c.tabla == "formato_lecciones"]
+        assert len(lecciones) == 3
+        for consulta in lecciones:
+            assert consulta.orden == [
+                ("usos_sin_correccion", True, None),
+                ("vigente_desde", True, False),
+                ("created_at", True, None),
+                ("id", True, None),
+            ]
+        [ejemplos] = [c for c in fake.consultas if c.tabla == "formato_ejemplos"]
+        assert ejemplos.orden == [("created_at", True, None), ("id", True, None)]
+
+    def test_el_corte_de_50_candidatas_desempata_por_id(self):
+        """Review R3-001(b): with more than 50 tied candidates the SQL cut keeps the highest ids, the same
+        ones the Python tiebreaker picks, whatever the physical order of the rows."""
+        empatadas = [_leccion(f"f{i:02d}", "formato", formato_id="fmt-1") for i in range(60)]
+        fake = _FakeSupabase(formatos_documento=[_formato()], formato_lecciones=list(reversed(empatadas))[5:]
+                             + list(reversed(empatadas))[:5])
+
+        assert [l.id for l in _recuperar(fake).lecciones] == ["f59", "f58", "f57"]
+
     def test_la_mas_especifica_gana_ante_el_mismo_contenido(self):
         fake = _FakeSupabase(
             formatos_documento=[_formato()],
@@ -418,6 +566,18 @@ class TestRecuperar:
         assert ejemplos[0].fragmento_entrada == "in e2"
         assert ejemplos[0].salida_esperada == {"r": "e2"}
 
+    def test_ejemplos_con_la_misma_fecha_desempatan_por_id(self):
+        def ejemplo(id_):
+            return {"id": id_, "drogueria_id": DROG, "formato_id": "fmt-1", "created_at": "2026-12-01",
+                    "fragmento_entrada": "x", "salida_esperada": {}, "version_reglas": "V1"}
+
+        fake = _FakeSupabase(
+            formatos_documento=[_formato()],
+            formato_ejemplos=[ejemplo("e1"), ejemplo("e3"), ejemplo("e2")],
+        )
+
+        assert [e.id for e in _recuperar(fake).ejemplos] == ["e3", "e2"]
+
     def test_referencias_para_la_traza(self):
         fake = _FakeSupabase(
             formatos_documento=[_formato()],
@@ -434,3 +594,63 @@ class TestRecuperar:
             "lecciones": [{"id": "fmt-l1", "version": 3, "nivel": "formato"}],
             "ejemplos": ["e1"],
         }
+
+
+# ---------------------------------------------------------------------------
+# S2, S5: the requests the real postgrest builder sends (execute patched, no network)
+# ---------------------------------------------------------------------------
+
+
+class TestConElBuilderRealDePostgrest:
+    def test_filtros_orden_y_upsert_de_las_peticiones(self, monkeypatch):
+        from postgrest import SyncPostgrestClient
+        from postgrest._sync import request_builder
+
+        pedidos = []
+        # formatos_documento GETs, in order: recuperar finds fmt-1; guardar_formato finds nothing, then reads
+        # back the saved row.
+        formatos = deque([[{"id": "fmt-1"}], [], [{"id": "fmt-nuevo"}]])
+
+        def execute(self):
+            pedidos.append(self.request)
+            tabla = self.request.path.name
+            if self.request.http_method == "GET" and tabla == "formatos_documento":
+                return SimpleNamespace(data=formatos.popleft())
+            return SimpleNamespace(data=[])
+
+        monkeypatch.setattr(request_builder.SyncQueryRequestBuilder, "execute", execute)
+
+        with SyncPostgrestClient("http://localhost:1/rest/v1") as client:
+            _recuperar(client)
+            formato_id = memoria.guardar_formato(
+                client, drogueria_id=DROG, doc_type="comparativa", nombre="n", huella="huella-2",
+                perfil=_perfil(),
+            )
+
+        assert formato_id == "fmt-nuevo"
+        assert not formatos
+        gets = [p for p in pedidos if p.http_method == "GET"]
+        posts = [p for p in pedidos if p.http_method == "POST"]
+        assert len(gets) == 7 and len(posts) == 1 and len(pedidos) == 8
+        for pedido in gets:
+            assert pedido.params.get_list("drogueria_id") == [f"eq.{DROG}"], pedido.path
+
+        lecciones = [p for p in gets if p.path.name == "formato_lecciones"]
+        assert len(lecciones) == 3
+        for pedido in lecciones:
+            assert pedido.params.get_list("estado") == ["eq.validada"]
+            assert pedido.params.get_list("retirada_en") == ["is.null"]
+            assert pedido.params.get_list("doc_type") == ["eq.comparativa"]
+            assert pedido.params["order"] == (
+                "usos_sin_correccion.desc,vigente_desde.desc.nullslast,created_at.desc,id.desc"
+            )
+            assert pedido.params["limit"] == "50"
+        [ejemplos] = [p for p in gets if p.path.name == "formato_ejemplos"]
+        assert ejemplos.params["order"] == "created_at.desc,id.desc"
+
+        [upsert] = posts
+        assert upsert.path.name == "formatos_documento"
+        assert upsert.params["on_conflict"] == "drogueria_id,doc_type,huella"
+        assert "resolution=ignore-duplicates" in upsert.headers["Prefer"]
+        assert upsert.json["drogueria_id"] == DROG
+        assert "proveedores" not in upsert.json["perfil"]

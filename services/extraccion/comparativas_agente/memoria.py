@@ -14,8 +14,9 @@ Retrieval, from the most specific level to the most general:
    document's; an axis in "otro" retrieves no tipo lessons (no query at all).
 
 Hard filters on every level: drogueria_id, doc_type, estado validada and retirada_en IS NULL. Each level
-fetches a bounded candidate set ordered in SQL, sorts it in Python (PostgREST cannot order by "matches
-the client") by client match, usos_sin_correccion desc and recency desc, and cuts it to the level's quota.
+fetches a bounded candidate set ordered in SQL (usos_sin_correccion desc, vigente_desde desc nulls last,
+created_at desc, id desc), sorts it in Python (PostgREST cannot order by "matches the client") by client
+match and then the same keys, and cuts it to the level's quota.
 A lesson whose contenido_hash already came from a more specific level is dropped.
 
 Functions are sync and take the supabase client first (callers run them in a thread). Client errors
@@ -143,7 +144,8 @@ def guardar_formato(
 ) -> str:
     """Save a new format and return its id; a known (drogueria_id, doc_type, huella) returns the stored
     format's id and leaves it untouched. The insert ignores a duplicate, so two concurrent saves of the
-    same huella end with one row and both get its id."""
+    same huella end with one row and both get its id. A deactivated format (activo false) with the same
+    huella is returned as is, still inactive: the caller (task 3.3) must handle it."""
     existente = _buscar_formato_por_huella(client, drogueria_id=drogueria_id, doc_type=doc_type, huella=huella)
     if existente is not None:
         return existente
@@ -189,18 +191,21 @@ def _consulta_lecciones(client, *, drogueria_id: str, doc_type: str, ambito: Niv
 def _seleccionar(
     filas: list[dict], *, nivel: Nivel, cupo: int, cliente_id: Optional[str], vistos: set[str]
 ) -> list[LeccionRecuperada]:
-    """Deterministic order inside a level: client match, usos_sin_correccion desc, recency desc, id.
+    """Deterministic order inside a level: client match, usos_sin_correccion desc, then the SQL recency
+    (vigente_desde desc with NULL below any dated lesson, created_at desc) and id desc.
 
     The most specific level wins: a lesson whose content already came from a previous level (`vistos`)
     is dropped before the quota is cut, so it does not take a place of this level. Adds the kept
     hashes to `vistos`."""
 
     def clave(fila: dict):
-        recencia = fila.get("vigente_desde") or fila.get("created_at") or ""
+        vigente = fila.get("vigente_desde")
         return (
             cliente_id is not None and fila.get("cliente_id") == cliente_id,
             fila.get("usos_sin_correccion") or 0,
-            str(recencia),
+            vigente is not None,
+            str(vigente or ""),
+            str(fila.get("created_at") or ""),
             str(fila["id"]),
         )
 
@@ -222,8 +227,9 @@ def _seleccionar(
 def _candidatas(consulta) -> list[dict]:
     return (
         consulta.order("usos_sin_correccion", desc=True)
-        .order("vigente_desde", desc=True)
+        .order("vigente_desde", desc=True, nullsfirst=False)
         .order("created_at", desc=True)
+        .order("id", desc=True)
         .limit(_CANDIDATOS)
         .execute()
         .data
@@ -274,6 +280,7 @@ def recuperar(
             .eq("drogueria_id", drogueria_id)
             .eq("formato_id", formato_id)
             .order("created_at", desc=True)
+            .order("id", desc=True)
             .limit(MAX_EJEMPLOS)
             .execute()
             .data
