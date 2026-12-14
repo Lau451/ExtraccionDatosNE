@@ -303,8 +303,9 @@ ALTER TABLE formato_lecciones ENABLE ROW LEVEL SECURITY;
 CREATE POLICY flec_sel ON formato_lecciones FOR SELECT USING ((select get_rol()) IN ('superadmin','admin') AND (select mismo_tenant(drogueria_id)));
 ALTER TABLE formato_ejemplos ENABLE ROW LEVEL SECURITY;
 CREATE POLICY fej_sel ON formato_ejemplos FOR SELECT USING ((select get_rol()) IN ('superadmin','admin') AND (select mismo_tenant(drogueria_id)));
--- 0052: quita los privilegios por defecto de Supabase (anon y authenticated tenían todos); authenticated solo lee.
+-- 0051: el backend escribe con service_role.
 GRANT SELECT, INSERT, UPDATE, DELETE ON formatos_documento, formato_lecciones, formato_ejemplos TO service_role;
+-- 0052: quita los privilegios por defecto de Supabase (anon y authenticated tenían todos); authenticated solo lee.
 REVOKE ALL ON formatos_documento, formato_lecciones, formato_ejemplos FROM anon, authenticated;
 GRANT SELECT ON formatos_documento, formato_lecciones, formato_ejemplos TO authenticated;
 

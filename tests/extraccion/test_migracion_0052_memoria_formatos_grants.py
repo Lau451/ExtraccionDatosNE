@@ -47,3 +47,21 @@ def test_down_restores_the_default_privileges_the_live_database_had():
         "GRANT ALL ON formatos_documento, formato_lecciones, formato_ejemplos TO anon, authenticated; "
         "NOTIFY pgrst, 'reload schema';"
     )
+
+
+def _roles(sentencias: str, palabra: str) -> set[str]:
+    return {rol.strip() for rol in re.search(palabra + r" ([\w, ]+);", sentencias).group(1).split(",")}
+
+
+def test_down_reverts_exactly_the_roles_up_revoked():
+    # Verify of 3.5 T4: the down gives back privileges to the same roles the up took them from.
+    assert _roles(_sentencias(MIGRACION), "FROM") == _roles(_sentencias(DOWN), "TO") == {"anon", "authenticated"}
+
+
+def test_the_schema_snapshot_shows_the_0052_privileges():
+    # Review R3-001 of 3.5: docs/schema/rls_final.sql must not drift from what 0052 does.
+    snapshot = (REPO_ROOT / "docs" / "schema" / "rls_final.sql").read_text(encoding="utf-8")
+    bloque = snapshot.split("-- 0052:", 1)[1].split("\n\n", 1)[0]
+    en_snapshot = " ".join(" ".join(bloque.splitlines()[1:]).split())
+    assert en_snapshot == _sentencias(MIGRACION).replace(" NOTIFY pgrst, 'reload schema';", "")
+
