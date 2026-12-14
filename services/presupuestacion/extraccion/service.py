@@ -1487,12 +1487,15 @@ def _materializar_comparativa(
 def _traza_formato(resultado_path: str | None) -> tuple[str, dict[str, Any]] | None:
     """comparativas 3.3 S4, S6: `traza.huella` (str) and `traza.perfil` (dict, PerfilEstructura dump
     without proveedores) of the result JSON, or None when either is missing (a result stored before
-    3.3, no result file). An unreadable file raises: the caller logs it."""
+    3.3, no result file). An unreadable file, or a JSON whose top level is not an object, raises: the
+    caller logs it."""
     if not resultado_path:
         return None
     with open(resultado_path, encoding="utf-8") as archivo:
         resultado = json.load(archivo)
-    traza = resultado.get("traza") if isinstance(resultado, dict) else None
+    if not isinstance(resultado, dict):
+        raise ValueError(f"el resultado no es un objeto JSON: {type(resultado).__name__}")
+    traza = resultado.get("traza")
     if not isinstance(traza, dict):
         return None
     huella, perfil = traza.get("huella"), traza.get("perfil")

@@ -361,3 +361,137 @@ def test_licitacion_no_guarda_formato(tmp_path, monkeypatch):  # S6 (comparativa
     )
     assert entorno.correcciones == []
     assert cliente.consultas == []
+
+
+# --- Review suggestions of commit c2c9914 (L5) ---------------------------------------------------
+
+
+class _ClienteConEscrituraConcurrente(_ClienteFalso):
+    """Another validation saves the same (drogueria_id, 'comparativa', huella) between this save's
+    first lookup and its upsert (R3-001)."""
+
+    def ejecutar(self, registro):
+        if registro["op"] == "upsert":
+            fila = registro["fila"]
+            self.formatos.append(
+                {
+                    "id": "formato-del-otro",
+                    "activo": True,
+                    "drogueria_id": fila["drogueria_id"],
+                    "doc_type": fila["doc_type"],
+                    "huella": fila["huella"],
+                    "nombre": "Guardado por la otra validación",
+                }
+            )
+        return super().ejecutar(registro)
+
+
+class _ClienteQuePierdeLaFila(_ClienteFalso):
+    """The upsert reports success but the read-back finds nothing (the row vanished, R3-001)."""
+
+    def ejecutar(self, registro):
+        if registro["op"] == "upsert":
+            self.consultas.append(registro)
+            return _Respuesta([])
+        return super().ejecutar(registro)
+
+
+def test_guardado_concurrente_reusa_la_fila_del_otro(tmp_path, monkeypatch):  # R3-001, S6
+    entorno = _Entorno(monkeypatch, tmp_path, _TRAZA)
+    cliente = _ClienteConEscrituraConcurrente()
+
+    resultado = _validar(cliente)
+
+    assert resultado.model_dump() == _resultado_esperado()
+    assert entorno.correcciones == [_sin_cambios("formato-del-otro")]
+    assert [f["id"] for f in cliente.formatos] == ["formato-del-otro"]
+    assert cliente.formatos[0]["nombre"] == "Guardado por la otra validación"
+    assert _operaciones(cliente) == ["select", "upsert", "select"]
+    assert "update" not in _operaciones(cliente)
+
+
+def test_fila_desaparecida_tras_guardar_deja_formato_id_none(tmp_path, monkeypatch, caplog):  # R3-001
+    entorno = _Entorno(monkeypatch, tmp_path, _TRAZA)
+    cliente = _ClienteQuePierdeLaFila()
+
+    with caplog.at_level(logging.WARNING, logger=service.logger.name):
+        resultado = _validar(cliente)
+
+    assert resultado.model_dump() == _resultado_esperado()
+    assert entorno.correcciones == [_sin_cambios(None)]
+    assert entorno.actualizaciones[0]["validado"] is True
+    assert cliente.formatos == []
+    assert _operaciones(cliente) == ["select", "upsert", "select"]
+    [registro] = [r for r in caplog.records if "extraction_id=extraction-1" in r.getMessage()]
+    assert registro.levelno == logging.WARNING
+    assert "RuntimeError" in registro.getMessage()
+    assert "no encontrado después de guardarlo" in registro.getMessage()
+
+
+def test_guardar_formato_documento_sin_fila_tras_upsert_lanza(monkeypatch):  # R3-001
+    cliente = _ClienteQuePierdeLaFila()
+    fila = {"drogueria_id": "drogueria-1", "doc_type": "comparativa", "huella": "huella-1"}
+
+    try:
+        repo.guardar_formato_documento(cliente, fila)
+    except RuntimeError as exc:
+        assert "huella-1" in str(exc)
+    else:
+        raise AssertionError("guardar_formato_documento must raise when the read-back finds nothing")
+
+
+_PERFILES_COMPARADOS = [
+    _PERFIL,
+    {
+        **_PERFIL,
+        "layout": "mixto",
+        "columnas": {},
+        "no_cotiza": [],
+        "encabezados_repetidos": False,
+        "clase_documento": "acta_adjudicacion",
+        "marca_en": "celda_del_precio",
+        "hojas": "varias_validas",
+    },
+]
+
+
+def test_describir_perfil_igual_que_el_de_la_extraccion():  # R3-002
+    # Tests may import both services; production code does not cross imports (S5).
+    from services.extraccion.comparativas_agente import memoria
+    from services.extraccion.comparativas_agente.modelos import PerfilEstructura
+
+    for perfil_dict in _PERFILES_COMPARADOS:
+        perfil = PerfilEstructura(**perfil_dict, proveedores=["Alfa SA", "Beta"])
+        traza_perfil = memoria.perfil_sin_proveedores(perfil)
+        assert traza_perfil == perfil_dict
+        assert service._describir_perfil(traza_perfil) == memoria.describir_perfil(perfil)
+    assert service._describir_perfil(_PERFIL) == _DESCRIPCION
+
+
+def _resultado_ilegible(tmp_path, caso: str) -> str:
+    if caso == "inexistente":
+        return str(tmp_path / "no-existe.json")
+    path = tmp_path / f"{caso}.json"
+    path.write_text("{no es json" if caso == "malformado" else json.dumps([{"traza": _TRAZA}]), encoding="utf-8")
+    return str(path)
+
+
+def test_resultado_ilegible_deja_formato_id_none_con_advertencia(tmp_path, monkeypatch, caplog):  # R3-003
+    for caso in ("inexistente", "malformado", "no_es_objeto"):
+        directorio = tmp_path / caso
+        directorio.mkdir()
+        entorno = _Entorno(monkeypatch, directorio, _TRAZA)
+        entorno.extraccion["resultado_path"] = _resultado_ilegible(directorio, caso)
+        cliente = _ClienteFalso()
+        caplog.clear()
+
+        with caplog.at_level(logging.WARNING, logger=service.logger.name):
+            resultado = _validar(cliente)
+
+        assert resultado.model_dump() == _resultado_esperado(), caso
+        assert entorno.correcciones == [_sin_cambios(None)], caso
+        assert entorno.actualizaciones[0]["validado"] is True, caso
+        assert cliente.consultas == [], caso
+        registros = [r for r in caplog.records if "extraction_id=extraction-1" in r.getMessage()]
+        assert len(registros) == 1, caso
+        assert registros[0].levelno == logging.WARNING, caso
