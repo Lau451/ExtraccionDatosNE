@@ -1750,7 +1750,14 @@
       byte a byte. Los reprocesos usan las mismas capas. Visión: solo lecciones (decisión del usuario). Traza:
       lecciones {id, version, nivel} y ids de ejemplos, solo los que entraron. Conflictos: precedencia en el
       prompt; registrarlos queda para 4.4b. Pendiente: medir la redacción cuando haya lecciones (etapa 4).
-- [ ] 3.5 Test de aislamiento: una droguería no recupera formatos ni lecciones de otra.
+- [x] 3.5 Test de aislamiento: una droguería no recupera formatos ni lecciones de otra.
+      Hecho 2026-12-14 (odd/tasks/comparativas-3-5-aislamiento.md), decisión del usuario "Simulado + base
+      real": ff13010 (test simulado del nivel formato y ejemplos de otra droguería colgados del formato propio;
+      tests `integration` contra el proyecto de pruebas: un admin de A no ve filas de B, no puede escribir, y
+      la FK compuesta rechaza una lección o ejemplo de B con formato de A). Hallazgo: anon y authenticated
+      tenían todos los privilegios por defecto en las 3 tablas (solo el RLS frenaba las escrituras); migración
+      0052 (4ad4e7e, 021985b) los revoca y deja SELECT a authenticated. Aplicada en pruebas: 8/8 integration.
+      Pendientes: aplicar 0052 en producción; terceros y marcas tienen la misma exposición (fuera de alcance).
 - [ ] 3.6 Verificar PA-2 y PA-5. Migración: `CREATE EXTENSION vector`, columna `embedding` e índice.
 - [ ] 3.7 Test + `memoria.py`: recuperación por similitud con umbral; vacío por debajo del umbral.
       Si la medición 3.8 muestra que la huella y la similitud no alcanzan, evaluar búsqueda híbrida
