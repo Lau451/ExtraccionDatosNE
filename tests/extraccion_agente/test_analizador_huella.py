@@ -1,4 +1,4 @@
-"""Structural fingerprint from the real header row (odd comparativas-3-5b-huella T1, S2, S3).
+"""Structural fingerprint from the real header row (odd comparativas-3-5b-huella T1, T3, S2, S3, S6).
 
 The fragments copy the shapes measured in odd/mediciones/huella-comparativas-3-6.md: a sheet whose first row
 is blank or holds column numbers (pandas reads it with header=None), a first row of provider names (624.26),
@@ -177,6 +177,162 @@ def test_la_huella_es_determinista_y_no_llama_al_modelo():
 def test_el_layout_sigue_en_la_huella():
     documento = _paginas(_tabla(ENCABEZADO))
     assert an.huella_estructural(_perfil(), documento) != an.huella_estructural(_perfil("mixto"), documento)
+
+
+# --- S6: every word of the header row, not only the title list (collisions) ----------------------------
+
+
+def test_columnas_fuera_de_la_lista_de_titulos_distinguen_plantillas():
+    # L4 R3-001: two templates that differ only in columns outside the title list collided.
+    con_monodroga = _paginas(_tabla(["Renglón", "Producto", "Cantidad", "Precio", "Monodroga", "Concentración"]))
+    con_lote = _paginas(_tabla(["Renglón", "Producto", "Cantidad", "Precio", "Lote", "Vencimiento"]))
+
+    assert an.encabezados_de_huella(_perfil(), con_lote) == [
+        "cantidad", "lote", "precio", "producto", "renglon", "vencimiento"]
+    assert an.huella_estructural(_perfil(), con_monodroga) != an.huella_estructural(_perfil(), con_lote)
+
+
+def test_una_fila_de_columnas_farmaceuticas_se_encuentra_como_encabezado():
+    # L4 R3-001: a header row made of pharma column words outside the old list fell under the S2 guard.
+    documento = _hoja(VACIA[:4], ["Monodroga", "Concentración", "Vencimiento", "Bonificación"],
+                      ["IBUPROFENO", "400 MG", "10/2027", "5%"])
+
+    assert an.encabezados_de_huella(_perfil(), documento) == ["bonificacion", "concentracion", "monodroga",
+                                                              "vencimiento"]
+    assert an.huella_estructural(_perfil(), documento) is not None
+
+
+def test_un_encabezado_de_dos_niveles_combina_ambas_filas():
+    # L4 verify: 'DATOS DEL RENGLON | OFERTA DEL PROVEEDOR' over the column titles; the second row was never read.
+    def documento(*columnas: str) -> list[Fragmento]:
+        return _paginas(_tabla(["DATOS DEL RENGLON", "", "", "OFERTA DEL PROVEEDOR", ""],
+                               ["Renglón", "Descripción", "Cantidad", *columnas],
+                               ["1", "IBUPROFENO 400", "100", "BAGO", "12,50"]))
+
+    marca = documento("Marca", "Precio unitario")
+    laboratorio = documento("Laboratorio", "Precio total")
+
+    assert an.encabezados_de_huella(_perfil(), marca) == ["cantidad", "datos renglon", "descripcion", "marca",
+                                                          "oferta proveedor", "precio unitario", "renglon"]
+    assert an.huella_estructural(_perfil(), marca) != an.huella_estructural(_perfil(), laboratorio)
+
+
+@pytest.mark.parametrize("una, otra", [
+    (["Item", "Producto Solicitado", "Cantidad", "Precio"], ["Item", "Producto Ofrecido", "Cantidad", "Precio"]),
+    (["Item", "Producto", "Cantidad", "Precio c/IVA"], ["Item", "Producto", "Cantidad", "Precio s/IVA"]),
+])
+def test_las_palabras_que_distinguen_dos_columnas_se_conservan(una, otra):
+    # L4 verify: 'Producto Ofrecido' and 'Producto Solicitado' both became 'producto'; c/IVA and s/IVA both 'precio iva'.
+    assert an.huella_estructural(_perfil(), _paginas(_tabla(una))) != an.huella_estructural(_perfil(), _paginas(_tabla(otra)))
+
+
+# --- S6: the same template stays together (fragmentation) ----------------------------------------------
+
+
+def test_nombres_parciales_de_proveedor_no_entran_en_la_huella():
+    # L4 R3-002: provider header cells not exactly equal to the profile's names ('DROGUERIA PRECIO S.A.' for
+    # 'DROGUERIA PRECIO', 'LABORATORIO ELEA' for 'ELEA') leaked 'precio' and 'laboratorio'.
+    perfil = _perfil("proveedores_en_columnas", ["DROGUERIA PRECIO", "ELEA", "NUEVA ERA ROSARIO"])
+    parciales = _paginas(_tabla(["Renglón", "Detalle", "Marca", "DROGUERIA PRECIO S.A.", "LABORATORIO ELEA",
+                                 "NUEVA ERA ROSARIO S.R.L.", "MARCA ELEA"],
+                                ["1", "IBUPROFENO", "BAGO", "1,00", "2,00", "3,00", "ELEA"]))
+    sin_proveedores = _paginas(_tabla(["Renglón", "Detalle", "Marca"], ["1", "IBUPROFENO", "BAGO"]))
+
+    assert an.encabezados_de_huella(perfil, parciales) == ["detalle", "marca", "renglon"]
+    assert an.huella_estructural(perfil, parciales) == an.huella_estructural(perfil, sin_proveedores)
+
+
+def test_una_celda_de_proveedor_con_una_palabra_de_titulo_no_entra():
+    # L4 verify: a provider named with a title word ('DROGUERIA PRECIO') heads its own column.
+    perfil = _perfil("proveedores_en_columnas", ["DROGUERIA PRECIO", "FARMACIA TOTAL"])
+    documento = _paginas(_tabla(["Renglón", "Detalle", "Precio", "DROGUERIA PRECIO", "FARMACIA TOTAL"]))
+
+    assert an.encabezados_de_huella(perfil, documento) == ["detalle", "precio", "renglon"]
+
+
+@pytest.mark.parametrize("numero", ["N°", "Nº", "No", "Nro", "N.º"])
+def test_las_formas_de_numero_son_la_misma_palabra(numero):
+    # L4 verify: 'N°' normalized to 'n' and 'Nº' to 'no', so the same template split.
+    documento = _paginas(_tabla([numero, "Producto", "Cantidad"]))
+    assert an.huella_estructural(_perfil(), documento) == an.huella_estructural(
+        _perfil(), _paginas(_tabla(["N°", "Producto", "Cantidad"])))
+
+
+def test_un_nombre_pegado_en_pocas_copias_del_encabezado_no_entra():
+    # ANAULA: the page header repeats on every page and, on a few, the PDF reader put a laboratory name in the
+    # 'Descripción' cell. A cell that is not a title and appears in under half of the header rows is not a column.
+    encabezado = ["Proveedor", "Item", "Cant", "Descripción", "Unidad", "PU", "Importe"]
+    pegado = ["Proveedor", "Item", "Cant", "RAYMOS", "Unidad", "PU", "Importe"]
+    paginas = _paginas(*[_tabla(encabezado, ["", "1", "105", "X", "Unidad", "", ""]) for _ in range(3)],
+                       _tabla(pegado, ["", "2", "40", "Y", "Unidad", "", ""]))
+
+    assert an.encabezados_de_huella(_perfil(), paginas) == ["cant", "descripcion", "importe", "item", "proveedor",
+                                                            "pu", "unidad"]
+
+
+def test_un_proveedor_sin_listar_junto_a_un_titulo_repetido_no_entra():
+    # 5.1 - Comparativa 2026-217: 'MARCA MARENGO' among the provider columns, MARENGO missing from the profile.
+    def documento(proveedores: list[str]) -> list[Fragmento]:
+        return _paginas(_tabla(["R", "CANT", "DETALLE", *[f"MARCA {p}" for p in proveedores]],
+                               ["1", "20", "SALBUTAMOL", "CASSARA", "", ""]))
+
+    sin_listar = an.encabezados_de_huella(_perfil("proveedores_en_columnas", ["PHARMAKON", "ROFREN"]),
+                                          documento(["PHARMAKON", "MARENGO", "ROFREN"]))
+
+    assert sin_listar == ["cant", "detalle", "marca", "r"]
+    assert sin_listar == an.encabezados_de_huella(_perfil("proveedores_en_columnas", ["NUEVA ERA", "OPTICA"]),
+                                                  documento(["NUEVA ERA", "OPTICA", ""]))
+
+
+def test_una_palabra_de_los_datos_pegada_a_un_titulo_no_entra():
+    # Bionexo: the preferred brand of each item is glued into its 'Cantidad Unidades Marcas Preferidas' title.
+    def documento(marca: str) -> list[Fragmento]:
+        return _paginas(_tabla(["Item", f"Cantidad Unidades Marcas {marca} Preferidas", "Proveedor", "Precio Unitario"],
+                               ["1", f"CATETER 18G {marca} X1", "Alquimia S.R.L.", "$ 999,00"]))
+
+    assert an.encabezados_de_huella(_perfil(), documento("Jelco")) == [
+        "cantidad unidades marcas preferidas", "item", "precio unitario", "proveedor"]
+    assert an.huella_estructural(_perfil(), documento("Jelco")) == an.huella_estructural(_perfil(),
+                                                                                         documento("Doncella"))
+
+
+TOTALES = """Total renglones adjudicados cantidad importe total
+Página 4 de 4"""
+
+
+def test_el_pdf_de_texto_toma_solo_su_encabezado_y_no_los_totales():
+    # L4 R3-003: the text fallback took every qualifying line, a totals line on the last page included.
+    perfil = _perfil("bloque_por_proveedor", ["BIOMED SA", "MERALD SRL"])
+    pagina = F_LPR.format(numero="034", proveedor="BIOMED SA", producto="KETOROLAC 10 MG COMP. - Microsules")
+    con_totales = _paginas(pagina, pagina, TOTALES)
+
+    assert an.encabezados_de_huella(perfil, con_totales) == [
+        "n codigo descripcion producto c adj p u s iva iva p u c iva sub total"]
+    assert an.huella_estructural(perfil, con_totales) == an.huella_estructural(perfil, _paginas(pagina))
+
+
+# --- Degenerate inputs (L4 verify) ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("fragmentos", [
+    [],
+    _paginas("||"),
+    _paginas("| --- | --- |"),
+    _paginas("   \n\t\n "),
+    _paginas("| 1 | 2 | 3 |\n| 4 | 5 | 6 |"),
+])
+def test_entradas_degeneradas_no_tienen_encabezados_ni_huella(fragmentos):
+    assert an.encabezados_de_huella(_perfil(), fragmentos) == []
+    assert an.huella_estructural(_perfil(), fragmentos) is None
+
+
+def test_una_fila_de_datos_sin_digitos_antes_del_encabezado_se_saltea():
+    # A data row with no digits ('ALGODON | DONCELLA | AROSSA') before the header row is not the header.
+    con_fila = _paginas(_tabla(["ALGODON", "DONCELLA", "AROSSA"], ["Item", "Producto", "Proveedor"]))
+
+    assert an.encabezados_de_huella(_perfil(), con_fila) == ["item", "producto", "proveedor"]
+    assert an.huella_estructural(_perfil(), con_fila) == an.huella_estructural(
+        _perfil(), _paginas(_tabla(["Item", "Producto", "Proveedor"])))
 
 
 # --- S2: a document without any header has no huella ---------------------------------------------------

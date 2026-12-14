@@ -724,76 +724,219 @@ def _es_encabezado(celdas: list[str]) -> bool:
     return bool(llenas) and con_digitos * 2 < len(llenas)
 
 
-# Words of a column title in these documents (normalized by _normalizar: no accents, no digits). A header
-# row is told apart from a title, a provider row or a data row by them, and only they go into the huella:
-# a provider name, a hospital or a product never does (odd comparativas-3-5b-huella S3).
+# Words of a column title in these documents (normalized by _normalizar: no accents, no digits). They only
+# find the header row (odd comparativas-3-5b-huella S6): once found, every word of its cells goes into the
+# huella, so two templates that differ in a column outside this list ('Monodroga', 'Lote') do not collide.
 _PALABRAS_DE_TITULO = frozenset("""
 r reng renglon renglones item items n no nro numero orden alter alternat alternativa
 cant cantidad cantidades adj unid unidad unidades medida
 descripcion detalle articulo producto productos insumo insumos nombre generico comercial forma farmaceutica
-presentacion codigo
+presentacion presentaciones codigo
 precio precios p u pu unit unitario unitarios total totales importe subtotal sub costo valor iva menor minimo
 marca marcas laboratorio laboratorios observacion observaciones comentario comentarios embalaje identificacion modelo
 proveedor proveedores oferente oferentes razon social adjudicado adjudicatario entrega plazo
+monodroga droga drogas principio activo concentracion vencimiento lote lotes bonificacion descuento
+oferta ofertas ofertado ofertada ofrecido ofrecida solicitado solicitada cotizacion cotizado cotizada
+origen envase envases certificado
 """.split())
-# Words that do not count either way ('Marca / detalle del Excel', 'Producto según PDF').
-_PALABRAS_VACIAS = frozenset("de del la las el los y o a en con por para sin segun s".split())
+# Words that do not count either way ('Marca / detalle del Excel', 'Producto según PDF'). 's' and 'c' are
+# not here: 'Precio s/IVA' and 'Precio c/IVA' are different columns.
+_PALABRAS_VACIAS = frozenset("de del al la las el los y o a en con por para sin segun".split())
+# 'N°' normalizes to 'n', 'Nº' to 'no', 'N.º' to 'n o': the same column title, one word.
+_FORMAS_DE_NUMERO = frozenset({"n", "no", "nro", "nros"})
+# What a provider's name carries besides the name itself: 'S.A.', 'S.R.L.' (normalized letter by letter),
+# 'DROGUERIA X', 'LABORATORIO X'. A header cell naming the provider with or without them is the provider.
+_SUFIJOS_SOCIETARIOS = frozenset("sa srl sas saic sacif saci sh sc ltda cia s r l c i f h".split())
+_RUBROS_DE_PROVEEDOR = frozenset(
+    "drogueria droguerias drog laboratorio laboratorios lab labs distribuidora distribuidor farmacia".split())
 
 
-def _titulo(texto: str) -> str:
-    """The column-title words of a cell or line, in order ('Precio, marca y comentario' -> 'precio marca
-    comentario'), or '' when it is not a title: a 'label: value' cell ('ABBOCATH N 24 Código: 90003'), or
-    fewer than half of its words are title words (a description glued into the header row by the PDF
-    reader, a provider name, a hospital)."""
-    if _ROTULO_CON_VALOR.search(texto):
-        return ""
-    palabras = [p for p in _normalizar(texto).split() if p not in _PALABRAS_VACIAS]
-    titulo = [p for p in palabras if p in _PALABRAS_DE_TITULO]
-    return " ".join(titulo) if titulo and len(titulo) * 2 >= len(palabras) else ""
+def _palabras(texto: str) -> list[str]:
+    """The words of a cell or line as the huella keeps them: normalized, stop words out, N°/Nº/No/Nro as 'n'."""
+    return ["n" if p in _FORMAS_DE_NUMERO else p for p in _normalizar(texto).split() if p not in _PALABRAS_VACIAS]
 
 
-def _titulos_de_fila(celdas: list[str], proveedores: set[str]) -> set[str]:
-    """The titles of a table row when it is a header row: it looks like one (_es_encabezado: fewer than half
-    of its filled cells have digits) and has 2+ distinct titles, a cell naming one of the providers left out.
-    Empty otherwise: a blank row, a row of column numbers, the providers' row, a data row, a title."""
+def _es_titulo(palabras: list[str]) -> bool:
+    """At least half of the words are column-title words."""
+    return bool(palabras) and sum(p in _PALABRAS_DE_TITULO for p in palabras) * 2 >= len(palabras)
+
+
+@dataclass(frozen=True)
+class _Proveedor:
+    palabras: frozenset[str]
+    clave: tuple[str, ...]
+
+
+def _proveedores_de_huella(perfil: PerfilEstructura) -> list[_Proveedor]:
+    """The profile's providers by the words that identify them: the name without its legal suffix and its
+    'DROGUERIA'/'LABORATORIO' (kept when the rest is only title words: 'DROGUERIA PRECIO'). A name made only of
+    title words ('TOTAL') cannot be told from a column title and is left out."""
+    proveedores = []
+    for nombre in perfil.proveedores:
+        palabras = _palabras(nombre)
+        clave = [p for p in palabras if p not in _SUFIJOS_SOCIETARIOS and p not in _RUBROS_DE_PROVEEDOR]
+        if not clave or all(p in _PALABRAS_DE_TITULO for p in clave):
+            clave = [p for p in palabras if p not in _SUFIJOS_SOCIETARIOS]
+        if clave and not all(p in _PALABRAS_DE_TITULO for p in clave):
+            proveedores.append(_Proveedor(frozenset(palabras), tuple(clave)))
+    return proveedores
+
+
+def _nombra_proveedor(palabras: list[str], proveedores: list[_Proveedor]) -> _Proveedor | None:
+    """The provider a header cell names, also partially: 'DROGUERIA PRECIO S.A.' or 'LABORATORIO ELEA' for
+    'DROGUERIA PRECIO' or 'ELEA', 'DROGUERIA AFEX' for 'DROGUERIA AFEX FARMACEUTICA S.R.L.', 'FARMACÉUT ICA' cut
+    by the PDF reader for 'FARMACEUTICA'."""
+    propias = [p for p in palabras if p not in _SUFIJOS_SOCIETARIOS and p not in _RUBROS_DE_PROVEEDOR]
+    distintiva = bool(propias) and not all(p in _PALABRAS_DE_TITULO for p in propias)
+    for proveedor in proveedores:
+        if (set(proveedor.clave) <= set(palabras)
+                or (distintiva and set(propias) <= proveedor.palabras)
+                or (distintiva and "".join(propias) == "".join(proveedor.clave))):
+            return proveedor
+    return None
+
+
+@dataclass(frozen=True)
+class _Celda:
+    palabras: tuple[str, ...]
+    titulo: bool    # a column title (_es_titulo), or what is left of a provider cell ('MARCA PHARMAKON' -> 'marca')
+    columna: bool   # not a title but may be a column of its own: no digits, not a 'label:' cell, not an abbreviation
+
+
+def _celdas_de_encabezado(celdas: list[str], proveedores: list[_Proveedor]) -> list[_Celda]:
+    """The cells of a table row when it is a header row: it looks like one (_es_encabezado: fewer than half of
+    its filled cells have digits) and 2+ distinct cells are column titles. A cell naming a provider keeps only
+    its title words; a 'label: value' cell is left out. Empty otherwise: a blank row, a row of column numbers,
+    the providers' row, a data row, a title."""
     if not _es_encabezado(celdas):
-        return set()
-    titulos = {_titulo(c) for c in celdas if c and _normalizar(c) not in proveedores} - {""}
-    return titulos if len(titulos) >= 2 else set()
+        return []
+    resultado = []
+    for celda in celdas:
+        palabras = _palabras(celda)
+        if not palabras or _ROTULO_CON_VALOR.search(celda):
+            continue
+        proveedor = _nombra_proveedor(palabras, proveedores)
+        if proveedor is not None:
+            resto = tuple(p for p in palabras if p not in proveedor.palabras and p not in _SUFIJOS_SOCIETARIOS
+                          and p not in _RUBROS_DE_PROVEEDOR and p in _PALABRAS_DE_TITULO)
+            if resto:
+                resultado.append(_Celda(resto, True, False))
+        elif _es_titulo(palabras):
+            resultado.append(_Celda(tuple(palabras), True, False))
+        else:
+            # A cell with digits is data the PDF reader glued into the header row ('CANULA ... N° 7-'); one
+            # with ':' is a label ('CONFECCIONÓ:'); words of 3 letters or fewer are abbreviations the reader
+            # cuts ('Alt' / 'Al'), too unstable to tell templates apart.
+            columna = (not any(c.isdigit() for c in celda) and ":" not in celda
+                       and any(len(p) > 3 for p in palabras))
+            resultado.append(_Celda(tuple(palabras), False, columna))
+    return resultado if len({c.palabras for c in resultado if c.titulo}) >= 2 else []
+
+
+def _es_segundo_nivel(celdas: list[_Celda]) -> bool:
+    """A header row under another one that completes it (a two-level header): 2+ of its cells are made only of
+    title words ('Renglón | Descripción | Cantidad' under 'DATOS DEL RENGLON | OFERTA DEL PROVEEDOR'). A data
+    row that happens to read as a header ('Insumos Salud | No cotiza', a provider that does not quote) is not."""
+    return sum(all(p in _PALABRAS_DE_TITULO for p in c.palabras) for c in celdas if c.titulo) >= 2
 
 
 def _titulo_de_linea(linea: str) -> str:
     """A line of text that is a header ('N° Código Descripción Producto C.Adj P.U.s/Iva ...'): 3+ distinct
-    title words, at least 60% of its words. Its title words in order, '' otherwise."""
-    palabras = [p for p in _normalizar(linea).split() if p not in _PALABRAS_VACIAS]
+    title words, at least 60% of its words. All its words in order, '' otherwise."""
+    palabras = _palabras(linea)
     titulo = [p for p in palabras if p in _PALABRAS_DE_TITULO]
-    return " ".join(titulo) if len(set(titulo)) >= 3 and len(titulo) * 10 >= len(palabras) * 6 else ""
+    return " ".join(palabras) if len(set(titulo)) >= 3 and len(titulo) * 10 >= len(palabras) * 6 else ""
+
+
+@dataclass
+class _Encabezados:
+    bloques: list[tuple[int, list[_Celda]]]   # (cells of its row, header cells) of the header block of each table
+    datos: set[str]                           # the words of every other row: data, not column titles
+
+
+def _bloques_de_encabezado(fragmentos: list[Fragmento], proveedores: list[_Proveedor]) -> _Encabezados:
+    """The header block of every markdown table: its first header row and the rows right under it that complete
+    it (_es_segundo_nivel). A row with a single filled cell, the whole header in one cell, is read as a line
+    (_titulo_de_linea). The words of every row that is not a header row are the document's data."""
+    encabezados = _Encabezados([], set())
+    for fragmento in fragmentos:
+        for tabla in _filas_de_tablas(fragmento.texto):
+            bloque: list[_Celda] | None = None
+            abierto = False
+            for celdas in tabla:
+                filas = _celdas_de_encabezado(celdas, proveedores)
+                llenas = [c for c in celdas if c]
+                if bloque is None and not filas and len(llenas) == 1 and (linea := _titulo_de_linea(llenas[0])):
+                    encabezados.bloques.append((1, [_Celda(tuple(linea.split()), True, False)]))
+                    bloque, abierto = [], False
+                elif bloque is None and filas:
+                    bloque, abierto = list(filas), True
+                    encabezados.bloques.append((len(celdas), bloque))
+                elif abierto and filas and _es_segundo_nivel(filas):
+                    bloque.extend(filas)
+                else:
+                    abierto = False
+                    if not filas:
+                        encabezados.datos.update(p for celda in celdas for p in _palabras(celda))
+    return encabezados
+
+
+def _lineas_de_encabezado(fragmentos: list[Fragmento]) -> set[str]:
+    """The header line(s) of a document read as plain text: its first header line, and any header line that
+    repeats on 2+ pages (a page header), once. A totals or footer line that happens to read as a header is
+    not one of them."""
+    por_fragmento = [
+        [t for t in (_titulo_de_linea(linea.strip()) for linea in fragmento.texto.splitlines()
+                     if not linea.strip().startswith("|")) if t]
+        for fragmento in fragmentos
+    ]
+    primeras = [lineas[0] for lineas in por_fragmento if lineas]
+    if not primeras:
+        return set()
+    veces = Counter(t for lineas in por_fragmento for t in set(lineas))
+    return {primeras[0]} | {t for t, n in veces.items() if n >= 2}
+
+
+def _textos_del_bloque(celdas: list[_Celda], datos: set[str]) -> set[str]:
+    """The cells of a header block as the huella keeps them: a title, or a cell that may be a column, with its
+    words, except a word outside the title list that also shows up in the document's data rows (a name glued
+    into the header: an unlisted provider, a brand). When 3+ cells share the same title words and differ in the
+    rest ('MARCA PHARMAKON | MARCA MARENGO | MARCA ROFREN'), the rest is the providers' names: those cells keep
+    only their title words."""
+    textos: list[tuple[tuple[str, ...], str]] = []
+    for celda in celdas:
+        if celda.titulo or celda.columna:
+            palabras = [p for p in celda.palabras if p in _PALABRAS_DE_TITULO or p not in datos]
+            if palabras:
+                textos.append((tuple(p for p in palabras if p in _PALABRAS_DE_TITULO), " ".join(palabras)))
+    por_titulo: dict[tuple[str, ...], list[str]] = {}
+    for titulo, texto in textos:
+        if titulo:
+            por_titulo.setdefault(titulo, []).append(texto)
+    nombres = {titulo for titulo, grupo in por_titulo.items() if len(grupo) >= 3 and len(set(grupo)) > 1}
+    return {" ".join(titulo) if titulo in nombres else texto for titulo, texto in textos}
 
 
 def encabezados_de_huella(perfil: PerfilEstructura, fragmentos: list[Fragmento]) -> list[str]:
-    """What the huella hashes besides the layout, sorted: the titles of the header row of every markdown
-    table (its first row that is one, _titulos_de_fila; a row with a single filled cell, the whole header
-    in one cell, is read as a line). A document with no header row in any table (a PDF read as plain text)
-    takes its header lines instead (_titulo_de_linea). Empty when the document has no header at all."""
-    proveedores = {_normalizar(p) for p in perfil.proveedores} - {""}
+    """What the huella hashes besides the layout, sorted: the cells of the header block of every markdown table
+    (_bloques_de_encabezado) with all their words, a provider's name left out (S6: the title words only find
+    the header row). A word outside the title list that also shows up in the document's data rows is a name
+    glued into the header (an unlisted provider, a brand: 'MARCA MARENGO', 'Marcas Jelco Preferidas') and is
+    left out; a cell that is not a title enters only when it may be a column (_Celda.columna). A cell enters
+    when it appears in at least half of the header blocks of its shape (the same number of cells): a name
+    the PDF reader put in a few copies of a repeated page header, or a footer row that reads as a header,
+    is not a column. A document with no header block in any table (a PDF read as plain text) takes its
+    header line(s) instead (_lineas_de_encabezado). Empty when the document has no header at all."""
+    encabezados = _bloques_de_encabezado(fragmentos, _proveedores_de_huella(perfil))
+    por_forma: dict[int, list[set[str]]] = {}
+    for forma, celdas in encabezados.bloques:
+        por_forma.setdefault(forma, []).append(_textos_del_bloque(celdas, encabezados.datos))
     titulos: set[str] = set()
-    for fragmento in fragmentos:
-        for filas in _filas_de_tablas(fragmento.texto):
-            for celdas in filas:
-                llenas = [c for c in celdas if c]
-                de_fila = _titulos_de_fila(celdas, proveedores)
-                if not de_fila and len(llenas) == 1:
-                    de_fila = {_titulo_de_linea(llenas[0])} - {""}
-                if de_fila:
-                    titulos |= de_fila
-                    break
+    for bloques in por_forma.values():
+        veces = Counter(texto for textos in bloques for texto in textos)
+        titulos |= {texto for texto, n in veces.items() if n * 2 >= len(bloques)}
     if not titulos:
-        for fragmento in fragmentos:
-            for linea in fragmento.texto.splitlines():
-                limpia = linea.strip()
-                if limpia and not limpia.startswith("|"):
-                    titulos.add(_titulo_de_linea(limpia))
-        titulos.discard("")
+        titulos = _lineas_de_encabezado(fragmentos)
     return sorted(titulos)
 
 
@@ -802,8 +945,9 @@ def huella_estructural(perfil: PerfilEstructura, fragmentos: list[Fragmento]) ->
     the document has no header: a huella of the layout alone would put unrelated templates together, so
     such a document is recognized as no format and saves none (odd comparativas-3-5b-huella S2).
 
-    The titles come from the document, not from the model, and only their column-title words: two files
-    of the same template with other providers, prices or numbers match. Deterministic, no model call.
+    The titles come from the document, not from the model, with every word of the header cells but the
+    providers' names, numbers and data glued in: two files of the same template with other providers,
+    prices or numbers match. Deterministic, no model call.
     """
     encabezados = encabezados_de_huella(perfil, fragmentos)
     if not encabezados:
