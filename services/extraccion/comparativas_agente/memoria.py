@@ -94,7 +94,9 @@ class MemoriaRecuperada:
 # ---------------------------------------------------------------------------
 
 
-def _perfil_sin_proveedores(perfil: PerfilEstructura) -> dict[str, Any]:
+def perfil_sin_proveedores(perfil: PerfilEstructura) -> dict[str, Any]:
+    """The profile as formatos_documento.perfil stores it: the JSON dump without the provider list. Also the
+    result trace's "perfil" (task 3.3), which validation saves as the format."""
     return perfil.model_dump(mode="json", exclude={"proveedores"})
 
 
@@ -158,7 +160,7 @@ def guardar_formato(
         "clase_documento": perfil.clase_documento,
         "marca_en": perfil.marca_en,
         "hojas": perfil.hojas,
-        "perfil": _perfil_sin_proveedores(perfil),
+        "perfil": perfil_sin_proveedores(perfil),
         "descripcion": descripcion if descripcion is not None else describir_perfil(perfil),
     }
     client.table(_FORMATOS).upsert(

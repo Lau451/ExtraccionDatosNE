@@ -39,7 +39,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 from uuid import UUID
 
 from google.genai import types
@@ -1211,16 +1211,23 @@ def _procesar_con_agente(
     extension: str,
     cliente: str,
     instrucciones_extra: Optional[str],
+    *,
+    drogueria_id: Optional[str] = None,
+    cliente_id: Optional[str] = None,
+    client: Any = None,
 ) -> ResultadoComparativa:
     """COMPARATIVAS_AGENTE=on: extract with comparativas_agente.ejecutar and write the same
-    outputs as the previous flow (design 2).
+    outputs as the previous flow (design 2). drogueria_id, cliente_id and client go to the agent
+    only when given (its format memory lookup, task 3.3): without them it is called as before.
 
     - CSV: the included offers, same columns, cleaning, order and path as _filas_csv and
       _escribir_csv. Excluded offers never reach it (spec, "resultado completo").
     - JSON next to the CSV (version RESULTADO_JSON_VERSION_AGENTE): the version 1 fields,
       "ofertas" (included) and "excluidas" (with motivo_exclusion) in reading order, and
-      "traza" (Traza plus the typo map version and the fingerprint). A write error is logged
-      and gives resultado_path None, as before.
+      "traza" (Traza plus the typo map version, the fingerprint and, task 3.3, "perfil": the
+      analyzer's profile without providers, what validation saves as the format; absent when
+      the agent result has no profile). A write error is logged and gives resultado_path None,
+      as before.
     - traza: the same dict as the JSON's "traza" (JSON-ready: int keys become strings), even
       when the JSON could not be written; main.py stores it in processing_sessions.traza.
     - advertencias: the agent's, one per block part it could not extract (partial).
@@ -1231,7 +1238,14 @@ def _procesar_con_agente(
     # Lazy import: the agent is loaded only when the flag is on.
     from services.extraccion import comparativas_agente  # noqa: PLC0415
 
-    resultado = comparativas_agente.ejecutar(ruta_archivo, instrucciones_cliente=instrucciones_extra)
+    memoria_kwargs = {
+        clave: valor
+        for clave, valor in (("drogueria_id", drogueria_id), ("cliente_id", cliente_id), ("client", client))
+        if valor is not None
+    }
+    resultado = comparativas_agente.ejecutar(
+        ruta_archivo, instrucciones_cliente=instrucciones_extra, **memoria_kwargs
+    )
 
     incluidas = [o for o in resultado.ofertas if o.incluida]
     rows = _ordenar_filas(
@@ -1244,6 +1258,10 @@ def _procesar_con_agente(
         "marcas_tipeo": resultado.marcas_tipeo,
         "huella": resultado.huella,
     }
+    if resultado.perfil is not None:
+        from services.extraccion.comparativas_agente.memoria import perfil_sin_proveedores  # noqa: PLC0415
+
+        traza["perfil"] = perfil_sin_proveedores(resultado.perfil)
     resultado_path = _guardar_resultado_json(
         {
             "version": RESULTADO_JSON_VERSION_AGENTE,
@@ -1276,6 +1294,8 @@ def procesar_comparativa(
     session_id: Optional[UUID] = None,
     drogueria_id: Optional[str] = None,
     instrucciones_extra: Optional[str] = None,  # §8: formato por cliente, ver v_formato_para_prompt
+    cliente_id: Optional[str] = None,  # upload hint for the agent's format memory (task 3.3)
+    client: Any = None,  # Supabase (service_role) client for that lookup; None: no lookup
 ) -> ResultadoComparativa:
     """Process a price comparison document using optimized single-extraction flow.
 
@@ -1336,7 +1356,7 @@ def procesar_comparativa(
     if comparativas_agente_activo():
         return _procesar_con_agente(
             ruta_archivo, nombre_original or ruta_archivo.name, nombre_base, extension, cliente,
-            instrucciones_extra,
+            instrucciones_extra, drogueria_id=drogueria_id, cliente_id=cliente_id, client=client,
         )
 
     prompt_efectivo = (

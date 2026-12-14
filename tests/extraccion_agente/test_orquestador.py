@@ -1073,3 +1073,95 @@ def test_a_failed_re_evaluation_keeps_the_warnings_of_a_correction_that_did_not_
                                "(la celda tiene 10); no hay un único proveedor con ese precio en el renglón: la "
                                "oferta queda como se leyó"),
     ]
+
+
+# --- Task 3.3 (odd comparativas-3-3-formato-conocido T1): known format by huella ----------------
+
+from services.extraccion.comparativas_agente import memoria as memoria_mod  # noqa: E402
+from services.extraccion.comparativas_agente.memoria import MemoriaRecuperada  # noqa: E402
+
+CLIENTE_SUPABASE = object()
+MEMORIA = MemoriaRecuperada(formato_id="fmt-1")
+
+
+@pytest.fixture
+def recuperar():
+    with patch.object(memoria_mod, "recuperar", return_value=MEMORIA) as simulado:
+        yield simulado
+
+
+def test_with_drogueria_and_client_the_memory_is_looked_up_after_the_analysis(pasos, recuperar):
+    # S2, S8: the lookup runs once the huella is known, with the upload's cliente_id as a hint.
+    pasos.attach_mock(recuperar, "recuperar")
+
+    resultado = agente.ejecutar(RUTA, drogueria_id="drog-1", cliente_id="cli-1", client=CLIENTE_SUPABASE)
+
+    assert [llamada[0] for llamada in pasos.mock_calls][:3] == ["parsear", "analizar", "recuperar"]
+    recuperar.assert_called_once_with(
+        CLIENTE_SUPABASE, drogueria_id="drog-1", doc_type="comparativa", huella="abc123", perfil=PERFIL,
+        cliente_id="cli-1",
+    )
+    assert resultado.traza.formato_documento_id == "fmt-1"
+    assert resultado.memoria is MEMORIA
+    assert resultado.perfil == PERFIL
+    # S1: the analysis still runs and no prompt changes (3.4 uses the memory).
+    pasos.analizar.assert_called_once_with(FRAGMENTOS)
+    pasos.extraer.assert_called_once_with(BLOQUES, PERFIL, None)
+
+
+def test_an_unknown_or_inactive_format_leaves_the_trace_without_id(pasos, recuperar):
+    # S7: recuperar returns no format for an inactive one; the trace and result carry no id.
+    recuperar.return_value = MemoriaRecuperada()
+
+    resultado = agente.ejecutar(RUTA, drogueria_id="drog-1", client=CLIENTE_SUPABASE)
+
+    assert recuperar.call_args.kwargs["cliente_id"] is None
+    assert resultado.traza.formato_documento_id is None
+    assert resultado.memoria == MemoriaRecuperada()
+
+
+def test_a_failed_lookup_is_a_warning_and_the_extraction_goes_on(pasos, recuperar, caplog):
+    # S3: never blocks nor changes the extraction.
+    recuperar.side_effect = RuntimeError("supabase caído")
+
+    with caplog.at_level("WARNING"):
+        resultado = agente.ejecutar(RUTA, drogueria_id="drog-1", client=CLIENTE_SUPABASE)
+    sin_memoria = agente.ejecutar(RUTA)
+
+    assert resultado.traza == sin_memoria.traza
+    assert resultado.traza.formato_documento_id is None
+    assert resultado.memoria is None
+    assert [o.model_dump() for o in resultado.ofertas] == [o.model_dump() for o in sin_memoria.ofertas]
+    assert "RuntimeError" in caplog.text and "supabase caído" in caplog.text
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"drogueria_id": "drog-1"}, {"client": CLIENTE_SUPABASE},
+                                    {"cliente_id": "cli-1", "client": CLIENTE_SUPABASE}])
+def test_without_drogueria_or_client_the_memory_is_not_looked_up(pasos, recuperar, kwargs):
+    # S2: scripts and baseline runs behave exactly as today.
+    resultado = agente.ejecutar(RUTA, **kwargs)
+
+    recuperar.assert_not_called()
+    assert resultado.traza.formato_documento_id is None
+    assert resultado.memoria is None
+
+
+def test_the_vision_path_also_recognizes_the_format(pasos, recuperar):
+    # S2: the presupuestos_sueltos path has an analysis and a huella too.
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=SUELTOS, huella="h-vision", senales=ANALISIS.senales)
+    with patch.object(orq, "leer_presupuestos", return_value=_lectura_vision([_o(proveedor="Labelec")])):
+        resultado = agente.ejecutar(Path("scan.pdf"), drogueria_id="drog-1", client=CLIENTE_SUPABASE)
+
+    assert recuperar.call_args.kwargs["huella"] == "h-vision"
+    assert recuperar.call_args.kwargs["perfil"] == SUELTOS
+    assert resultado.traza.formato_documento_id == "fmt-1"
+    assert resultado.memoria is MEMORIA
+    assert resultado.perfil == SUELTOS
+
+
+def test_the_profile_dump_without_providers_is_public():
+    # S4: the same shape memoria.guardar_formato stores.
+    dump = memoria_mod.perfil_sin_proveedores(PERFIL)
+
+    assert "proveedores" not in dump
+    assert dump == {k: v for k, v in PERFIL.model_dump(mode="json").items() if k != "proveedores"}

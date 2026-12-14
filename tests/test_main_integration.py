@@ -1916,3 +1916,69 @@ class TestProcesarFormatoCliente:
             mock_comparativa.call_args.kwargs["instrucciones_extra"]
             == "Columnas de comparativa"
         )
+
+
+class TestProcesarMemoriaDeFormatos:
+    """comparativas 3.3 (odd comparativas-3-3-formato-conocido T1, S2 and S8): the upload's
+    cliente_id, the droguería and the Supabase client reach procesar_comparativa (and through it
+    the agent's format memory lookup)."""
+
+    def test_comparativa_recibe_cliente_id_drogueria_y_cliente_supabase(
+        self, client, headers_json, pdf_bytes, tmp_path, mocker
+    ):
+        fake = _FakeFormatosClient({})
+        mocker.patch("services.extraccion.main.get_client", return_value=fake)
+        _mockear_pipeline_procesar(mocker, tmp_path)
+        mock_comparativa = mocker.patch(
+            "services.extraccion.main.procesar_comparativa",
+            return_value=ResultadoComparativa(csv_path=_mock_csv_output(tmp_path), advertencias=[]),
+        )
+
+        response = client.post(
+            "/procesar",
+            data={"tipo": "comparativas", "cliente_id": "cliente-1"},
+            files={"archivo": ("documento.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+            headers=headers_json,
+        )
+
+        assert response.status_code == 202
+        kwargs = mock_comparativa.call_args.kwargs
+        assert kwargs["cliente_id"] == "cliente-1"
+        assert kwargs["drogueria_id"] == "drogueria-test"
+        assert kwargs["client"] is fake
+
+    def test_sin_cliente_id_llega_none(self, client, headers_json, pdf_bytes, tmp_path, mocker):
+        mocker.patch("services.extraccion.main.get_client", return_value=None)
+        _mockear_pipeline_procesar(mocker, tmp_path)
+        mock_comparativa = mocker.patch(
+            "services.extraccion.main.procesar_comparativa",
+            return_value=ResultadoComparativa(csv_path=_mock_csv_output(tmp_path), advertencias=[]),
+        )
+
+        response = client.post(
+            "/procesar",
+            data={"tipo": "comparativas"},
+            files={"archivo": ("documento.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+            headers=headers_json,
+        )
+
+        assert response.status_code == 202
+        assert mock_comparativa.call_args.kwargs["cliente_id"] is None
+        assert mock_comparativa.call_args.kwargs["client"] is None
+
+    def test_licitacion_no_recibe_los_datos_de_memoria(
+        self, client, headers_json, pdf_bytes, tmp_path, mocker
+    ):
+        """Preserve: the other robots are called with the same kwargs as before."""
+        mocker.patch("services.extraccion.main.get_client", return_value=_FakeFormatosClient({}))
+        mocks = _mockear_pipeline_procesar(mocker, tmp_path)
+
+        response = client.post(
+            "/procesar",
+            data={"tipo": "licitaciones", "cliente_id": "cliente-1"},
+            files={"archivo": ("documento.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+            headers=headers_json,
+        )
+
+        assert response.status_code == 202
+        assert set(mocks["procesar_archivo"].call_args.kwargs) == {"session_id", "instrucciones_extra"}

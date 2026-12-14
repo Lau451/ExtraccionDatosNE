@@ -2,7 +2,7 @@
 
 parse_document_fragmentos -> analizar_estructura -> cortar_en_bloques -> extraer_bloques ->
 aplicar_postproceso -> validators (3.6) -> reprocess of the blocks with problems, plus the trace of
-what was used. No format memory (3.x) yet, and the trace is returned, not persisted (2.5).
+what was used. The format memory is only looked up (3.3, below), and the trace is returned, not persisted (2.5).
 
 - Reprocess (task 2.3, odd/tasks/comparativas-2-3-reproceso.md): after the post-process the error
   rules (validar_bloque, with the document context) and the per-block warnings run on every block.
@@ -50,6 +50,12 @@ what was used. No format memory (3.x) yet, and the trace is returned, not persis
   reader's bloque_sin_extraer problems are warnings as the extractor's. The providers are the ones read,
   in order; the trace has prompt_base PROMPT_VISION_V<n>, no capas and Traza.vision. Every other class and
   format keeps the block path.
+- Known format (task 3.3, odd comparativas-3-3-formato-conocido): the analysis always runs. With a droguería
+  and a Supabase client, once the huella is known (both paths) the format memory is looked up
+  (memoria.recuperar, doc_type comparativa, cliente_id only a priority hint); its active format id goes to
+  Traza.formato_documento_id and the memory travels on ResultadoAgente.memoria for task 3.4 (no prompt
+  uses it yet). An inactive format is not found (recuperar filters activo). A failed lookup is a warning and
+  the extraction goes on with no memory. Without a droguería or a client nothing is looked up.
 """
 
 from __future__ import annotations
@@ -60,6 +66,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
+from . import memoria as memoria_formatos
 from .analizador import analizar_estructura
 from .bloques import cortar_en_bloques
 from .correccion_columnas import corregir_columnas
@@ -67,6 +74,7 @@ from .correccion_desestimadas import corregir_desestimadas
 from .extractor import extraer_bloques, normalizar_renglon, unir_resultados
 from .lector_vision import EXTENSIONES as EXTENSIONES_VISION
 from .lector_vision import PROMPT_VISION_VERSION, leer_presupuestos
+from .memoria import MemoriaRecuperada
 from .modelos import (
     MAX_RONDAS_REPROCESO,
     Bloque,
@@ -100,10 +108,41 @@ class ResultadoAgente:
     traza: Traza
     huella: str                      # structural fingerprint of the document (design 3.2)
     marcas_tipeo: str                # MARCAS_TIPEO_V<n>; Traza has no field for it yet
+    perfil: Optional[PerfilEstructura] = None   # the analyzer's profile (the trace keeps it without providers)
+    memoria: Optional[MemoriaRecuperada] = None  # the format memory found (task 3.3), for task 3.4
 
 
-def ejecutar(ruta_archivo: Path, instrucciones_cliente: Optional[str] = None) -> ResultadoAgente:
-    """Extract a comparativa with the agent.
+_DOC_TYPE = "comparativa"
+
+
+def _recuperar_memoria(
+    analisis: Any, *, drogueria_id: Optional[str], cliente_id: Optional[str], client: Any,
+) -> Optional[MemoriaRecuperada]:
+    """The memory of the analyzed document, or None without a droguería or a client, or when the lookup
+    fails (logged as a warning: it never blocks the extraction)."""
+    if drogueria_id is None or client is None:
+        return None
+    try:
+        return memoria_formatos.recuperar(
+            client, drogueria_id=drogueria_id, doc_type=_DOC_TYPE, huella=analisis.huella,
+            perfil=analisis.perfil, cliente_id=cliente_id,
+        )
+    except Exception as exc:  # noqa: BLE001 -- any lookup failure degrades to no memory (S3)
+        logger.warning("Agente: no se pudo recuperar la memoria del formato (huella %s), se sigue sin ella — %s: %s",
+                       analisis.huella, type(exc).__name__, exc)
+        return None
+
+
+def ejecutar(
+    ruta_archivo: Path,
+    instrucciones_cliente: Optional[str] = None,
+    *,
+    drogueria_id: Optional[str] = None,
+    cliente_id: Optional[str] = None,
+    client: Any = None,
+) -> ResultadoAgente:
+    """Extract a comparativa with the agent. drogueria_id and client (service_role Supabase) enable the
+    format memory lookup; cliente_id is only its priority hint (module doc).
 
     Raises:
         json.JSONDecodeError: no included offer is left.
@@ -116,8 +155,10 @@ def ejecutar(ruta_archivo: Path, instrucciones_cliente: Optional[str] = None) ->
     fragmentos = parse_document_fragmentos(ruta_archivo)
     analisis = analizar_estructura(fragmentos)
     perfil = analisis.perfil
+    memoria = _recuperar_memoria(analisis, drogueria_id=drogueria_id, cliente_id=cliente_id, client=client)
+    formato_documento_id = memoria.formato_id if memoria is not None else None
     if perfil.clase_documento == "presupuestos_sueltos" and ruta_archivo.suffix.lower() in EXTENSIONES_VISION:
-        return _ejecutar_vision(ruta_archivo, instrucciones_cliente, analisis, fragmentos)
+        return _ejecutar_vision(ruta_archivo, instrucciones_cliente, analisis, fragmentos, memoria)
     bloques = cortar_en_bloques(fragmentos, perfil)
     extraccion = extraer_bloques(bloques, perfil, instrucciones_cliente)
     # The brand decision comes from the document headers, not from the profile's roles (task 1.29).
@@ -157,6 +198,7 @@ def ejecutar(ruta_archivo: Path, instrucciones_cliente: Optional[str] = None) ->
         traza=Traza(
             prompt_base=extraccion.version_prompt,
             criterios=CRITERIOS_OFERTA_VERSION,
+            formato_documento_id=formato_documento_id,
             capas=sorted(set(extraccion.capas) | reproceso.capas),
             problemas=problemas,
             rondas=reproceso.rondas,
@@ -171,6 +213,8 @@ def ejecutar(ruta_archivo: Path, instrucciones_cliente: Optional[str] = None) ->
         ),
         huella=analisis.huella,
         marcas_tipeo=MARCAS_TIPEO_VERSION,
+        perfil=perfil,
+        memoria=memoria,
     )
 
 
@@ -184,6 +228,7 @@ def _precios_perdidos(fragmentos: Sequence[Any]) -> dict[int, int]:
 
 def _ejecutar_vision(
     ruta_archivo: Path, instrucciones_cliente: Optional[str], analisis: Any, fragmentos: Sequence[Any],
+    memoria: Optional[MemoriaRecuperada] = None,
 ) -> ResultadoAgente:
     """A presupuestos_sueltos PDF or image (module doc)."""
     perfil, senales = analisis.perfil, analisis.senales
@@ -209,6 +254,7 @@ def _ejecutar_vision(
         traza=Traza(
             prompt_base=PROMPT_VISION_VERSION,
             criterios=CRITERIOS_OFERTA_VERSION,
+            formato_documento_id=memoria.formato_id if memoria is not None else None,
             problemas=lectura.problemas,
             columna_de_marca=senales.columna_de_marca,
             precios_perdidos=_precios_perdidos(fragmentos),
@@ -221,6 +267,8 @@ def _ejecutar_vision(
         ),
         huella=analisis.huella,
         marcas_tipeo=MARCAS_TIPEO_VERSION,
+        perfil=perfil,
+        memoria=memoria,
     )
 
 

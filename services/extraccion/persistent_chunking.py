@@ -214,6 +214,10 @@ async def cerrar_sesion(
                     abierta no (review de 2.5, R3-001/R4-001). Un error de transporte
                     (timeout, conexión) no tiene que ver con la traza: un solo intento,
                     como sin traza.
+                    Si la traza trae la clave "formato_documento_id" (toda traza del
+                    agente desde la tarea 3.3), su valor (id o None) va en el mismo UPDATE
+                    a processing_sessions.formato_documento_id; el reintento sin traza
+                    también la saca (la FK compuesta con drogueria_id puede rechazarla).
     """
     client = get_client()
     if client is None:
@@ -227,6 +231,8 @@ async def cerrar_sesion(
         payload["error_msg"] = error_msg
     if traza is not None:
         payload["traza"] = traza
+        if "formato_documento_id" in traza:
+            payload["formato_documento_id"] = traza["formato_documento_id"]
 
     def _actualizar(datos: dict):
         return (
@@ -247,7 +253,8 @@ async def cerrar_sesion(
                 "se cierra sin la traza — %s: %s", session_id, type(exc).__name__, exc,
             )
             await asyncio.to_thread(
-                _actualizar, {k: v for k, v in payload.items() if k != "traza"}
+                _actualizar,
+                {k: v for k, v in payload.items() if k not in ("traza", "formato_documento_id")},
             )
         logger.info(
             "Sesion cerrada — session_id=%s status=%s", session_id, status

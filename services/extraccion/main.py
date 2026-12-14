@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 from services.extraccion.auth import UsuarioPerfil, get_current_user, get_drogueria_id_actual
@@ -330,6 +331,8 @@ async def _procesar_documento_background(
     instrucciones_prompt: str | None,
     licitacion_id: str | None,
     grupo_id: str | None,
+    cliente_id: str | None = None,
+    supabase_client: Any = None,
 ) -> None:
     """
     Corre el robot (Gemini), lee el CSV resultante y persiste el resultado final
@@ -370,6 +373,9 @@ async def _procesar_documento_background(
                     session_id=session_id,
                     drogueria_id=drogueria_id,
                     instrucciones_extra=instrucciones_prompt,
+                    # comparativas 3.3: the agent's format memory lookup (cliente_id is a hint)
+                    cliente_id=cliente_id,
+                    client=supabase_client,
                 )
                 csv_generado = resultado_comparativa.csv_path
                 advertencias = resultado_comparativa.advertencias
@@ -579,8 +585,9 @@ async def procesar(
         # presupuestador-v1 T2a (S2): a licitación or a directa -- the class is
         # chosen at validation, which creates the proceso comercial.
         doc_type = "licitacion"
+    supabase_client = get_client()
     formato_id, instrucciones_prompt = await _resolver_formato_prompt(
-        get_client(), cliente_id=cliente_id, doc_type=doc_type, drogueria_id=drogueria_id
+        supabase_client, cliente_id=cliente_id, doc_type=doc_type, drogueria_id=drogueria_id
     )
 
     # ======================
@@ -661,6 +668,8 @@ async def procesar(
         instrucciones_prompt=instrucciones_prompt,
         licitacion_id=licitacion_id_validado,
         grupo_id=grupo_id_validado,
+        cliente_id=cliente_id or None,
+        supabase_client=supabase_client,
     )
 
     respuesta = {"tipo": tipo, "extraction_id": str(extraction_id) if extraction_id else None}
