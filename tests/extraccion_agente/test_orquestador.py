@@ -1082,6 +1082,7 @@ from services.extraccion.comparativas_agente.memoria import MemoriaRecuperada  #
 
 CLIENTE_SUPABASE = object()
 MEMORIA = MemoriaRecuperada(formato_id="fmt-1")
+CLIENTE_ID = "6f1c2a4e-1b7d-4c3e-9a1f-2d5e8b7c9a01"
 
 
 @pytest.fixture
@@ -1094,12 +1095,12 @@ def test_with_drogueria_and_client_the_memory_is_looked_up_after_the_analysis(pa
     # S2, S8: the lookup runs once the huella is known, with the upload's cliente_id as a hint.
     pasos.attach_mock(recuperar, "recuperar")
 
-    resultado = agente.ejecutar(RUTA, drogueria_id="drog-1", cliente_id="cli-1", client=CLIENTE_SUPABASE)
+    resultado = agente.ejecutar(RUTA, drogueria_id="drog-1", cliente_id=CLIENTE_ID, client=CLIENTE_SUPABASE)
 
     assert [llamada[0] for llamada in pasos.mock_calls][:3] == ["parsear", "analizar", "recuperar"]
     recuperar.assert_called_once_with(
         CLIENTE_SUPABASE, drogueria_id="drog-1", doc_type="comparativa", huella="abc123", perfil=PERFIL,
-        cliente_id="cli-1",
+        cliente_id=CLIENTE_ID,
     )
     assert resultado.traza.formato_documento_id == "fmt-1"
     assert resultado.memoria is MEMORIA
@@ -1165,3 +1166,18 @@ def test_the_profile_dump_without_providers_is_public():
 
     assert "proveedores" not in dump
     assert dump == {k: v for k, v in PERFIL.model_dump(mode="json").items() if k != "proveedores"}
+
+
+@pytest.mark.parametrize("cliente_id", ["cli-1", "  ", "6f1c2a4e-1b7d-4c3e-9a1f"])
+def test_a_cliente_id_that_is_not_a_uuid_is_dropped_as_a_hint_and_the_lookup_still_runs(pasos, recuperar, caplog,
+                                                                                         cliente_id):
+    # 3.3 verify advisory: cliente_id is a free form string; a non-UUID would make the lookup's
+    # .eq("cliente_id", ...) fail in PostgREST and lose the whole format recognition.
+    with caplog.at_level("WARNING"):
+        resultado = agente.ejecutar(RUTA, drogueria_id="drog-1", cliente_id=cliente_id, client=CLIENTE_SUPABASE)
+
+    recuperar.assert_called_once()
+    assert recuperar.call_args.kwargs["cliente_id"] is None
+    assert resultado.traza.formato_documento_id == "fmt-1"
+    assert "no es un UUID" in caplog.text
+

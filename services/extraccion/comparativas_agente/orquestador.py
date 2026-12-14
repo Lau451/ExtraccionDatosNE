@@ -65,6 +65,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
+from uuid import UUID
 
 from . import memoria as memoria_formatos
 from .analizador import analizar_estructura
@@ -115,6 +116,19 @@ class ResultadoAgente:
 _DOC_TYPE = "comparativa"
 
 
+def _cliente_id_como_pista(cliente_id: Optional[str]) -> Optional[str]:
+    """The upload's cliente_id when it is a UUID, else None: it is a free form field and a non-UUID would make
+    the lookup's cliente_id filter fail in PostgREST, losing the whole format recognition (3.3 verify)."""
+    if cliente_id is None:
+        return None
+    try:
+        return str(UUID(cliente_id.strip()))
+    except (ValueError, AttributeError):
+        logger.warning("Agente: el cliente_id %r no es un UUID, se busca la memoria sin la pista del cliente",
+                       cliente_id)
+        return None
+
+
 def _recuperar_memoria(
     analisis: Any, *, drogueria_id: Optional[str], cliente_id: Optional[str], client: Any,
 ) -> Optional[MemoriaRecuperada]:
@@ -122,6 +136,7 @@ def _recuperar_memoria(
     fails (logged as a warning: it never blocks the extraction)."""
     if drogueria_id is None or client is None:
         return None
+    cliente_id = _cliente_id_como_pista(cliente_id)
     try:
         return memoria_formatos.recuperar(
             client, drogueria_id=drogueria_id, doc_type=_DOC_TYPE, huella=analisis.huella,

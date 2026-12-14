@@ -99,17 +99,42 @@ async def test_the_session_close_writes_the_format_id_of_the_trace(mocker, forma
     tabla.update.return_value.eq.assert_called_once_with("id", str(_SESSION_ID))
 
 
-@pytest.mark.asyncio
-async def test_a_rejected_close_retries_without_the_trace_nor_the_format_id(mocker):
+def _rechazo_fk():
     from postgrest.exceptions import APIError  # noqa: PLC0415
 
-    rechazo = APIError({"message": "violates foreign key constraint", "code": "23503", "hint": None, "details": None})
-    _cliente_mock, tabla = _cliente(mocker, rechazo, MagicMock())
+    return APIError({"message": "violates foreign key constraint", "code": "23503", "hint": None, "details": None})
 
-    await persistent_chunking.cerrar_sesion(
-        session_id=_SESSION_ID, status="completed", traza={"formato_documento_id": "fmt-1"},
-    )
 
+@pytest.mark.asyncio
+async def test_a_rejected_close_retries_first_without_the_format_id_and_keeps_the_trace(mocker, caplog):
+    # Review R4-001 of 3.3: a rejection caused by the format id alone must not lose the trace.
+    _cliente_mock, tabla = _cliente(mocker, _rechazo_fk(), MagicMock())
+    traza = {"huella": "abc", "formato_documento_id": "fmt-1"}
+
+    with caplog.at_level("INFO"):
+        await persistent_chunking.cerrar_sesion(session_id=_SESSION_ID, status="completed", traza=traza)
+
+    assert tabla.update.call_count == 2
     primero, segundo = (c.args[0] for c in tabla.update.call_args_list)
     assert primero["formato_documento_id"] == "fmt-1"
-    assert segundo == {"status": "completed", "completed_at": primero["completed_at"]}
+    assert segundo == {"status": "completed", "completed_at": primero["completed_at"], "traza": traza}
+    assert "sin el formato" in caplog.text
+    assert "Sesion cerrada" in caplog.text
+    assert "error al cerrar" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_if_the_trace_is_also_rejected_the_session_closes_without_both(mocker, caplog):
+    _cliente_mock, tabla = _cliente(mocker, _rechazo_fk(), _rechazo_fk(), MagicMock())
+
+    with caplog.at_level("INFO"):
+        await persistent_chunking.cerrar_sesion(
+            session_id=_SESSION_ID, status="completed", traza={"formato_documento_id": "fmt-1"},
+        )
+
+    assert tabla.update.call_count == 3
+    primero, segundo, tercero = (c.args[0] for c in tabla.update.call_args_list)
+    assert "formato_documento_id" not in segundo and "traza" in segundo
+    assert tercero == {"status": "completed", "completed_at": primero["completed_at"]}
+    assert "sin la traza" in caplog.text
+    assert "Sesion cerrada" in caplog.text
