@@ -1732,7 +1732,16 @@
       cupos 3/3/2; el formato nuevo se guarda al validar la extracción (se cablea en 3.3). Pendientes: una
       lección del mismo cliente fuera de las 50 candidatas no se ve; textos libres del perfil pueden nombrar
       un proveedor; guardar_formato devuelve un formato inactivo de la misma huella (3.3).
-- [ ] 3.3 Test + orquestador: omitir el análisis cuando la huella es conocida.
+- [x] 3.3 Test + orquestador: omitir el análisis cuando la huella es conocida.
+      Hecho 2026-12-14, reducida por el usuario (odd/tasks/comparativas-3-3-formato-conocido.md): "Analizar
+      igual; la huella solo reconoce el formato". 43b134e (el agente busca la memoria después del análisis con
+      droguería, cliente_id como pista y cliente Supabase; anota formato_documento_id en la traza y en
+      processing_sessions; la traza lleva el perfil sin proveedores), c2c9914 + 04d5422 (al validar,
+      presupuestacion inserta el formato si falta, sin pisar ni reactivar un inactivo, y anota formato_id en la
+      corrección), 8ebc913 (si la base rechaza el formato se reintenta conservando la traza; un cliente_id que
+      no es UUID se descarta como pista). Verify S1-S8 pass; suite 3084 passed. Pendientes: un fallo de la
+      búsqueda queda igual que un formato desconocido en la traza (importa para medir en 3.8); el análisis
+      no se saltea (queda para después de medir en 3.8).
 - [ ] 3.4 Test + `prompt_builder.py`: capas 4 y 5; solo lecciones `validada`. La traza guarda id y
       versión de cada lección y ejemplo recuperado.
 - [ ] 3.5 Test de aislamiento: una droguería no recupera formatos ni lecciones de otra.
