@@ -2,7 +2,8 @@
 tables formatos_documento, formato_lecciones, formato_ejemplos) against the Supabase test project.
 
 Production reads use service_role (RLS bypassed), so memoria.py filters every query by drogueria_id; these tests
-prove the database layer on its own: RLS lets an admin of A read only A's rows, authenticated users cannot write,
+prove the database layer on its own: RLS lets an admin of A read only A's rows, authenticated users hold no write
+privilege (migration 0052),
 and the composite foreign keys reject a row of B pointing at A's format. Every test creates its own droguerías,
 users and rows and removes them afterwards (S8)."""
 
@@ -127,7 +128,7 @@ def test_admin_de_a_sin_filtro_ve_sus_filas_y_ninguna_de_b(dos_droguerias, tabla
 
 
 # ---------------------------------------------------------------------------
-# S6: RLS write (grants are SELECT only for authenticated)
+# S6: write (migration 0052: authenticated holds only SELECT, S9)
 # ---------------------------------------------------------------------------
 
 
@@ -150,18 +151,13 @@ _CAMBIO = {
 }
 
 
-def _sin_efecto(consulta) -> None:
-    """A write attempt of an authenticated user fails: either the database rejects it (permission or RLS error)
-    or it touches no row (no UPDATE/DELETE policy, so RLS leaves no row to change; PostgREST returns []).
-
-    The test project's tables carry Supabase's default full grants to authenticated besides 0051's
-    GRANT SELECT, so UPDATE/DELETE end in the second case; RLS is what denies them."""
-    try:
-        respuesta = consulta.execute()
-    except APIError as error:
-        assert error.code in {"42501"}, error  # insufficient_privilege / new row violates RLS policy
-        return
-    assert respuesta.data == []
+def _sin_permiso(consulta) -> None:
+    """A write attempt of an authenticated user is rejected by the privileges themselves (S9): with 0052 applied
+    authenticated holds only SELECT, so INSERT, UPDATE and DELETE raise insufficient_privilege. Without 0052
+    (Supabase's default full grants) UPDATE/DELETE return 0 rows instead and this fails."""
+    with pytest.raises(APIError) as error:
+        consulta.execute()
+    assert error.value.code == "42501", error.value  # insufficient_privilege
 
 
 @pytest.mark.parametrize("tabla", _TABLAS)
@@ -170,15 +166,11 @@ def test_admin_de_a_no_puede_insertar_actualizar_ni_borrar(service_client, dos_d
     a, b = dos_droguerias["a"]["id"], dos_droguerias["b"]["id"]
     antes = {a: _filas(service_client, a), b: _filas(service_client, b)}
 
-    with pytest.raises(APIError) as error:
-        admin_a.table(tabla).insert(
-            _fila_nueva(tabla, a, dos_droguerias["ids_a"]["formatos_documento"])
-        ).execute()
-    assert error.value.code == "42501"
+    _sin_permiso(admin_a.table(tabla).insert(_fila_nueva(tabla, a, dos_droguerias["ids_a"]["formatos_documento"])))
     for marca in ("ids_a", "ids_b"):
         fila_id = dos_droguerias[marca][tabla]
-        _sin_efecto(admin_a.table(tabla).update(_CAMBIO[tabla]).eq("id", fila_id))
-        _sin_efecto(admin_a.table(tabla).delete().eq("id", fila_id))
+        _sin_permiso(admin_a.table(tabla).update(_CAMBIO[tabla]).eq("id", fila_id))
+        _sin_permiso(admin_a.table(tabla).delete().eq("id", fila_id))
 
     assert {a: _filas(service_client, a), b: _filas(service_client, b)} == antes
 
