@@ -1742,8 +1742,14 @@
       no es UUID se descarta como pista). Verify S1-S8 pass; suite 3084 passed. Pendientes: un fallo de la
       búsqueda queda igual que un formato desconocido en la traza (importa para medir en 3.8); el análisis
       no se saltea (queda para después de medir en 3.8).
-- [ ] 3.4 Test + `prompt_builder.py`: capas 4 y 5; solo lecciones `validada`. La traza guarda id y
+- [x] 3.4 Test + `prompt_builder.py`: capas 4 y 5; solo lecciones `validada`. La traza guarda id y
       versión de cada lección y ejemplo recuperado.
+      Hecho 2026-12-14 (odd/tasks/comparativas-3-4-capas-memoria.md): 5790f17. Capa 4 = lecciones de la
+      memoria (cliente, formato, tipo) con nota de precedencia, tope 800 tokens; capa 5 = hasta 2 ejemplos con
+      nota de valores sintéticos, tope 1500; entran enteros o no entran. Sin memoria el prompt es idéntico
+      byte a byte. Los reprocesos usan las mismas capas. Visión: solo lecciones (decisión del usuario). Traza:
+      lecciones {id, version, nivel} y ids de ejemplos, solo los que entraron. Conflictos: precedencia en el
+      prompt; registrarlos queda para 4.4b. Pendiente: medir la redacción cuando haya lecciones (etapa 4).
 - [ ] 3.5 Test de aislamiento: una droguería no recupera formatos ni lecciones de otra.
 - [ ] 3.6 Verificar PA-2 y PA-5. Migración: `CREATE EXTENSION vector`, columna `embedding` e índice.
 - [ ] 3.7 Test + `memoria.py`: recuperación por similitud con umbral; vacío por debajo del umbral.
