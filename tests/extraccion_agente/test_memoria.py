@@ -373,6 +373,32 @@ class TestRecuperar:
         assert resultado.lecciones == []
         assert resultado.ejemplos == []
 
+    def test_formato_propio_no_trae_lecciones_ni_ejemplos_de_otra_drogueria_con_el_mismo_formato_id(self):
+        """Task 3.5 S4: A finds its own format, so the formato-level and examples queries run; B's rows carry
+        A's formato_id and must still stay out (only the drogueria_id filter separates them)."""
+        fake = _FakeSupabase(
+            formatos_documento=[_formato("fmt-1")],
+            formato_lecciones=[
+                _leccion("fmt-propia", "formato", formato_id="fmt-1"),
+                _leccion("fmt-ajena", "formato", drog=OTRA, formato_id="fmt-1", usos=99),
+                _leccion("fmt-ajena-del-cliente", "formato", drog=OTRA, formato_id="fmt-1", cliente_id="cli-1"),
+            ],
+            formato_ejemplos=[
+                {"id": "ej-propio", "drogueria_id": DROG, "formato_id": "fmt-1", "created_at": "2026-12-01",
+                 "fragmento_entrada": "x", "salida_esperada": {}, "version_reglas": "v"},
+                {"id": "ej-ajeno", "drogueria_id": OTRA, "formato_id": "fmt-1", "created_at": "2026-12-09",
+                 "fragmento_entrada": "secreto de B", "salida_esperada": {}, "version_reglas": "v"},
+            ],
+        )
+
+        resultado = _recuperar(fake)
+
+        assert resultado.formato_id == "fmt-1"
+        assert [l.id for l in resultado.lecciones] == ["fmt-propia"]
+        assert [e.id for e in resultado.ejemplos] == ["ej-propio"]
+        consultadas = {c.tabla for c in fake.consultas}
+        assert {"formato_lecciones", "formato_ejemplos"} <= consultadas
+
     def test_cada_consulta_filtra_por_drogueria(self):
         fake = _FakeSupabase(
             formatos_documento=[_formato()],
