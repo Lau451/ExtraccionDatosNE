@@ -204,6 +204,45 @@ def insertar_extraccion_correccion(client: Client, fila: dict[str, Any]) -> dict
     return client.table("extraccion_correcciones").insert(fila).execute().data[0]
 
 
+def buscar_formato_documento(
+    client: Client, *, drogueria_id: str, doc_type: str, huella: str
+) -> dict[str, Any] | None:
+    """comparativas 3.3 S6: the format of (drogueria_id, doc_type, huella), `{id, activo}`. Filtered by
+    drogueria_id explicitly: the backend reads with service_role (no RLS)."""
+    resultado = (
+        client.table("formatos_documento")
+        .select("id, activo")
+        .eq("drogueria_id", drogueria_id)
+        .eq("doc_type", doc_type)
+        .eq("huella", huella)
+        .limit(1)
+        .execute()
+    )
+    return resultado.data[0] if resultado.data else None
+
+
+def guardar_formato_documento(client: Client, fila: dict[str, Any]) -> dict[str, Any]:
+    """comparativas 3.3 S6, S7: the format of `fila` (drogueria_id, doc_type, huella), `{id, activo}`.
+    An existing format is returned as stored and never updated (an inactive one stays inactive);
+    a missing one is inserted ignoring a duplicate (a concurrent save of the same huella ends with
+    one row) and read back."""
+    clave = {
+        "drogueria_id": fila["drogueria_id"],
+        "doc_type": fila["doc_type"],
+        "huella": fila["huella"],
+    }
+    existente = buscar_formato_documento(client, **clave)
+    if existente is not None:
+        return existente
+    client.table("formatos_documento").upsert(
+        fila, on_conflict="drogueria_id,doc_type,huella", ignore_duplicates=True
+    ).execute()
+    guardado = buscar_formato_documento(client, **clave)
+    if guardado is None:
+        raise RuntimeError(f"formato con huella {fila['huella']!r} no encontrado después de guardarlo")
+    return guardado
+
+
 def insertar_items_proceso(client: Client, filas: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if not filas:
         return []

@@ -5,6 +5,7 @@ import re
 import uuid
 from datetime import datetime, timezone
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
+from pathlib import PurePath
 from typing import Any
 
 from postgrest.exceptions import APIError
@@ -1483,6 +1484,79 @@ def _materializar_comparativa(
     return comparativa["id"], len(ofertas_creadas), reemplazo
 
 
+def _traza_formato(resultado_path: str | None) -> tuple[str, dict[str, Any]] | None:
+    """comparativas 3.3 S4, S6: `traza.huella` (str) and `traza.perfil` (dict, PerfilEstructura dump
+    without proveedores) of the result JSON, or None when either is missing (a result stored before
+    3.3, no result file). An unreadable file raises: the caller logs it."""
+    if not resultado_path:
+        return None
+    with open(resultado_path, encoding="utf-8") as archivo:
+        resultado = json.load(archivo)
+    traza = resultado.get("traza") if isinstance(resultado, dict) else None
+    if not isinstance(traza, dict):
+        return None
+    huella, perfil = traza.get("huella"), traza.get("perfil")
+    if not isinstance(huella, str) or not huella or not isinstance(perfil, dict) or not perfil:
+        return None
+    return huella, perfil
+
+
+def _describir_perfil(perfil: dict[str, Any]) -> str:
+    """Deterministic text of a profile without providers, the same lines as the extraction's
+    memoria.describir_perfil (the text task 3.6 embeds), built from the stored dict."""
+    columnas_perfil = perfil.get("columnas") or {}
+    columnas = ", ".join(f"{rol}: {texto}" for rol, texto in sorted(columnas_perfil.items()))
+    lineas = [
+        f"clase_documento: {perfil.get('clase_documento')}",
+        f"layout: {perfil.get('layout')}",
+        f"marca_en: {perfil.get('marca_en')}",
+        f"hojas: {perfil.get('hojas')}",
+        f"patron_renglon: {perfil.get('patron_renglon')}",
+        f"columnas: {columnas}",
+        f"ubicacion_marca: {perfil.get('ubicacion_marca')}",
+        f"ubicacion_proveedor: {perfil.get('ubicacion_proveedor')}",
+        f"no_cotiza: {', '.join(perfil.get('no_cotiza') or [])}",
+        f"encabezados_repetidos: {perfil.get('encabezados_repetidos')}",
+        f"tablas_partidas_entre_paginas: {perfil.get('tablas_partidas_entre_paginas')}",
+        f"numeracion_reinicia_por_seccion: {perfil.get('numeracion_reinicia_por_seccion')}",
+    ]
+    return "\n".join(lineas)
+
+
+def _formato_id_de_la_comparativa(client: Client, *, extraction: dict[str, Any]) -> str | None:
+    """comparativas 3.3 S6, S7: saves the comparativa's format when its result trace has huella and
+    perfil (insert if missing, never update) and returns its id only when it is active. Counters
+    (usos / validadas_sin_cambios) are not written (L4). Never raises: a failure is a warning and
+    the correction is stored without format."""
+    try:
+        datos = _traza_formato(extraction.get("resultado_path"))
+        if datos is None:
+            return None
+        huella, perfil = datos
+        nombre = PurePath(extraction.get("source_filename") or "").stem or extraction["id"]
+        formato = repo.guardar_formato_documento(
+            client,
+            {
+                "drogueria_id": extraction["drogueria_id"],
+                "doc_type": "comparativa",
+                "nombre": nombre,
+                "huella": huella,
+                "clase_documento": perfil.get("clase_documento"),
+                "marca_en": perfil.get("marca_en"),
+                "hojas": perfil.get("hojas"),
+                "perfil": perfil,
+                "descripcion": _describir_perfil(perfil),
+            },
+        )
+    except Exception as exc:  # noqa: BLE001 — the format is learning material, never blocks
+        logger.warning(
+            "No se pudo guardar el formato de la comparativa (extraction_id=%s) — %s: %s",
+            extraction.get("id"), type(exc).__name__, exc,
+        )
+        return None
+    return formato["id"] if formato.get("activo") is True else None
+
+
 def _guardar_correccion_comparativa(
     client: Client,
     *,
@@ -1507,7 +1581,7 @@ def _guardar_correccion_comparativa(
         {
             "drogueria_id": extraction["drogueria_id"],
             "extraction_id": extraction["id"],
-            "formato_id": None,  # until the formats of stage 3 exist
+            "formato_id": _formato_id_de_la_comparativa(client, extraction=extraction),
             **diferencia,
             "validado_por": usuario_id,
         },

@@ -1,0 +1,363 @@
+"""comparativas 3.3 T2 (odd/tasks/comparativas-3-3-formato-conocido.md S5-S7): validating a comparativa
+whose result trace carries `huella` and `perfil` saves its format in `formatos_documento` (insert ignoring
+duplicates, never overwriting, every query filtered by drogueria_id) and writes the format id to the
+correction only when the format is active. Without huella/perfil, or when saving the format fails, the
+correction is stored as before with `formato_id` None and the validation is unchanged."""
+
+import csv
+import json
+import logging
+from typing import Any
+
+from services.presupuestacion.extraccion import repository as repo
+from services.presupuestacion.extraccion import service
+from services.presupuestacion.extraccion.service import validar_extraccion
+
+_COLUMNAS = ["renglon", "proveedor", "marca", "precio", "cliente"]
+_CSV = [
+    {"renglon": "1", "proveedor": "Alfa SA", "marca": "JELCO", "precio": "10", "cliente": "H"},
+    {"renglon": "2", "proveedor": "Beta", "marca": "", "precio": "5.5", "cliente": "H"},
+]
+
+# PerfilEstructura dump without proveedores (the T1 trace contract, L4).
+_PERFIL = {
+    "layout": "proveedores_en_columnas",
+    "patron_renglon": "^\\d+$",
+    "columnas": {"renglon": "Reng.", "precio": "P. Unit."},
+    "ubicacion_marca": "columna propia",
+    "ubicacion_proveedor": "encabezado",
+    "no_cotiza": ["N/C", "-"],
+    "encabezados_repetidos": True,
+    "tablas_partidas_entre_paginas": False,
+    "numeracion_reinicia_por_seccion": False,
+    "ambiguedades": [],
+    "confianza": 0.9,
+    "clase_documento": "comparativa",
+    "marca_en": "columna_propia",
+    "hojas": "una",
+}
+
+_DESCRIPCION = "\n".join(
+    [
+        "clase_documento: comparativa",
+        "layout: proveedores_en_columnas",
+        "marca_en: columna_propia",
+        "hojas: una",
+        "patron_renglon: ^\\d+$",
+        "columnas: precio: P. Unit., renglon: Reng.",
+        "ubicacion_marca: columna propia",
+        "ubicacion_proveedor: encabezado",
+        "no_cotiza: N/C, -",
+        "encabezados_repetidos: True",
+        "tablas_partidas_entre_paginas: False",
+        "numeracion_reinicia_por_seccion: False",
+    ]
+)
+
+
+class _Respuesta:
+    def __init__(self, data):
+        self.data = data
+
+
+class _Consulta:
+    def __init__(self, cliente: "_ClienteFalso", tabla: str):
+        self.cliente = cliente
+        self.registro: dict[str, Any] = {"tabla": tabla, "op": None, "filtros": []}
+
+    def select(self, columnas):
+        self.registro.update(op="select", columnas=columnas)
+        return self
+
+    def upsert(self, fila, *, on_conflict=None, ignore_duplicates=False):
+        self.registro.update(
+            op="upsert", fila=fila, on_conflict=on_conflict, ignore_duplicates=ignore_duplicates
+        )
+        return self
+
+    def update(self, campos):
+        self.registro.update(op="update", campos=campos)
+        return self
+
+    def insert(self, fila):
+        self.registro.update(op="insert", fila=fila)
+        return self
+
+    def delete(self):
+        self.registro.update(op="delete")
+        return self
+
+    def eq(self, columna, valor):
+        self.registro["filtros"].append((columna, valor))
+        return self
+
+    def limit(self, _n):
+        return self
+
+    def execute(self):
+        return self.cliente.ejecutar(self.registro)
+
+
+class _ClienteFalso:
+    """formatos_documento in memory: records every query; the upsert ignores a (drogueria_id, doc_type,
+    huella) that already exists, as PostgREST with ignore_duplicates."""
+
+    def __init__(self, formatos=None, falla: Exception | None = None):
+        self.formatos: list[dict[str, Any]] = list(formatos or [])
+        self.consultas: list[dict[str, Any]] = []
+        self.falla = falla
+
+    def table(self, nombre):
+        return _Consulta(self, nombre)
+
+    def ejecutar(self, registro):
+        self.consultas.append(registro)
+        if self.falla is not None:
+            raise self.falla
+        assert registro["tabla"] == "formatos_documento"
+        if registro["op"] == "select":
+            filas = [
+                f for f in self.formatos if all(f.get(c) == v for c, v in registro["filtros"])
+            ]
+            return _Respuesta([{"id": f["id"], "activo": f["activo"]} for f in filas])
+        if registro["op"] == "upsert":
+            fila = registro["fila"]
+            clave = ("drogueria_id", "doc_type", "huella")
+            if not any(all(f[c] == fila[c] for c in clave) for f in self.formatos):
+                self.formatos.append({"id": "formato-nuevo", "activo": True, **fila})
+            return _Respuesta([])
+        return _Respuesta([])
+
+
+def _escribir_csv(tmp_path) -> str:
+    path = tmp_path / "extraccion.csv"
+    with open(path, "w", newline="", encoding="utf-8") as archivo:
+        writer = csv.DictWriter(archivo, fieldnames=_COLUMNAS, delimiter=";")
+        writer.writeheader()
+        writer.writerows(_CSV)
+    return str(path)
+
+
+def _escribir_resultado(tmp_path, traza: dict[str, Any] | None) -> str:
+    path = tmp_path / "resultado.json"
+    contenido: dict[str, Any] = {"filas": []}
+    if traza is not None:
+        contenido["traza"] = traza
+    path.write_text(json.dumps(contenido), encoding="utf-8")
+    return str(path)
+
+
+class _Entorno:
+    """validar_extraccion with the repository mocked except the format functions, which run against
+    the fake client."""
+
+    def __init__(self, monkeypatch, tmp_path, traza: dict[str, Any] | None, document_type="comparativa"):
+        self.extraccion: dict[str, Any] = {
+            "id": "extraction-1",
+            "drogueria_id": "drogueria-1",
+            "document_type": document_type,
+            "csv_disk_path": _escribir_csv(tmp_path),
+            "resultado_path": _escribir_resultado(tmp_path, traza),
+            "source_filename": "Comparativa Hospital Norte.xlsx",
+            "validado": False,
+            "status": "completed",
+        }
+        self.actualizaciones: list[dict[str, Any]] = []
+        self.correcciones: list[dict[str, Any]] = []
+        monkeypatch.setattr(repo, "buscar_extraction_result", lambda *a, **k: self.extraccion)
+        monkeypatch.setattr(service, "_resolver_proceso_comercial_id", lambda *a, **k: "proceso-1")
+        monkeypatch.setattr(
+            repo, "buscar_proceso_comercial", lambda *a, **k: {"id": "proceso-1", "cliente_id": "c-1"}
+        )
+        monkeypatch.setattr(
+            service, "_materializar_comparativa", lambda *a, **k: ("comparativa-1", 2, False)
+        )
+        monkeypatch.setattr(service, "_materializar_licitacion", lambda *a, **k: 2)
+        monkeypatch.setattr(repo, "actualizar_extraction_result", self._actualizar)
+        monkeypatch.setattr(repo, "insertar_extraccion_correccion", self._insertar_correccion)
+
+    def _actualizar(self, _client, *, extraction_id, campos):
+        self.actualizaciones.append({"extraction_id": extraction_id, **campos})
+        return {"id": extraction_id, **campos}
+
+    def _insertar_correccion(self, _client, fila):
+        self.correcciones.append(fila)
+        return {"id": "correccion-1", **fila}
+
+
+def _validar(cliente):
+    return validar_extraccion(
+        cliente,
+        extraction_id="extraction-1",
+        usuario_id="usuario-1",
+        proceso_comercial_id="proceso-1",
+    )
+
+
+def _resultado_esperado(filas_creadas=2, document_type="comparativa", comparativa_id="comparativa-1"):
+    return {
+        "extraction_id": "extraction-1",
+        "document_type": document_type,
+        "proceso_comercial_id": "proceso-1",
+        "filas_creadas": filas_creadas,
+        "comparativa_id": comparativa_id,
+        "reemplazo_version_anterior": False,
+        "orden_compra_id": None,
+        "entregas_creadas": 0,
+        "renglones_sin_producto": 0,
+        "extracciones_validadas": 1,
+    }
+
+
+def _formato(id_: str, activo: bool, drogueria_id="drogueria-1", huella="huella-1") -> dict[str, Any]:
+    return {
+        "id": id_,
+        "drogueria_id": drogueria_id,
+        "doc_type": "comparativa",
+        "huella": huella,
+        "activo": activo,
+        "nombre": "Otro nombre",
+        "perfil": {"layout": "mixto"},
+    }
+
+
+_TRAZA = {"huella": "huella-1", "perfil": _PERFIL, "problemas": []}
+
+
+def _sin_cambios(formato_id):
+    return {
+        "drogueria_id": "drogueria-1",
+        "extraction_id": "extraction-1",
+        "formato_id": formato_id,
+        "filas_agregadas": [],
+        "filas_eliminadas": [],
+        "filas_modificadas": [],
+        "clases_error": [],
+        "sin_cambios": True,
+        "validado_por": "usuario-1",
+    }
+
+
+def _operaciones(cliente) -> list[str]:
+    return [c["op"] for c in cliente.consultas]
+
+
+def test_formato_nuevo_se_inserta_y_su_id_va_a_la_correccion(tmp_path, monkeypatch):  # S5, S6
+    entorno = _Entorno(monkeypatch, tmp_path, _TRAZA)
+    # Another droguería already has the same huella: it is not this droguería's format.
+    cliente = _ClienteFalso([_formato("formato-ajeno", True, drogueria_id="drogueria-2")])
+
+    resultado = _validar(cliente)
+
+    assert resultado.model_dump() == _resultado_esperado()
+    assert entorno.correcciones == [_sin_cambios("formato-nuevo")]
+    [upsert] = [c for c in cliente.consultas if c["op"] == "upsert"]
+    assert upsert["on_conflict"] == "drogueria_id,doc_type,huella"
+    assert upsert["ignore_duplicates"] is True
+    assert upsert["fila"] == {
+        "drogueria_id": "drogueria-1",
+        "doc_type": "comparativa",
+        "nombre": "Comparativa Hospital Norte",
+        "huella": "huella-1",
+        "clase_documento": "comparativa",
+        "marca_en": "columna_propia",
+        "hojas": "una",
+        "perfil": _PERFIL,
+        "descripcion": _DESCRIPCION,
+    }
+    assert _operaciones(cliente) == ["select", "upsert", "select"]
+    assert cliente.formatos[0] == _formato("formato-ajeno", True, drogueria_id="drogueria-2")
+
+
+def test_toda_consulta_de_formatos_filtra_por_drogueria(tmp_path, monkeypatch):  # S6
+    _Entorno(monkeypatch, tmp_path, _TRAZA)
+    cliente = _ClienteFalso()
+
+    _validar(cliente)
+
+    selects = [c for c in cliente.consultas if c["op"] == "select"]
+    assert selects, "the format is looked up"
+    for consulta in selects:
+        assert consulta["tabla"] == "formatos_documento"
+        assert ("drogueria_id", "drogueria-1") in consulta["filtros"]
+        assert ("doc_type", "comparativa") in consulta["filtros"]
+        assert ("huella", "huella-1") in consulta["filtros"]
+    assert all(c["fila"]["drogueria_id"] == "drogueria-1" for c in cliente.consultas if c["op"] == "upsert")
+
+
+def test_formato_activo_existente_se_reusa_sin_tocarlo(tmp_path, monkeypatch):  # S6
+    entorno = _Entorno(monkeypatch, tmp_path, _TRAZA)
+    existente = _formato("formato-1", True)
+    cliente = _ClienteFalso([dict(existente)])
+
+    resultado = _validar(cliente)
+
+    assert resultado.model_dump() == _resultado_esperado()
+    assert entorno.correcciones == [_sin_cambios("formato-1")]
+    assert _operaciones(cliente) == ["select"]
+    assert cliente.formatos == [existente]
+
+
+def test_formato_inactivo_no_se_reactiva_ni_se_anota(tmp_path, monkeypatch):  # S7
+    entorno = _Entorno(monkeypatch, tmp_path, _TRAZA)
+    existente = _formato("formato-1", False)
+    cliente = _ClienteFalso([dict(existente)])
+
+    resultado = _validar(cliente)
+
+    assert resultado.model_dump() == _resultado_esperado()
+    assert entorno.correcciones == [_sin_cambios(None)]
+    assert _operaciones(cliente) == ["select"]
+    assert cliente.formatos == [existente]
+
+
+def test_traza_sin_perfil_deja_formato_id_none_sin_consultar(tmp_path, monkeypatch):  # S6 (pre-T1)
+    entorno = _Entorno(monkeypatch, tmp_path, {"huella": "huella-1", "problemas": []})
+    cliente = _ClienteFalso()
+
+    resultado = _validar(cliente)
+
+    assert resultado.model_dump() == _resultado_esperado()
+    assert entorno.correcciones == [_sin_cambios(None)]
+    assert cliente.consultas == []
+
+
+def test_resultado_sin_traza_o_sin_archivo_deja_formato_id_none(tmp_path, monkeypatch):  # S6 (pre-T1)
+    entorno = _Entorno(monkeypatch, tmp_path, None)
+    cliente = _ClienteFalso()
+    _validar(cliente)
+
+    entorno.extraccion.update(validado=False, resultado_path=None)
+    _validar(cliente)
+
+    assert entorno.correcciones == [_sin_cambios(None), _sin_cambios(None)]
+    assert cliente.consultas == []
+
+
+def test_si_guardar_el_formato_falla_la_correccion_se_guarda_igual(tmp_path, monkeypatch, caplog):  # S6
+    entorno = _Entorno(monkeypatch, tmp_path, _TRAZA)
+    cliente = _ClienteFalso(falla=RuntimeError("PostgREST caído"))
+
+    with caplog.at_level(logging.WARNING, logger=service.logger.name):
+        resultado = _validar(cliente)
+
+    assert resultado.model_dump() == _resultado_esperado()
+    assert entorno.correcciones == [_sin_cambios(None)]
+    assert len(entorno.actualizaciones) == 1
+    assert entorno.actualizaciones[0]["validado"] is True
+    [registro] = [r for r in caplog.records if "extraction_id=extraction-1" in r.getMessage()]
+    assert registro.levelno == logging.WARNING
+    assert "PostgREST caído" in registro.getMessage()
+
+
+def test_licitacion_no_guarda_formato(tmp_path, monkeypatch):  # S6 (comparativa only)
+    entorno = _Entorno(monkeypatch, tmp_path, _TRAZA, document_type="licitacion")
+    cliente = _ClienteFalso()
+
+    resultado = _validar(cliente)
+
+    assert resultado.model_dump() == _resultado_esperado(
+        document_type="licitacion", comparativa_id=None
+    )
+    assert entorno.correcciones == []
+    assert cliente.consultas == []
