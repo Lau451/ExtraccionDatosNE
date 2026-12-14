@@ -322,6 +322,19 @@ def test_traza_sin_perfil_deja_formato_id_none_sin_consultar(tmp_path, monkeypat
     assert cliente.consultas == []
 
 
+def test_traza_con_huella_nula_no_guarda_formato_sin_consultar(tmp_path, monkeypatch):
+    # odd comparativas-3-5b-huella S2: a document without headers has "huella": null; no format is saved.
+    entorno = _Entorno(monkeypatch, tmp_path, {"huella": None, "perfil": _PERFIL, "problemas": []})
+    cliente = _ClienteFalso()
+
+    resultado = _validar(cliente)
+
+    assert resultado.model_dump() == _resultado_esperado()
+    assert entorno.correcciones == [_sin_cambios(None)]
+    assert cliente.consultas == []
+    assert cliente.formatos == []
+
+
 def test_resultado_sin_traza_o_sin_archivo_deja_formato_id_none(tmp_path, monkeypatch):  # S6 (pre-T1)
     entorno = _Entorno(monkeypatch, tmp_path, None)
     cliente = _ClienteFalso()

@@ -70,6 +70,20 @@ def test_the_trace_carries_the_huella_the_profile_without_providers_and_the_form
     assert en_json["formato_documento_id"] == "fmt-1"
 
 
+def test_a_document_without_headers_has_a_null_huella_in_the_trace(agente):
+    # odd comparativas-3-5b-huella S2: the trace keeps its "huella" key, with no value, and the profile.
+    sin_huella = agente["ejecutar"].return_value
+    agente["ejecutar"].return_value = type(sin_huella)(**{**sin_huella.__dict__, "huella": None})
+
+    resultado = rc.procesar_comparativa(agente["archivo"], "CLI_comparativa.pdf", drogueria_id="drog-1",
+                                        client=object())
+
+    en_json = json.loads(resultado.resultado_path.read_text(encoding="utf-8"))["traza"]
+    assert resultado.traza == en_json
+    assert "huella" in en_json and en_json["huella"] is None
+    assert en_json["perfil"] == perfil_sin_proveedores(PERFIL)
+
+
 # --- S2: the session column -------------------------------------------------------------------
 
 _SESSION_ID = UUID("12345678-1234-5678-1234-567812345678")

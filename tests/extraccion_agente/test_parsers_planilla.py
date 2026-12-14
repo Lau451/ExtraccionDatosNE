@@ -115,6 +115,8 @@ def test_senales_y_huella_del_analizador_iguales_que_con_el_texto_anterior(tmp_p
     assert senales.encabezado_repetido is False
     assert senales.fragmentos_sin_tabla == []
     assert huella_estructural(_perfil(), nuevo) == huella_estructural(_perfil(), anterior)
+    # odd comparativas-3-5b-huella S3: the 'R | INSUMOS | MARCA' row under the numbering is the header.
+    assert huella_estructural(_perfil(), nuevo) is not None
 
 
 def test_ods_sin_encabezado_numerado(tmp_path):

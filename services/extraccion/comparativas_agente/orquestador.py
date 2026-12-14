@@ -55,6 +55,8 @@ what was used. The format memory is only looked up (3.3, below), and the trace i
   (memoria.recuperar, doc_type comparativa, cliente_id only a priority hint); its active format id goes to
   Traza.formato_documento_id and the memory travels on ResultadoAgente.memoria. An inactive format is not found (recuperar filters activo). A failed lookup is a warning and
   the extraction goes on with no memory. Without a droguería or a client nothing is looked up.
+  A document without any header has no huella (None, odd comparativas-3-5b-huella S2): nothing is looked up
+  either (no format, lessons or examples) and ResultadoAgente.huella is None; the extraction is unchanged.
 - Memory in the prompt (task 3.4, odd comparativas-3-4-capas-memoria): the memory goes to extraer_bloques and
   to every reprocess round (layers 4 and 5, prompt_builder.memoria_en_prompt); Traza.lecciones keeps id,
   version and nivel of the lessons put in the prompt and Traza.ejemplos the ids of the examples, both empty
@@ -112,7 +114,7 @@ class ResultadoAgente:
     advertencias: list[str]          # one per extractor problem; non-empty means partial
     proveedores: list[str]           # the profile's list, as written
     traza: Traza
-    huella: str                      # structural fingerprint of the document (design 3.2)
+    huella: Optional[str]            # structural fingerprint of the document (design 3.2); None: no header
     marcas_tipeo: str                # MARCAS_TIPEO_V<n>; Traza has no field for it yet
     perfil: Optional[PerfilEstructura] = None   # the analyzer's profile (the trace keeps it without providers)
     memoria: Optional[MemoriaRecuperada] = None  # the format memory found (task 3.3), for task 3.4
@@ -141,9 +143,13 @@ def _cliente_id_como_pista(cliente_id: Optional[str]) -> Optional[str]:
 def _recuperar_memoria(
     analisis: Any, *, drogueria_id: Optional[str], cliente_id: Optional[str], client: Any,
 ) -> Optional[MemoriaRecuperada]:
-    """The memory of the analyzed document, or None without a droguería or a client, or when the lookup
-    fails (logged as a warning: it never blocks the extraction)."""
+    """The memory of the analyzed document, or None without a droguería or a client, without a huella (a
+    document with no header, odd comparativas-3-5b-huella S2), or when the lookup fails (logged as a
+    warning: it never blocks the extraction)."""
     if drogueria_id is None or client is None:
+        return None
+    if analisis.huella is None:
+        logger.info("Agente: el documento no tiene encabezados, no hay huella: se sigue sin memoria del formato")
         return None
     cliente_id = _cliente_id_como_pista(cliente_id)
     try:

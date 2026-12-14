@@ -74,7 +74,7 @@ class SenalesParser:
 @dataclass(frozen=True)
 class ResultadoAnalisis:
     perfil: PerfilEstructura
-    huella: str
+    huella: str | None   # None: the document has no header row (huella_estructural, odd 3.5b S2)
     senales: SenalesParser
 
 
@@ -724,24 +724,91 @@ def _es_encabezado(celdas: list[str]) -> bool:
     return bool(llenas) and con_digitos * 2 < len(llenas)
 
 
-def huella_estructural(perfil: PerfilEstructura, fragmentos: list[Fragmento]) -> str:
-    """sha256 hex of the normalized headers (sorted, deduplicated) plus the layout.
+# Words of a column title in these documents (normalized by _normalizar: no accents, no digits). A header
+# row is told apart from a title, a provider row or a data row by them, and only they go into the huella:
+# a provider name, a hospital or a product never does (odd comparativas-3-5b-huella S3).
+_PALABRAS_DE_TITULO = frozenset("""
+r reng renglon renglones item items n no nro numero orden alter alternat alternativa
+cant cantidad cantidades adj unid unidad unidades medida
+descripcion detalle articulo producto productos insumo insumos nombre generico comercial forma farmaceutica
+presentacion codigo
+precio precios p u pu unit unitario unitarios total totales importe subtotal sub costo valor iva menor minimo
+marca marcas laboratorio laboratorios observacion observaciones comentario comentarios embalaje identificacion modelo
+proveedor proveedores oferente oferentes razon social adjudicado adjudicatario entrega plazo
+""".split())
+# Words that do not count either way ('Marca / detalle del Excel', 'Producto según PDF').
+_PALABRAS_VACIAS = frozenset("de del la las el los y o a en con por para sin segun s".split())
 
-    Headers come from the document, not from the model: the first row of every markdown
-    table in all fragments, when it looks like a header (_es_encabezado). Cells naming one of
-    perfil.proveedores are left out (with providers in columns the header carries them), so
-    two files of the same format with other providers, prices or numbers match.
-    """
+
+def _titulo(texto: str) -> str:
+    """The column-title words of a cell or line, in order ('Precio, marca y comentario' -> 'precio marca
+    comentario'), or '' when it is not a title: a 'label: value' cell ('ABBOCATH N 24 Código: 90003'), or
+    fewer than half of its words are title words (a description glued into the header row by the PDF
+    reader, a provider name, a hospital)."""
+    if _ROTULO_CON_VALOR.search(texto):
+        return ""
+    palabras = [p for p in _normalizar(texto).split() if p not in _PALABRAS_VACIAS]
+    titulo = [p for p in palabras if p in _PALABRAS_DE_TITULO]
+    return " ".join(titulo) if titulo and len(titulo) * 2 >= len(palabras) else ""
+
+
+def _titulos_de_fila(celdas: list[str], proveedores: set[str]) -> set[str]:
+    """The titles of a table row when it is a header row: it looks like one (_es_encabezado: fewer than half
+    of its filled cells have digits) and has 2+ distinct titles, a cell naming one of the providers left out.
+    Empty otherwise: a blank row, a row of column numbers, the providers' row, a data row, a title."""
+    if not _es_encabezado(celdas):
+        return set()
+    titulos = {_titulo(c) for c in celdas if c and _normalizar(c) not in proveedores} - {""}
+    return titulos if len(titulos) >= 2 else set()
+
+
+def _titulo_de_linea(linea: str) -> str:
+    """A line of text that is a header ('N° Código Descripción Producto C.Adj P.U.s/Iva ...'): 3+ distinct
+    title words, at least 60% of its words. Its title words in order, '' otherwise."""
+    palabras = [p for p in _normalizar(linea).split() if p not in _PALABRAS_VACIAS]
+    titulo = [p for p in palabras if p in _PALABRAS_DE_TITULO]
+    return " ".join(titulo) if len(set(titulo)) >= 3 and len(titulo) * 10 >= len(palabras) * 6 else ""
+
+
+def encabezados_de_huella(perfil: PerfilEstructura, fragmentos: list[Fragmento]) -> list[str]:
+    """What the huella hashes besides the layout, sorted: the titles of the header row of every markdown
+    table (its first row that is one, _titulos_de_fila; a row with a single filled cell, the whole header
+    in one cell, is read as a line). A document with no header row in any table (a PDF read as plain text)
+    takes its header lines instead (_titulo_de_linea). Empty when the document has no header at all."""
     proveedores = {_normalizar(p) for p in perfil.proveedores} - {""}
-    encabezados = {
-        normalizada
-        for fragmento in fragmentos
-        for fila in _encabezados_de_tablas(fragmento.texto)
-        if _es_encabezado(fila)
-        for normalizada in map(_normalizar, fila)
-        if normalizada and normalizada not in proveedores
-    }
-    contenido = json.dumps({"layout": perfil.layout, "encabezados": sorted(encabezados)}, ensure_ascii=True)
+    titulos: set[str] = set()
+    for fragmento in fragmentos:
+        for filas in _filas_de_tablas(fragmento.texto):
+            for celdas in filas:
+                llenas = [c for c in celdas if c]
+                de_fila = _titulos_de_fila(celdas, proveedores)
+                if not de_fila and len(llenas) == 1:
+                    de_fila = {_titulo_de_linea(llenas[0])} - {""}
+                if de_fila:
+                    titulos |= de_fila
+                    break
+    if not titulos:
+        for fragmento in fragmentos:
+            for linea in fragmento.texto.splitlines():
+                limpia = linea.strip()
+                if limpia and not limpia.startswith("|"):
+                    titulos.add(_titulo_de_linea(limpia))
+        titulos.discard("")
+    return sorted(titulos)
+
+
+def huella_estructural(perfil: PerfilEstructura, fragmentos: list[Fragmento]) -> str | None:
+    """sha256 hex of the layout plus the document's header titles (encabezados_de_huella), or None when
+    the document has no header: a huella of the layout alone would put unrelated templates together, so
+    such a document is recognized as no format and saves none (odd comparativas-3-5b-huella S2).
+
+    The titles come from the document, not from the model, and only their column-title words: two files
+    of the same template with other providers, prices or numbers match. Deterministic, no model call.
+    """
+    encabezados = encabezados_de_huella(perfil, fragmentos)
+    if not encabezados:
+        return None
+    contenido = json.dumps({"layout": perfil.layout, "encabezados": encabezados}, ensure_ascii=True)
     return hashlib.sha256(contenido.encode("utf-8")).hexdigest()
 
 

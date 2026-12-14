@@ -1160,6 +1160,36 @@ def test_the_vision_path_also_recognizes_the_format(pasos, recuperar):
     assert resultado.perfil == SUELTOS
 
 
+def test_a_document_without_headers_gets_no_memory_lookup_and_no_huella(pasos, recuperar):
+    # odd comparativas-3-5b-huella S2: a huella made of the layout alone is no huella; the extraction is unchanged.
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=PERFIL, huella=None, senales=ANALISIS.senales)
+
+    resultado = agente.ejecutar(RUTA, drogueria_id="drog-1", cliente_id=CLIENTE_ID, client=CLIENTE_SUPABASE)
+    sin_memoria = agente.ejecutar(RUTA)
+
+    recuperar.assert_not_called()
+    assert resultado.huella is None
+    assert resultado.memoria is None
+    assert resultado.traza.formato_documento_id is None
+    assert (resultado.traza.lecciones, resultado.traza.ejemplos) == ([], [])
+    assert resultado.traza == sin_memoria.traza
+    assert [o.model_dump() for o in resultado.ofertas] == [o.model_dump() for o in sin_memoria.ofertas]
+    assert pasos.extraer.call_args_list[0].kwargs["memoria"] is None
+
+
+def test_the_vision_path_without_headers_gets_no_memory_lookup(pasos, recuperar):
+    # S2 on the presupuestos_sueltos path.
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=SUELTOS, huella=None, senales=ANALISIS.senales)
+    with patch.object(orq, "leer_presupuestos", return_value=_lectura_vision([_o(proveedor="Labelec")])) as leer:
+        resultado = agente.ejecutar(Path("scan.pdf"), drogueria_id="drog-1", client=CLIENTE_SUPABASE)
+
+    recuperar.assert_not_called()
+    assert list(leer.call_args.kwargs["lecciones"]) == []
+    assert resultado.huella is None
+    assert resultado.memoria is None
+    assert resultado.traza.formato_documento_id is None
+
+
 def test_the_profile_dump_without_providers_is_public():
     # S4: the same shape memoria.guardar_formato stores.
     dump = memoria_mod.perfil_sin_proveedores(PERFIL)

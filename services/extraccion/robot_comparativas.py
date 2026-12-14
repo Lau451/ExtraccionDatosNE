@@ -1224,7 +1224,8 @@ def _procesar_con_agente(
       _escribir_csv. Excluded offers never reach it (spec, "resultado completo").
     - JSON next to the CSV (version RESULTADO_JSON_VERSION_AGENTE): the version 1 fields,
       "ofertas" (included) and "excluidas" (with motivo_exclusion) in reading order, and
-      "traza" (Traza plus the typo map version, the fingerprint and, task 3.3, "perfil": the
+      "traza" (Traza plus the typo map version, the fingerprint, null for a document without
+      headers (odd comparativas-3-5b-huella S2), and, task 3.3, "perfil": the
       analyzer's profile without providers, what validation saves as the format; absent when
       the agent result has no profile). A write error is logged and gives resultado_path None,
       as before.
