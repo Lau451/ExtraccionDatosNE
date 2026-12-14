@@ -24,7 +24,7 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from google.genai import types
 
@@ -32,9 +32,11 @@ from services.extraccion.config import generate_with_fallback, get_next_client
 from services.extraccion.gemini_errors import GeminiTruncationError, handle_gemini_errors
 
 from .extractor import RespuestaInvalidaError, _nombre_de_proveedor, _numero_de_renglon, _texto, unir_resultados
+from .memoria import LeccionRecuperada, MemoriaRecuperada
 from .modelo_ia import MODELO_PRINCIPAL, MODELO_RESPALDO, config_json
 from .modelos import LecturaVision, OfertaExtraida, PerfilEstructura, Problema, ResultadoBloque
 from .postproceso import es_oferta
+from .prompt_builder import memoria_en_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -208,8 +210,13 @@ def _tramos(tamanios: list[int]) -> list[tuple[int, int]]:
 
 def leer_presupuestos(
     ruta: Path, perfil: PerfilEstructura, instrucciones_cliente: Optional[str] = None,
+    lecciones: Sequence[LeccionRecuperada] = (),
 ) -> LecturaPresupuestos:
-    """Read the quotations of a presupuestos_sueltos PDF or image (module doc). Never raises for a chunk."""
+    """Read the quotations of a presupuestos_sueltos PDF or image (module doc). Never raises for a chunk.
+
+    lecciones (format memory, task 3.4) go after the client instructions as the block prompt's layer 4
+    (prompt_builder.memoria_en_prompt); examples never do (odd comparativas-3-4-capas-memoria S6). Without
+    lessons the prompt is unchanged."""
     try:
         imagenes = paginas_png(ruta)
     except Exception as exc:   # damaged or encrypted file, unsupported image: nothing to read (S8 b)
@@ -220,6 +227,9 @@ def leer_presupuestos(
     prompt = PROMPT
     if instrucciones_cliente and instrucciones_cliente.strip():
         prompt = f"{PROMPT}\n{_TITULO_INSTRUCCIONES}\n{instrucciones_cliente.strip()}"
+    capa_4 = memoria_en_prompt(MemoriaRecuperada(lecciones=list(lecciones))).capa_4
+    if capa_4:
+        prompt = f"{prompt}\n{capa_4}"
     tramos = _tramos([len(png) for png in imagenes])
     if len(tramos) > 1:
         logger.warning("Lectura por visión: %d páginas en %d tramos de hasta %d páginas y %d bytes",

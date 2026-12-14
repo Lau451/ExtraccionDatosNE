@@ -103,7 +103,7 @@ def test_steps_run_in_order_each_with_the_previous_output(pasos):
     pasos.parsear.assert_called_once_with(RUTA)
     pasos.analizar.assert_called_once_with(FRAGMENTOS)
     pasos.cortar.assert_called_once_with(FRAGMENTOS, PERFIL)
-    pasos.extraer.assert_called_once_with(BLOQUES, PERFIL, "Usar precio unitario")
+    pasos.extraer.assert_called_once_with(BLOQUES, PERFIL, "Usar precio unitario", memoria=None)
     pasos.postprocesar.assert_called_once_with(ofertas, PERFIL, columna_de_marca=False, adjudicaciones=[],
                                                precios_5=[])
 
@@ -111,7 +111,7 @@ def test_steps_run_in_order_each_with_the_previous_output(pasos):
 def test_instructions_default_to_none(pasos):
     agente.ejecutar(RUTA)
 
-    pasos.extraer.assert_called_once_with(BLOQUES, PERFIL, None)
+    pasos.extraer.assert_called_once_with(BLOQUES, PERFIL, None, memoria=None)
 
 
 def test_result_carries_every_processed_offer_providers_and_trace(pasos):
@@ -191,7 +191,7 @@ def test_a_presupuestos_sueltos_pdf_or_image_is_read_by_vision_and_post_processe
         resultado = agente.ejecutar(ruta, "instr")
 
     assert [llamada[0] for llamada in pasos.mock_calls] == ["parsear", "analizar", "leer", "postprocesar"]
-    leer.assert_called_once_with(ruta, SUELTOS, "instr")
+    leer.assert_called_once_with(ruta, SUELTOS, "instr", lecciones=())
     assert [(o.renglon, o.proveedor, o.precio_normalizado, o.motivo_exclusion) for o in resultado.ofertas] == [
         ("1", "Labelec", "10.00", "vencimiento"), ("3", "Litoral", "10.00", "alt"), ("2", "Litoral", "8189.00", None)]
     assert resultado.proveedores == ["Labelec", "Litoral"]
@@ -234,7 +234,7 @@ def test_any_other_class_or_a_spreadsheet_keeps_the_block_path(pasos, clase, rut
     leer.assert_not_called()
     assert [llamada[0] for llamada in pasos.mock_calls] == [
         "parsear", "analizar", "cortar", "extraer", "postprocesar"]
-    pasos.extraer.assert_called_once_with(BLOQUES, perfil, None)
+    pasos.extraer.assert_called_once_with(BLOQUES, perfil, None, memoria=None)
     assert (resultado.traza.clase_documento, resultado.traza.vision, resultado.traza.prompt_base) == (
         clase, None, "PROMPT_BASE_V1")
 
@@ -564,7 +564,7 @@ def test_spec_example_only_the_block_with_a_coverage_error_is_extracted_again(pa
     resultado = agente.ejecutar(RUTA, "Usar precio unitario")
 
     assert pasos.extraer.call_count == 2
-    pasos.extraer.assert_any_call(DIEZ, PERFIL, "Usar precio unitario")
+    pasos.extraer.assert_any_call(DIEZ, PERFIL, "Usar precio unitario", memoria=None)
     llamada = pasos.extraer.call_args_list[1]
     assert llamada.args == ([DIEZ[4]], PERFIL, "Usar precio unitario")
     assert llamada.kwargs["ronda"] == 1
@@ -1105,9 +1105,9 @@ def test_with_drogueria_and_client_the_memory_is_looked_up_after_the_analysis(pa
     assert resultado.traza.formato_documento_id == "fmt-1"
     assert resultado.memoria is MEMORIA
     assert resultado.perfil == PERFIL
-    # S1: the analysis still runs and no prompt changes (3.4 uses the memory).
+    # S1: the analysis still runs; the memory goes to the extraction (task 3.4: an empty one changes no prompt).
     pasos.analizar.assert_called_once_with(FRAGMENTOS)
-    pasos.extraer.assert_called_once_with(BLOQUES, PERFIL, None)
+    pasos.extraer.assert_called_once_with(BLOQUES, PERFIL, None, memoria=MEMORIA)
 
 
 def test_an_unknown_or_inactive_format_leaves_the_trace_without_id(pasos, recuperar):
@@ -1181,3 +1181,100 @@ def test_a_cliente_id_that_is_not_a_uuid_is_dropped_as_a_hint_and_the_lookup_sti
     assert resultado.traza.formato_documento_id == "fmt-1"
     assert "no es un UUID" in caplog.text
 
+
+
+# --- Task 3.4 (odd comparativas-3-4-capas-memoria T1): layers 4 and 5 and the used memory on the trace
+
+from services.extraccion.comparativas_agente.memoria import EjemploRecuperado, LeccionRecuperada  # noqa: E402
+from services.extraccion.comparativas_agente.modelos import LeccionUsada  # noqa: E402
+
+
+def _leccion_mem(id_, nivel, instruccion="Rule.", version=1) -> LeccionRecuperada:
+    return LeccionRecuperada(id=id_, version=version, nivel=nivel, instruccion=instruccion, contenido_hash=f"h-{id_}")
+
+
+EJEMPLO_MEM = EjemploRecuperado(id="e1", fragmento_entrada="| 9 | GASA |", salida_esperada={"renglones": []},
+                                version_reglas="V1")
+# t1 alone exceeds the layer 4 cap: it never reaches the prompt, so it is not recorded as used (S2, S8).
+MEMORIA_CON_CAPAS = MemoriaRecuperada(
+    formato_id="fmt-1",
+    lecciones=[_leccion_mem("f1", "formato", version=3), _leccion_mem("t1", "tipo", "x" * 4_000),
+               _leccion_mem("c1", "cliente", version=2)],
+    ejemplos=[EJEMPLO_MEM],
+)
+
+
+def _extraccion_con_memoria(capas=(1, 2, 4, 5)) -> ResultadoExtraccion:
+    extraccion = _extraccion([_o()])
+    return ResultadoExtraccion(resultados=extraccion.resultados, ofertas=extraccion.ofertas,
+                               problemas=extraccion.problemas, capas=capas, version_prompt=extraccion.version_prompt)
+
+
+def test_the_memory_goes_to_the_extraction_and_the_trace_records_what_was_used(pasos, recuperar):
+    # S1, S8: the trace keeps id, version and nivel of the lessons in the prompt (cliente first) and the
+    # example ids; the lesson that did not fit is not recorded.
+    recuperar.return_value = MEMORIA_CON_CAPAS
+    pasos.extraer.return_value = _extraccion_con_memoria()
+
+    resultado = agente.ejecutar(RUTA, "instr", drogueria_id="drog-1", client=CLIENTE_SUPABASE)
+
+    pasos.extraer.assert_called_once_with(BLOQUES, PERFIL, "instr", memoria=MEMORIA_CON_CAPAS)
+    assert resultado.traza.lecciones == [LeccionUsada(id="c1", version=2, nivel="cliente"),
+                                         LeccionUsada(id="f1", version=3, nivel="formato")]
+    assert resultado.traza.ejemplos == ["e1"]
+    assert resultado.traza.capas == [1, 2, 4, 5]
+    guardada = json.loads(resultado.traza.model_dump_json())
+    assert guardada["lecciones"] == [{"id": "c1", "version": 2, "nivel": "cliente"},
+                                     {"id": "f1", "version": 3, "nivel": "formato"}]
+    assert Traza.model_validate(guardada) == resultado.traza
+
+
+def test_the_reprocess_rounds_get_the_same_memory(pasos, recuperar):
+    # S5: every round's extraer_bloques call carries the memory.
+    recuperar.return_value = MEMORIA_CON_CAPAS
+    bloques = [_bloque_n(0, "1", "2", "3")]
+    _documento(pasos, bloques, [_leido(bloques[0], "1")], _ronda(bloques, _leido(bloques[0], "1", "2", ronda=1)),
+               _ronda(bloques, _leido(bloques[0], "1", "2", "3", ronda=2)))
+
+    agente.ejecutar(RUTA, drogueria_id="drog-1", client=CLIENTE_SUPABASE)
+
+    assert pasos.extraer.call_count == 3
+    assert [llamada.kwargs["memoria"] for llamada in pasos.extraer.call_args_list] == [MEMORIA_CON_CAPAS] * 3
+
+
+def test_the_vision_path_gets_only_the_lessons_and_records_no_examples(pasos, recuperar):
+    # S6, S8: lessons are text instructions and go to vision; examples never do.
+    recuperar.return_value = MEMORIA_CON_CAPAS
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=SUELTOS, huella="h-vision", senales=ANALISIS.senales)
+    with patch.object(orq, "leer_presupuestos", return_value=_lectura_vision([_o(proveedor="Labelec")])) as leer:
+        resultado = agente.ejecutar(Path("scan.pdf"), "instr", drogueria_id="drog-1", client=CLIENTE_SUPABASE)
+
+    leer.assert_called_once()
+    assert leer.call_args.args == (Path("scan.pdf"), SUELTOS, "instr")
+    assert [l.id for l in leer.call_args.kwargs["lecciones"]] == ["c1", "f1"]
+    assert resultado.traza.lecciones == [LeccionUsada(id="c1", version=2, nivel="cliente"),
+                                         LeccionUsada(id="f1", version=3, nivel="formato")]
+    assert resultado.traza.ejemplos == []
+    assert resultado.traza.capas == []
+
+
+@pytest.mark.parametrize("memoria", [None, MemoriaRecuperada(formato_id="fmt-1")])
+def test_without_memory_the_trace_has_no_lessons_examples_nor_layers_4_and_5(pasos, recuperar, memoria):
+    # S4, S8: both lists empty; the extraction gets no usable memory.
+    recuperar.return_value = memoria
+
+    resultado = agente.ejecutar(RUTA, drogueria_id="drog-1", client=CLIENTE_SUPABASE)
+
+    pasos.extraer.assert_called_once_with(BLOQUES, PERFIL, None, memoria=memoria)
+    assert (resultado.traza.lecciones, resultado.traza.ejemplos) == ([], [])
+    assert not {4, 5} & set(resultado.traza.capas)
+
+
+def test_the_vision_path_without_lessons_passes_none_and_records_none(pasos, recuperar):
+    recuperar.return_value = MemoriaRecuperada(formato_id="fmt-1", ejemplos=[EJEMPLO_MEM])
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=SUELTOS, huella="h-vision", senales=ANALISIS.senales)
+    with patch.object(orq, "leer_presupuestos", return_value=_lectura_vision([_o(proveedor="Labelec")])) as leer:
+        resultado = agente.ejecutar(Path("scan.pdf"), drogueria_id="drog-1", client=CLIENTE_SUPABASE)
+
+    assert list(leer.call_args.kwargs["lecciones"]) == []
+    assert (resultado.traza.lecciones, resultado.traza.ejemplos) == ([], [])

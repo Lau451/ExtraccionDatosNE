@@ -70,6 +70,7 @@ from services.extraccion.config import generate_with_fallback, get_next_client
 from services.extraccion.gemini_errors import GeminiTruncationError, handle_gemini_errors
 
 from .bloques import dividir_bloque
+from .memoria import MemoriaRecuperada
 from .modelo_ia import MODELO_PRINCIPAL, MODELO_RESPALDO, config_json
 from .modelos import Bloque, OfertaExtraida, PerfilEstructura, Problema, ResultadoBloque
 from .postproceso import es_oferta, precio_ilegible
@@ -366,11 +367,12 @@ class _Lectura:
 
 def _extraer_partes(
     bloque: Bloque, perfil: PerfilEstructura, instrucciones: Optional[str], problemas: Sequence[Problema] = (),
+    memoria: Optional[MemoriaRecuperada] = None,
 ) -> _Lectura:
     """Extract a block, splitting it in halves on truncation down to one renglon. A part that
     still truncates or fails is a problem; its siblings are kept. problemas (a reprocess, task 2.3)
-    go to layer 6 of every part's prompt."""
-    prompt = construir_prompt(perfil, bloque, instrucciones, problemas)
+    go to layer 6 and memoria (task 3.4) to layers 4 and 5 of every part's prompt."""
+    prompt = construir_prompt(perfil, bloque, instrucciones, problemas, memoria=memoria)
     try:
         texto = _llamar_gemini(prompt.texto, abierto=proveedor_abierto(perfil))
         renglones, ilegibles = _renglones_de(texto, perfil, bloque.indice)
@@ -386,7 +388,7 @@ def _extraer_partes(
             logger.warning("Bloque %d (%s) truncado y sin dividir: parte sin extraer", bloque.indice, _rango(bloque))
             return _Lectura([], [_sin_extraer(bloque, f"respuesta truncada: {exc}", parte=True)], prompt.capas, 0)
         logger.info("Bloque %d (%s) truncado: dividiendo en 2", bloque.indice, _rango(bloque))
-        primera, segunda = (_extraer_partes(m, perfil, instrucciones, problemas) for m in mitades)
+        primera, segunda = (_extraer_partes(m, perfil, instrucciones, problemas, memoria) for m in mitades)
         return _Lectura(
             primera.renglones + segunda.renglones,
             primera.problemas + segunda.problemas,
@@ -401,10 +403,11 @@ def _extraer_partes(
 
 def _extraer_bloque(
     bloque: Bloque, perfil: PerfilEstructura, instrucciones: Optional[str], problemas: Sequence[Problema] = (),
+    memoria: Optional[MemoriaRecuperada] = None,
 ) -> _Lectura:
     if bloque.proveedores is not None:   # the sheet's own names (task 1.32): prompt and "p" agree
         perfil = perfil.model_copy(update={"proveedores": bloque.proveedores})
-    lectura = _extraer_partes(bloque, perfil, instrucciones, problemas)
+    lectura = _extraer_partes(bloque, perfil, instrucciones, problemas, memoria)
     if lectura.partes_ok == 0:
         motivos = [p.detalle.split(": ", 1)[-1] for p in lectura.problemas]
         detalle = motivos[0] if len(motivos) == 1 else f"ninguna de sus {len(motivos)} partes ({motivos[0]})"
@@ -433,6 +436,7 @@ def extraer_bloques(
     problemas: Optional[Mapping[int, Sequence[Problema]]] = None,
     ronda: int = 0,
     posiciones: Optional[Mapping[int, int]] = None,
+    memoria: Optional[MemoriaRecuperada] = None,
 ) -> ResultadoExtraccion:
     """Extract every block (in parallel, results in block order) and join them.
 
@@ -442,7 +446,8 @@ def extraer_bloques(
     A reprocess (task 2.3) passes the blocks to extract again with problemas (block index -> that
     block's problems, for layer 6), ronda (1 or 2, set on each ResultadoBloque) and posiciones (block
     index -> renglones before it in the document, for the positional numbering). Without problemas
-    every prompt is the first pass's, byte for byte.
+    every prompt is the first pass's, byte for byte. memoria (the format memory, task 3.4) gives layers 4
+    and 5 to every block's prompt, also in a reprocess; without it, or empty, no prompt changes.
     """
     problemas = problemas or {}
     posiciones = posiciones or {}
@@ -450,7 +455,8 @@ def extraer_bloques(
     if bloques:
         with ThreadPoolExecutor(max_workers=min(_MAX_BLOQUES_EN_PARALELO, len(bloques))) as pool:
             lecturas = list(pool.map(
-                lambda b: _extraer_bloque(b, perfil, instrucciones_cliente, problemas.get(b.indice, ())), bloques))
+                lambda b: _extraer_bloque(b, perfil, instrucciones_cliente, problemas.get(b.indice, ()), memoria),
+                bloques))
     # The numbers the model returned, before the positional numbering (validators, task 2.1).
     numeros = [[r.numero for r in lectura.renglones] if lectura.partes_ok else None for lectura in lecturas]
     _numerar_por_posicion(lecturas, [posiciones.get(bloque.indice) for bloque in bloques])

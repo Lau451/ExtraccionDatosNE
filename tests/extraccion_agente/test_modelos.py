@@ -172,7 +172,7 @@ def test_traza_round_trips_through_json():
         prompt_base="PROMPT_BASE_V1",
         criterios="CRITERIOS_OFERTA_V1",
         capas=[1, 2, 6],
-        lecciones=["7f1c"],
+        lecciones=[{"id": "7f1c", "version": 1, "nivel": "formato"}],
         problemas=[Problema(tipo="anclaje", severidad="advertencia", bloque=0, renglon="3",
                             detalle="precio 99.00 no aparece en el bloque")],
         rondas={0: 1},

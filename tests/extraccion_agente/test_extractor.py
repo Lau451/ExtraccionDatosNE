@@ -1003,3 +1003,71 @@ def test_a_re_extracted_block_numbers_its_empty_renglones_from_its_document_posi
 
     assert [o.renglon for o in resultado.ofertas] == ["4"]
     assert [r.renglones for r in resultado.resultados] == [[""]]
+
+
+# --- Task 3.4 (odd comparativas-3-4-capas-memoria T1): the format memory in every block prompt ----
+
+from services.extraccion.comparativas_agente.memoria import (  # noqa: E402
+    EjemploRecuperado,
+    LeccionRecuperada,
+    MemoriaRecuperada,
+)
+
+MEMORIA = MemoriaRecuperada(
+    formato_id="fmt-1",
+    lecciones=[LeccionRecuperada(id="l1", version=2, nivel="formato", instruccion="Read the brand after the price.",
+                                 contenido_hash="h1")],
+    ejemplos=[EjemploRecuperado(id="e1", fragmento_entrada="| 9 | GASA | 3,00 |",
+                                salida_esperada={"renglones": []}, version_reglas="V1")],
+)
+
+
+def test_the_memory_reaches_every_block_prompt(gemini):
+    # S1: layers 4 and 5 in each block's request.
+    gemini.side_effect = lambda cliente, prompt, **kw: _por_renglon(prompt)
+    bloques = [_bloque(0, 1), _bloque(1, 2)]
+
+    resultado = ex.extraer_bloques(bloques, _perfil(), "Algo", memoria=MEMORIA)
+
+    assert sorted(_prompts(gemini)) == sorted(
+        construir_prompt(_perfil(), b, "Algo", memoria=MEMORIA).texto for b in bloques)
+    assert resultado.capas == (1, 2, 3, 4, 5)
+    assert [o.renglon for o in resultado.ofertas] == ["1", "2"]
+
+
+def test_the_memory_reaches_both_halves_of_a_truncated_block(gemini):
+    def responder(cliente, prompt, **kwargs):
+        if len(_renglones_del_prompt(prompt)) > 1:
+            return _respuesta('{"renglones": [', finish_reason="FinishReason.MAX_TOKENS")
+        return _por_renglon(prompt)
+
+    gemini.side_effect = responder
+
+    resultado = ex.extraer_bloques([_bloque(0, 1, 2)], _perfil(), None, memoria=MEMORIA)
+
+    assert len(_prompts(gemini)) == 3
+    assert all("- [format] Read the brand after the price." in p and "| 9 | GASA | 3,00 |" in p
+               for p in _prompts(gemini))
+    assert [o.renglon for o in resultado.ofertas] == ["1", "2"]
+
+
+def test_a_re_extraction_uses_the_same_memory_layers_as_the_first_pass(gemini):
+    # S5: the reprocessing rounds keep layers 4 and 5 next to the problems of layer 6.
+    gemini.side_effect = lambda cliente, prompt, **kw: _por_renglon(prompt)
+    bloque = _bloque(1, 2)
+
+    resultado = ex.extraer_bloques([bloque], _perfil(), None, problemas={1: [FALTA_2]}, ronda=1, memoria=MEMORIA)
+
+    (prompt,) = _prompts(gemini)
+    assert prompt == construir_prompt(_perfil(), bloque, None, [FALTA_2], memoria=MEMORIA).texto
+    assert resultado.capas == (1, 2, 4, 5, 6)
+
+
+def test_without_memory_the_block_prompts_are_byte_identical(gemini):
+    # S4: an empty memory changes no request.
+    gemini.side_effect = lambda cliente, prompt, **kw: _por_renglon(prompt)
+    bloques = [_bloque(0, 1), _bloque(1, 2)]
+
+    ex.extraer_bloques(bloques, _perfil(), "Algo", memoria=MemoriaRecuperada(formato_id="fmt-1"))
+
+    assert sorted(_prompts(gemini)) == sorted(construir_prompt(_perfil(), b, "Algo").texto for b in bloques)

@@ -7,8 +7,13 @@ Layers in fixed order, each within its token cap:
    list is never cut: over the cap only the other fields are, and a list that alone exceeds the
    cap is kept whole (the layer still goes in truncadas).
 3. Client instructions: cliente_formato_documentos.instrucciones_prompt, read by the caller.
-4. Validated lessons and 5. examples: stage 3 (task 3.4). They go between 3 and 6 and will be
-   new optional parameters of construir_prompt; nothing here accepts them yet.
+4. Validated lessons and 5. examples of the format memory (task 3.4, memoria.recuperar already keeps
+   only validated, current lessons and at most 2 examples). Layer 4 opens with the precedence (the
+   rules above win; a client lesson over a format one, a format one over a structure type one) and
+   lists the lessons cliente, formato, tipo; layer 5 shows each example's input and expected output
+   as another document's. Both take whole items until their cap, never a cut one nor the truncation
+   marker; memoria_en_prompt is the selection, shared with the trace. Without memory, or with one
+   that has no lessons and no examples, every prompt is byte for byte the previous one.
 6. Warnings: the profile's ambiguities and, on reprocessing, the problems of this block.
 
 Later layers add, never replace: layer 1 always opens the prompt byte for byte. Then come the
@@ -35,8 +40,9 @@ import json
 import math
 import re
 from dataclasses import dataclass
-from typing import Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 
+from .memoria import EjemploRecuperado, LeccionRecuperada, MemoriaRecuperada
 from .modelos import Bloque, PerfilEstructura, Problema
 
 PROMPT_BASE_VERSION = "PROMPT_BASE_V1"
@@ -146,12 +152,27 @@ TOPE_TOKENS = {
     2: 2_000,   # profile fields ~300 tokens plus the provider list (~10 tokens each, 150+ fit);
                 # the list is never cut (see _capa_estructura), so a longer one exceeds the cap
     3: 1_000,   # client instructions are a few lines today; a long one must not crowd the block
+    4: 800,     # up to 8 lessons (memoria quotas 3+3+2) of a line or two each; whole lessons only
+    5: 1_500,   # up to 2 examples (memoria.MAX_EJEMPLOS), a table fragment and its JSON; whole only
     6: 500,     # a few ambiguities and the problems of one block
 }
 MARCA_TRUNCADO = "\n[... truncated: this section exceeded its limit of {tope} tokens]"
 
 TITULO_CAPA_2 = "=== DOCUMENT STRUCTURE ==="
 TITULO_CAPA_3 = "=== CLIENT INSTRUCTIONS ==="
+TITULO_CAPA_4 = "=== VALIDATED LESSONS ==="
+TITULO_CAPA_5 = "=== EXAMPLES ==="
+# Layer 4 precedence (odd comparativas-3-4-capas-memoria S7); conflicts are checked before a lesson is approved.
+PRECEDENCIA_LECCIONES = (
+    "Lessons learned from corrections of documents like this one. The rules above always win over a lesson. "
+    "When two lessons disagree, the more specific one wins: a [client] lesson wins over a [format] lesson, "
+    "and a [format] lesson over a [structure type] lesson."
+)
+ETIQUETA_NIVEL = {"cliente": "client", "formato": "format", "tipo": "structure type"}
+NOTA_EJEMPLOS = (
+    "Examples of this format from another document. Their values are synthetic, and their providers, "
+    '"p" indices and renglones are their own, not this document\'s: never copy them into the answer.'
+)
 TITULO_CAPA_6 = "=== WARNINGS ==="
 # Reprocess (task 2.3): re-read the block, pointing at the problem; never ask that the numbers "cierren".
 RELEER_BLOQUE = (
@@ -178,8 +199,60 @@ class PromptArmado:
     version: str = PROMPT_BASE_VERSION
 
 
+@dataclass(frozen=True)
+class MemoriaEnPrompt:
+    """What layers 4 and 5 take from a retrieved memory: their texts ("" when absent) and the lessons and
+    examples actually in them, for the trace (Traza.lecciones and Traza.ejemplos)."""
+
+    capa_4: str = ""
+    capa_5: str = ""
+    lecciones: tuple[LeccionRecuperada, ...] = ()
+    ejemplos: tuple[EjemploRecuperado, ...] = ()
+
+
 def estimar_tokens(texto: str) -> int:
     return math.ceil(len(texto) / 4)
+
+
+_ORDEN_NIVEL = {"cliente": 0, "formato": 1, "tipo": 2}
+
+
+def _enteros(
+    cabeza: list[str], items: list, render: Callable[[int, Any], str], tope: int,
+) -> tuple[str, tuple]:
+    """The layer with the whole items that fit its cap, in order; stops at the first that does not fit.
+    No item fits: no layer ("" and no item)."""
+    texto, usados = "\n".join(cabeza), []
+    for numero, item in enumerate(items, start=1):
+        candidato = f"{texto}\n{render(numero, item)}"
+        if estimar_tokens(candidato) > tope:
+            break
+        texto = candidato
+        usados.append(item)
+    return (texto, tuple(usados)) if usados else ("", ())
+
+
+def _salida(valor: Any) -> str:
+    return valor if isinstance(valor, str) else json.dumps(valor, ensure_ascii=False)
+
+
+def memoria_en_prompt(memoria: Optional[MemoriaRecuperada]) -> MemoriaEnPrompt:
+    """Layers 4 and 5 of a retrieved memory (module doc): lessons ordered cliente, formato, tipo (stable within
+    a level) and the examples in their order, each whole until its layer's cap."""
+    if memoria is None:
+        return MemoriaEnPrompt()
+    lecciones = sorted(memoria.lecciones, key=lambda leccion: _ORDEN_NIVEL[leccion.nivel])
+    capa_4, usadas = _enteros(
+        [TITULO_CAPA_4, PRECEDENCIA_LECCIONES], lecciones,
+        lambda _, leccion: f"- [{ETIQUETA_NIVEL[leccion.nivel]}] {leccion.instruccion.strip()}", TOPE_TOKENS[4],
+    )
+    capa_5, ejemplos = _enteros(
+        [TITULO_CAPA_5, NOTA_EJEMPLOS], list(memoria.ejemplos),
+        lambda n, ejemplo: (f"Example {n} input:\n{ejemplo.fragmento_entrada}\n"
+                            f"Example {n} expected output:\n{_salida(ejemplo.salida_esperada)}"),
+        TOPE_TOKENS[5],
+    )
+    return MemoriaEnPrompt(capa_4=capa_4, capa_5=capa_5, lecciones=usadas, ejemplos=ejemplos)
 
 
 def proveedor_abierto(perfil: PerfilEstructura) -> bool:
@@ -198,20 +271,27 @@ def construir_prompt(
     bloque: Bloque,
     instrucciones_cliente: Optional[str] = None,
     problemas: Iterable[Problema] = (),
+    memoria: Optional[MemoriaRecuperada] = None,
 ) -> PromptArmado:
     """Prompt for one block. problemas are this block's from the previous round (design 3.8);
-    one tied to another block is left out."""
+    one tied to another block is left out. memoria is the format memory for layers 4 and 5."""
     proveedores, campos = _capa_estructura(perfil)
     capas = {1: PROMPT_BASE_V1, 2: f"{proveedores}\n{campos}"}
     if instrucciones_cliente and instrucciones_cliente.strip():
         capas[3] = f"{TITULO_CAPA_3}\n{instrucciones_cliente.strip()}"
+    en_prompt = memoria_en_prompt(memoria)
+    if en_prompt.capa_4:
+        capas[4] = en_prompt.capa_4
+    if en_prompt.capa_5:
+        capas[5] = en_prompt.capa_5
     avisos = _capa_avisos(perfil, [p for p in problemas if p.bloque in (None, bloque.indice)])
     if avisos:
         capas[6] = avisos
 
     partes, truncadas = [], []
     for numero, texto in capas.items():
-        if numero != 1 and estimar_tokens(texto) > TOPE_TOKENS[numero]:
+        # Layers 4 and 5 already hold whole items within their caps (memoria_en_prompt).
+        if numero not in (1, 4, 5) and estimar_tokens(texto) > TOPE_TOKENS[numero]:
             if numero == 2:
                 texto = _truncar(campos, TOPE_TOKENS[2], fijo=f"{proveedores}\n")
             else:

@@ -212,6 +212,14 @@ class LecturaVision(BaseModel):
     tramos: list[tuple[int, int]] = Field(default_factory=list)
 
 
+class LeccionUsada(BaseModel):
+    """A format memory lesson that went into the prompt (layer 4, task 3.4): its id, version and level."""
+
+    id: str
+    version: int
+    nivel: Literal["cliente", "formato", "tipo"]
+
+
 class Traza(BaseModel):
     """What one extraction used and found, stored in processing_sessions.traza (design 4)."""
 
@@ -219,7 +227,10 @@ class Traza(BaseModel):
     criterios: str                    # CRITERIOS_OFERTA_V<n>
     formato_documento_id: Optional[str] = None
     capas: list[int] = Field(default_factory=list)       # prompt layers used (design 3.4)
-    lecciones: list[str] = Field(default_factory=list)   # ids of the lessons used
+    # The lessons (layer 4) and the example ids (layer 5) actually put in the prompt (task 3.4); a retrieved
+    # one left out by its layer's cap is not listed. The vision path takes lessons only.
+    lecciones: list[LeccionUsada] = Field(default_factory=list)
+    ejemplos: list[str] = Field(default_factory=list)
     problemas: list[Problema] = Field(default_factory=list)
     rondas: dict[int, int] = Field(default_factory=dict)  # block index -> reprocessing rounds
     # Every reading of each reprocessed block, by block then round (task 2.3): only blocks in rondas.

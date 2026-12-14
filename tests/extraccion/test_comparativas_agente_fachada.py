@@ -241,6 +241,7 @@ _JSON_AGENTE = {
         "formato_documento_id": None,
         "capas": [1, 2, 3],
         "lecciones": [],
+        "ejemplos": [],  # comparativas 3.4: ids of the examples in the prompt
         "problemas": [{"tipo": "bloque_sin_extraer", "severidad": "error", "bloque": 1, "renglon": None,
                        "detalle": "No se pudo extraer (página 2): respuesta truncada"}],
         "rondas": {},

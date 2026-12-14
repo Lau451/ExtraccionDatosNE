@@ -53,9 +53,12 @@ what was used. The format memory is only looked up (3.3, below), and the trace i
 - Known format (task 3.3, odd comparativas-3-3-formato-conocido): the analysis always runs. With a droguería
   and a Supabase client, once the huella is known (both paths) the format memory is looked up
   (memoria.recuperar, doc_type comparativa, cliente_id only a priority hint); its active format id goes to
-  Traza.formato_documento_id and the memory travels on ResultadoAgente.memoria for task 3.4 (no prompt
-  uses it yet). An inactive format is not found (recuperar filters activo). A failed lookup is a warning and
+  Traza.formato_documento_id and the memory travels on ResultadoAgente.memoria. An inactive format is not found (recuperar filters activo). A failed lookup is a warning and
   the extraction goes on with no memory. Without a droguería or a client nothing is looked up.
+- Memory in the prompt (task 3.4, odd comparativas-3-4-capas-memoria): the memory goes to extraer_bloques and
+  to every reprocess round (layers 4 and 5, prompt_builder.memoria_en_prompt); Traza.lecciones keeps id,
+  version and nivel of the lessons put in the prompt and Traza.ejemplos the ids of the examples, both empty
+  when none. The vision path gets the lessons only (no examples) and records no examples.
 """
 
 from __future__ import annotations
@@ -79,6 +82,7 @@ from .memoria import MemoriaRecuperada
 from .modelos import (
     MAX_RONDAS_REPROCESO,
     Bloque,
+    LeccionUsada,
     OfertaExtraida,
     OfertaProcesada,
     PerfilEstructura,
@@ -90,6 +94,7 @@ from .modelos import (
     Traza,
 )
 from .postproceso import CRITERIOS_OFERTA_VERSION, MARCAS_TIPEO_VERSION, aplicar_postproceso
+from .prompt_builder import memoria_en_prompt
 from .validadores import (
     REGLAS_INFORMATIVAS,
     contexto_documento,
@@ -114,6 +119,10 @@ class ResultadoAgente:
 
 
 _DOC_TYPE = "comparativa"
+
+
+def _lecciones_usadas(lecciones: Sequence[memoria_formatos.LeccionRecuperada]) -> list[LeccionUsada]:
+    return [LeccionUsada(id=l.id, version=l.version, nivel=l.nivel) for l in lecciones]
 
 
 def _cliente_id_como_pista(cliente_id: Optional[str]) -> Optional[str]:
@@ -175,7 +184,7 @@ def ejecutar(
     if perfil.clase_documento == "presupuestos_sueltos" and ruta_archivo.suffix.lower() in EXTENSIONES_VISION:
         return _ejecutar_vision(ruta_archivo, instrucciones_cliente, analisis, fragmentos, memoria)
     bloques = cortar_en_bloques(fragmentos, perfil)
-    extraccion = extraer_bloques(bloques, perfil, instrucciones_cliente)
+    extraccion = extraer_bloques(bloques, perfil, instrucciones_cliente, memoria=memoria)
     # The brand decision comes from the document headers, not from the profile's roles (task 1.29).
     columna_de_marca = analisis.senales.columna_de_marca
     # An adjudication block gives its brand only to the awarded offer (task 1.31).
@@ -190,6 +199,7 @@ def ejecutar(
 
     reproceso = validar_y_reprocesar(
         bloques, perfil, instrucciones_cliente, extraccion.resultados, extraccion.ofertas, postprocesar,
+        memoria=memoria,
     )
     ofertas = reproceso.ofertas
     problemas = reproceso.problemas_finales(perfil)
@@ -205,6 +215,9 @@ def ejecutar(
     if not incluidas:
         raise json.JSONDecodeError("No offer with a valid price in the document", "", 0)
     precios_perdidos = _precios_perdidos(fragmentos)
+    capas = sorted(set(extraccion.capas) | reproceso.capas)
+    # The same selection every prompt used (S8); recorded only when its layer went into a prompt.
+    en_prompt = memoria_en_prompt(memoria)
 
     return ResultadoAgente(
         ofertas=ofertas,
@@ -214,7 +227,9 @@ def ejecutar(
             prompt_base=extraccion.version_prompt,
             criterios=CRITERIOS_OFERTA_VERSION,
             formato_documento_id=formato_documento_id,
-            capas=sorted(set(extraccion.capas) | reproceso.capas),
+            capas=capas,
+            lecciones=_lecciones_usadas(en_prompt.lecciones) if 4 in capas else [],
+            ejemplos=[ejemplo.id for ejemplo in en_prompt.ejemplos] if 5 in capas else [],
             problemas=problemas,
             rondas=reproceso.rondas,
             reprocesos=reproceso.historial,
@@ -247,7 +262,9 @@ def _ejecutar_vision(
 ) -> ResultadoAgente:
     """A presupuestos_sueltos PDF or image (module doc)."""
     perfil, senales = analisis.perfil, analisis.senales
-    lectura = leer_presupuestos(ruta_archivo, perfil, instrucciones_cliente)
+    # Lessons only: an example is a text table fragment, unlike a page image (S6).
+    lecciones = memoria_en_prompt(MemoriaRecuperada(lecciones=memoria.lecciones) if memoria else None).lecciones
+    lectura = leer_presupuestos(ruta_archivo, perfil, instrucciones_cliente, lecciones=lecciones)
     ofertas = aplicar_postproceso(
         lectura.ofertas, perfil, columna_de_marca=senales.columna_de_marca,
         adjudicaciones=list(senales.adjudicaciones), precios_5=list(senales.precios_5),
@@ -270,6 +287,7 @@ def _ejecutar_vision(
             prompt_base=PROMPT_VISION_VERSION,
             criterios=CRITERIOS_OFERTA_VERSION,
             formato_documento_id=memoria.formato_id if memoria is not None else None,
+            lecciones=_lecciones_usadas(lecciones),
             problemas=lectura.problemas,
             columna_de_marca=senales.columna_de_marca,
             precios_perdidos=_precios_perdidos(fragmentos),
@@ -390,8 +408,10 @@ def _rearmar(
 def validar_y_reprocesar(
     bloques: list[Bloque], perfil: PerfilEstructura, instrucciones: Optional[str],
     resultados: Sequence[ResultadoBloque], crudas: list[OfertaExtraida], postprocesar: Postproceso,
+    memoria: Optional[MemoriaRecuperada] = None,
 ) -> Reproceso:
-    """Validate the first pass and re-extract the blocks with errors, round by round (module doc)."""
+    """Validate the first pass and re-extract the blocks with errors, round by round (module doc). memoria
+    gives every round the first pass's layers 4 and 5 (task 3.4 S5)."""
     por_indice = {bloque.indice: bloque for bloque in bloques}
     actual = _evaluar(por_indice, list(resultados), postprocesar(crudas), perfil)
     reproceso = Reproceso(actual, set(), {}, [])
@@ -407,7 +427,7 @@ def validar_y_reprocesar(
         nueva = extraer_bloques(
             [por_indice[i] for i in con_errores], perfil, instrucciones,
             problemas={i: actual.problemas[i] for i in con_errores}, ronda=ronda,
-            posiciones=_posiciones(actual.resultados),
+            posiciones=_posiciones(actual.resultados), memoria=memoria,
         )
         reproceso.capas |= set(nueva.capas)
         nuevos = {r.bloque: r for r in nueva.resultados if r.bloque in con_errores}

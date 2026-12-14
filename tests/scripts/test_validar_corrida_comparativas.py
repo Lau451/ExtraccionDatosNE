@@ -123,7 +123,7 @@ class _AgenteFalso:
         senales = SimpleNamespace(columna_de_marca=None, adjudicaciones=[], precios_5=[])
         return SimpleNamespace(perfil=self._e()["perfil"], senales=senales, huella="h")
 
-    def _extraer(self, bloques, perfil, instrucciones=None, problemas=None, ronda=0, posiciones=None):
+    def _extraer(self, bloques, perfil, instrucciones=None, problemas=None, ronda=0, posiciones=None, memoria=None):
         self.rondas.append((ronda, [b.indice for b in bloques]))
         if ronda:
             for texto in self._e().get("modelo_reproceso", {}).get(ronda, []):

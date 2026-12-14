@@ -295,3 +295,42 @@ def test_the_prompt_asks_for_the_full_company_name_and_the_logo_only_as_a_last_r
     assert "Never use a slogan." in enviado
     assert "If the letterhead only has a logo, read the name in the logo." not in enviado
     assert lv.PROMPT_VISION_VERSION == "PROMPT_VISION_V2"
+
+
+# --- Task 3.4 (odd comparativas-3-4-capas-memoria T1, S6): lessons in vision, never examples ------
+
+from services.extraccion.comparativas_agente import prompt_builder as pb  # noqa: E402
+from services.extraccion.comparativas_agente.memoria import LeccionRecuperada, MemoriaRecuperada  # noqa: E402
+
+LECCIONES = [LeccionRecuperada(id="t1", version=1, nivel="tipo", instruccion="Type rule.", contenido_hash="h1"),
+             LeccionRecuperada(id="c1", version=4, nivel="cliente", instruccion="Client rule.", contenido_hash="h2")]
+
+
+def test_the_lessons_follow_the_client_instructions_as_layer_4(modelo):
+    cliente = modelo(_respuesta(LA48), paginas=2)
+
+    lv.leer_presupuestos("Ofertas de LA 48.pdf", PERFIL, "Use the unit price", lecciones=LECCIONES)
+
+    enviado = cliente.llamadas[0]["contents"][2]
+    capa_4 = pb.memoria_en_prompt(MemoriaRecuperada(lecciones=LECCIONES)).capa_4
+    assert enviado == f"{lv.PROMPT}\n{lv._TITULO_INSTRUCCIONES}\nUse the unit price\n{capa_4}"
+    assert enviado.index("- [client] Client rule.") < enviado.index("- [structure type] Type rule.")
+    assert pb.TITULO_CAPA_5 not in enviado
+
+
+def test_the_lessons_go_without_client_instructions_too(modelo):
+    cliente = modelo(_respuesta(LA48), paginas=1)
+
+    lv.leer_presupuestos("Ofertas de LA 48.pdf", PERFIL, lecciones=LECCIONES)
+
+    capa_4 = pb.memoria_en_prompt(MemoriaRecuperada(lecciones=LECCIONES)).capa_4
+    assert cliente.llamadas[0]["contents"][1] == f"{lv.PROMPT}\n{capa_4}"
+
+
+@pytest.mark.parametrize("argumentos", [{}, {"lecciones": ()}, {"lecciones": []}])
+def test_without_lessons_the_vision_prompt_is_unchanged(modelo, argumentos):
+    cliente = modelo(_respuesta(LA48), paginas=1)
+
+    lv.leer_presupuestos("Ofertas de LA 48.pdf", PERFIL, "Use the unit price", **argumentos)
+
+    assert cliente.llamadas[0]["contents"][1] == f"{lv.PROMPT}\n{lv._TITULO_INSTRUCCIONES}\nUse the unit price"
