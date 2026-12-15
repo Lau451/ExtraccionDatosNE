@@ -1758,6 +1758,16 @@
       tenían todos los privilegios por defecto en las 3 tablas (solo el RLS frenaba las escrituras); migración
       0052 (4ad4e7e, 021985b) los revoca y deja SELECT a authenticated. Aplicada en pruebas: 8/8 integration.
       Pendientes: aplicar 0052 en producción; terceros y marcas tienen la misma exposición (fuera de alcance).
+- [x] 3.5b Huella estructural que separe plantillas (tarea nueva antes de 3.6, decisión del usuario "Arreglar la
+      huella primero"). Hecho 2026-12-15 (odd/tasks/comparativas-3-5b-huella.md; medición en
+      odd/mediciones/huella-comparativas-3-6.md): 67e8e96 (sin encabezados no hay huella: no se busca ni se guarda
+      formato; la huella sale de la fila de encabezados real y los PDF de texto de su línea de encabezado),
+      798f822 (entran todas las palabras del encabezado, encabezados de dos niveles, nombres parciales de
+      proveedor, N°/Nº unificados). Re-medido desde el caché (prompt de f78a2bf, sin Gemini): colisiones 2 → 0
+      (F5+F10 una sola plantilla), familias partidas 6 → 4 (F1, F2, F8, F9, con columnas que de verdad difieren),
+      3/39 sin huella. Revisión nativa aprobada (review-bf6d11abbd256624). Pendientes para medir en 3.8: palabras
+      de encabezado que aparecen en los datos, voto por mayoría entre bloques distintos y líneas de PDF de texto
+      sin filtro de proveedor (R3-001..R3-004, sin tests).
 - [ ] 3.6 Verificar PA-2 y PA-5. Migración: `CREATE EXTENSION vector`, columna `embedding` e índice.
 - [ ] 3.7 Test + `memoria.py`: recuperación por similitud con umbral; vacío por debajo del umbral.
       Si la medición 3.8 muestra que la huella y la similitud no alcanzan, evaluar búsqueda híbrida
