@@ -28,6 +28,7 @@
 -- =============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+CREATE EXTENSION IF NOT EXISTS "vector" WITH SCHEMA extensions;   -- 0053, embedding de formatos_documento
 
 
 -- =============================================================================
@@ -617,7 +618,7 @@ CREATE INDEX idx_ecorr_drogueria ON extraccion_correcciones (drogueria_id, creat
 
 -- Memoria de formatos del agente de comparativas (0051, design.md sección 4): formatos_documento,
 -- formato_lecciones y formato_ejemplos. Dueño: extraccion_ia. Todas por droguería, sin filas compartidas;
--- cada referencia es una FK compuesta con el drogueria_id de la fila. Sin embedding (tarea 3.6). Los ejes
+-- cada referencia es una FK compuesta con el drogueria_id de la fila. embedding y embedding_modelo: 0053. Los ejes
 -- cerrados repiten los valores de comparativas_agente/modelos.py (ClaseDocumento, MarcaEn, Hojas, Layout).
 -- Las escribe solo el backend (service_role).
 CREATE TABLE formatos_documento (
@@ -636,12 +637,17 @@ CREATE TABLE formatos_documento (
     activo                  BOOLEAN         NOT NULL DEFAULT TRUE,
     created_at              TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
     updated_at              TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
+    embedding               extensions.vector(768) NULL,      -- 0053: gemini-embedding-2 a 768 de descripcion (PA-2)
+    embedding_modelo        TEXT            NULL,             -- 0053: cambiar de modelo obliga a re-embeber todo
     CONSTRAINT uq_fdoc_huella UNIQUE (drogueria_id, doc_type, huella),
     CONSTRAINT uq_fdoc_id_drog UNIQUE (id, drogueria_id),
     CONSTRAINT ck_fdoc_clase CHECK (clase_documento IN ('comparativa', 'acta_adjudicacion', 'listado_pedido', 'presupuestos_sueltos', 'otro')),
     CONSTRAINT ck_fdoc_marca_en CHECK (marca_en IN ('columna_propia', 'celda_del_precio', 'fila_aparte', 'no_informada', 'otro')),
-    CONSTRAINT ck_fdoc_hojas CHECK (hojas IN ('una', 'varias_una_valida', 'varias_validas'))
+    CONSTRAINT ck_fdoc_hojas CHECK (hojas IN ('una', 'varias_una_valida', 'varias_validas')),
+    CONSTRAINT ck_fdoc_embedding CHECK ((embedding IS NULL) = (embedding_modelo IS NULL))
 );
+-- 0053: similitud por coseno (tarea 3.7); HNSW se construye sobre la tabla vacía.
+CREATE INDEX idx_fdoc_embedding ON formatos_documento USING hnsw (embedding extensions.vector_cosine_ops);
 
 CREATE TABLE formato_lecciones (
     id                      UUID            PRIMARY KEY DEFAULT gen_random_uuid(),
