@@ -645,7 +645,7 @@ CREATE TABLE formatos_documento (
     CONSTRAINT ck_fdoc_marca_en CHECK (marca_en IN ('columna_propia', 'celda_del_precio', 'fila_aparte', 'no_informada', 'otro')),
     CONSTRAINT ck_fdoc_hojas CHECK (hojas IN ('una', 'varias_una_valida', 'varias_validas')),
     CONSTRAINT ck_fdoc_embedding CHECK ((embedding IS NULL AND embedding_modelo IS NULL)
-        OR (embedding IS NOT NULL AND embedding_modelo <> ''))
+        OR (embedding IS NOT NULL AND embedding_modelo IS NOT NULL AND embedding_modelo <> ''))
 );
 -- 0053: similitud por coseno (tarea 3.7); HNSW se construye sobre la tabla vacía.
 CREATE INDEX idx_fdoc_embedding ON formatos_documento USING hnsw (embedding extensions.vector_cosine_ops);

@@ -20,7 +20,7 @@ def _sentencias(path: Path) -> str:
 
 CHECK_PAR = (
     "CHECK ((embedding IS NULL AND embedding_modelo IS NULL) "
-    "OR (embedding IS NOT NULL AND embedding_modelo <> ''))"
+    "OR (embedding IS NOT NULL AND embedding_modelo IS NOT NULL AND embedding_modelo <> ''))"
 )
 
 

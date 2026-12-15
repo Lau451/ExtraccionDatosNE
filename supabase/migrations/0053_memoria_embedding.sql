@@ -31,7 +31,7 @@ ALTER TABLE formatos_documento
 ALTER TABLE formatos_documento DROP CONSTRAINT IF EXISTS ck_fdoc_embedding;
 ALTER TABLE formatos_documento ADD CONSTRAINT ck_fdoc_embedding
   CHECK ((embedding IS NULL AND embedding_modelo IS NULL)
-      OR (embedding IS NOT NULL AND embedding_modelo <> ''));
+      OR (embedding IS NOT NULL AND embedding_modelo IS NOT NULL AND embedding_modelo <> ''));
 
 CREATE INDEX IF NOT EXISTS idx_fdoc_embedding ON formatos_documento
   USING hnsw (embedding extensions.vector_cosine_ops);
