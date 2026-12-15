@@ -23,8 +23,8 @@ similarity lookup itself (memoria.py, threshold) and the calls that compute embe
 | ID | Specs | Route | Commit |
 |---|---|---|---|
 | T1 | S1, S2, S4 | inline, test-first: 0053 + down + structural test + snapshot + design PA-2 | 5669e67, 2a2fc9f, 8304285 |
-| T2 | S3, S4 | user applies 0053 on the test project; read-only check via MCP; user checks production | |
-| T3 | S1-S4 | close: tasks.md 3.6, this document, mirror | |
+| T2 | S3, S4 | user applies 0053 on the test project; read-only check via MCP; user checks production | (no commit: L9, L10) |
+| T3 | S1-S4 | close: tasks.md 3.6, this document, mirror | this docs commit |
 
 ## Log
 
@@ -59,3 +59,13 @@ similarity lookup itself (memoria.py, threshold) and the calls that compute embe
   is NULL for a null model and a NULL CHECK passes, so an embedding with no model was accepted. Correction plan 6
   diff lines (budget 36): second disjunct adds `embedding_modelo IS NOT NULL` in the migration, snapshot and test
   constant; 20 passed; commit 8304285. Targeted validator approved; receipt burned. T1 closed.
+- L9. User 2026-12-15: "APLICADA". Read-only check on the test project: vector 0.8.0 in `extensions`, embedding
+  `extensions.vector(768)` nullable, embedding_modelo text nullable, idx_fdoc_embedding hnsw cosine, 0 rows; but
+  ck_fdoc_embedding was the 2a2fc9f version (no `embedding_modelo IS NOT NULL`): the file was copied before 8304285.
+  Asked to rerun the current 0053 (rerunnable).
+- L10. User 2026-12-15: "LA PRIMERAR CONSULTA ME DIO 0.8.0 Y LA SEGUNDA VESTOR EXTENSIO Y  YA APLIQUE LA 53".
+  Production: vector 0.8.0 available, installed in schema `extensions` (S3 met; the 0053 guard passes there).
+  Test project rechecked: ck_fdoc_embedding is now `((embedding IS NULL) AND (embedding_modelo IS NULL)) OR
+  ((embedding IS NOT NULL) AND (embedding_modelo IS NOT NULL) AND (embedding_modelo <> ''::text))`. S4 met live.
+  Not tested live: inserting rows against the CHECK (the MCP is read-only); the expression was evaluated in a
+  SELECT over literal cases (both null and both set pass; null model, empty model, model only fail).

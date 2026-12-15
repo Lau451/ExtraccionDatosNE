@@ -1768,7 +1768,14 @@
       3/39 sin huella. Revisión nativa aprobada (review-bf6d11abbd256624). Pendientes para medir en 3.8: palabras
       de encabezado que aparecen en los datos, voto por mayoría entre bloques distintos y líneas de PDF de texto
       sin filtro de proveedor (R3-001..R3-004, sin tests).
-- [ ] 3.6 Verificar PA-2 y PA-5. Migración: `CREATE EXTENSION vector`, columna `embedding` e índice.
+- [x] 3.6 Verificar PA-2 y PA-5. Migración: `CREATE EXTENSION vector`, columna `embedding` e índice.
+      Hecho 2026-12-15 (odd/tasks/comparativas-3-6-pgvector.md): PA-2 gemini-embedding-2 a 768 (decisión del
+      usuario); PA-5 producción tiene `vector` 0.8.0 en el schema `extensions` (consulta del usuario). Migración
+      0053 (5669e67, 2a2fc9f, 8304285): `vector` en `extensions` (frena si está en otro schema),
+      `embedding extensions.vector(768)` y `embedding_modelo` en formatos_documento (los dos o ninguno, con modelo
+      no vacío), índice HNSW por coseno; el down no borra la extensión. Aplicada en pruebas y verificada por
+      solo lectura. Para 3.7: el operador `<=>` vive en `extensions` (un RPC con `search_path=''` necesita
+      `OPERATOR(extensions.<=>)`); gemini-embedding-2 no usa `task_type` (la tarea va como instrucción en el texto).
 - [ ] 3.7 Test + `memoria.py`: recuperación por similitud con umbral; vacío por debajo del umbral.
       Si la medición 3.8 muestra que la huella y la similitud no alcanzan, evaluar búsqueda híbrida
       (embedding + texto completo con configuración `spanish`, combinadas por posición); no antes.
