@@ -22,7 +22,7 @@ similarity lookup itself (memoria.py, threshold) and the calls that compute embe
 
 | ID | Specs | Route | Commit |
 |---|---|---|---|
-| T1 | S1, S2, S4 | inline, test-first: 0053 + down + structural test + snapshot + design PA-2 | |
+| T1 | S1, S2, S4 | inline, test-first: 0053 + down + structural test + snapshot + design PA-2 | 5669e67, fix commit after review (L7) |
 | T2 | S3, S4 | user applies 0053 on the test project; read-only check via MCP; user checks production | |
 | T3 | S1-S4 | close: tasks.md 3.6, this document, mirror | |
 
@@ -40,3 +40,17 @@ similarity lookup itself (memoria.py, threshold) and the calls that compute embe
 - L5. T1 2026-12-15 (inline): RED 4 failed (test_migracion_0053_memoria_embedding.py, files missing); GREEN with
   0051+0052+0053 structural tests 19 passed. 0053 and its down are rerunnable; the snapshot keeps the columns after
   updated_at (ALTER ADD COLUMN appends). design.md PA-2 resolved, PA-5 updated (production pending, S3).
+  Full suite 3161 passed, 4 skipped (not integration). Commit 5669e67. Risk: item 5 (new extension).
+- L6. Native review review-d265a5baca1d7016 (risk, resilience, reliability; escalated item 5) approved with
+  advisories: the down drops vector even if 0053 did not install it (R3-down-drops-preexisting-extension, R4-001);
+  vector already installed in another schema makes `extensions.vector(768)` fail (R3-ext-preinstalled-other-schema);
+  tests are textual only (R3-textual-only-tests: live run is T2). gentle-ai-verify: S1, S2, S4 met in the SQL, S3
+  for T2/user; A1 = R3-ext..., A2 = R3-down..., A3 the CHECK accepted embedding_modelo = '', A4 for 3.7: the `<=>`
+  operator lives in `extensions`, so an RPC with `SET search_path=''` needs `OPERATOR(extensions.<=>)`. Its pytest
+  run stopped at collection in its clean environment (no .env), with --noconftest 0052+0053 9 passed; the 0053 test
+  fails on 0cb4fb8 (4 failed).
+- L7. Fix (inline, test-first: RED 3 failed, GREEN 0051+0052+0053 20 passed): 0053 stops with a clear message when
+  vector is installed outside `extensions`; the down keeps the extension; the CHECK requires a non-empty
+  embedding_modelo; a test keeps the type and opclass schema-qualified in the migration and the snapshot. The
+  production check (S3) also needs `select e.extname, n.nspname from pg_extension e join pg_namespace n on
+  n.oid = e.extnamespace where e.extname = 'vector';`.

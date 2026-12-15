@@ -18,15 +18,24 @@ def _sentencias(path: Path) -> str:
     return re.sub(r"\s+", " ", sin_comentarios).strip()
 
 
+CHECK_PAR = (
+    "CHECK ((embedding IS NULL AND embedding_modelo IS NULL) "
+    "OR (embedding IS NOT NULL AND embedding_modelo <> ''))"
+)
+
+
 def test_adds_the_extension_the_columns_the_pair_check_and_the_hnsw_index():
     assert _sentencias(MIGRACION) == (
+        "DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace "
+        "WHERE e.extname = 'vector' AND n.nspname <> 'extensions') THEN "
+        "RAISE EXCEPTION '0053: the vector extension is installed outside schema extensions; "
+        "run ALTER EXTENSION vector SET SCHEMA extensions first'; END IF; END $$; "
         "CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA extensions; "
         "ALTER TABLE formatos_documento "
         "ADD COLUMN IF NOT EXISTS embedding extensions.vector(768) NULL, "
         "ADD COLUMN IF NOT EXISTS embedding_modelo TEXT NULL; "
         "ALTER TABLE formatos_documento DROP CONSTRAINT IF EXISTS ck_fdoc_embedding; "
-        "ALTER TABLE formatos_documento ADD CONSTRAINT ck_fdoc_embedding "
-        "CHECK ((embedding IS NULL) = (embedding_modelo IS NULL)); "
+        f"ALTER TABLE formatos_documento ADD CONSTRAINT ck_fdoc_embedding {CHECK_PAR}; "
         "CREATE INDEX IF NOT EXISTS idx_fdoc_embedding ON formatos_documento "
         "USING hnsw (embedding extensions.vector_cosine_ops); "
         "NOTIFY pgrst, 'reload schema';"
@@ -42,14 +51,24 @@ def test_touches_only_formatos_documento_and_changes_no_data():
             assert prohibido not in sql.upper(), (path.name, prohibido)
 
 
-def test_down_drops_the_index_the_check_the_columns_then_the_extension():
+def test_down_drops_the_index_the_check_and_the_columns_but_keeps_the_extension():
+    # Review R3/R4 and verify A2 of 3.6: 0053 may find vector already installed (IF NOT EXISTS), so its down must
+    # not drop an extension it may not have created.
     assert _sentencias(DOWN) == (
         "DROP INDEX IF EXISTS idx_fdoc_embedding; "
         "ALTER TABLE formatos_documento DROP CONSTRAINT IF EXISTS ck_fdoc_embedding; "
         "ALTER TABLE formatos_documento DROP COLUMN IF EXISTS embedding, DROP COLUMN IF EXISTS embedding_modelo; "
-        "DROP EXTENSION IF EXISTS vector; "
         "NOTIFY pgrst, 'reload schema';"
     )
+    assert "EXTENSION" not in _sentencias(DOWN).upper()
+
+
+def test_vector_type_and_opclass_are_always_schema_qualified():
+    # Verify of 3.6: the type and the operator class resolve without the role's search_path.
+    for path in (MIGRACION, SNAPSHOT):
+        sql = re.sub(r"--[^\n]*", "", path.read_text(encoding="utf-8"))
+        assert not re.search(r"(?<!extensions\.)\bvector\(", sql), path.name
+        assert not re.search(r"(?<!extensions\.)\bvector_cosine_ops\b", sql), path.name
 
 
 def test_the_schema_snapshot_shows_the_embedding_columns_check_and_index():
@@ -58,7 +77,7 @@ def test_the_schema_snapshot_shows_the_embedding_columns_check_and_index():
     tabla = snapshot.split("CREATE TABLE formatos_documento (", 1)[1].split(");", 1)[0]
     assert "embedding extensions.vector(768) NULL," in tabla
     assert "embedding_modelo TEXT NULL," in tabla
-    assert "CONSTRAINT ck_fdoc_embedding CHECK ((embedding IS NULL) = (embedding_modelo IS NULL))" in tabla
+    assert f"CONSTRAINT ck_fdoc_embedding {CHECK_PAR}" in tabla
     assert (
         "CREATE INDEX idx_fdoc_embedding ON formatos_documento USING hnsw (embedding extensions.vector_cosine_ops);"
         in snapshot
