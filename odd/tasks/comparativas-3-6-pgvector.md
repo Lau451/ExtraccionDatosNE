@@ -22,7 +22,7 @@ similarity lookup itself (memoria.py, threshold) and the calls that compute embe
 
 | ID | Specs | Route | Commit |
 |---|---|---|---|
-| T1 | S1, S2, S4 | inline, test-first: 0053 + down + structural test + snapshot + design PA-2 | 5669e67, fix commit after review (L7) |
+| T1 | S1, S2, S4 | inline, test-first: 0053 + down + structural test + snapshot + design PA-2 | 5669e67, 2a2fc9f, 8304285 |
 | T2 | S3, S4 | user applies 0053 on the test project; read-only check via MCP; user checks production | |
 | T3 | S1-S4 | close: tasks.md 3.6, this document, mirror | |
 
@@ -53,4 +53,9 @@ similarity lookup itself (memoria.py, threshold) and the calls that compute embe
   vector is installed outside `extensions`; the down keeps the extension; the CHECK requires a non-empty
   embedding_modelo; a test keeps the type and opclass schema-qualified in the migration and the snapshot. The
   production check (S3) also needs `select e.extname, n.nspname from pg_extension e join pg_namespace n on
-  n.oid = e.extnamespace where e.extname = 'vector';`.
+  n.oid = e.extnamespace where e.extname = 'vector';`. Commit 2a2fc9f.
+- L8. Native review review-a6f619ecd5f9cf84 of 2a2fc9f (risk, resilience; escalated item 5): correction required,
+  R1-check-null-model-accepted and R4-check-null-modelo-passes (CRITICAL, introduced by L7): `embedding_modelo <> ''`
+  is NULL for a null model and a NULL CHECK passes, so an embedding with no model was accepted. Correction plan 6
+  diff lines (budget 36): second disjunct adds `embedding_modelo IS NOT NULL` in the migration, snapshot and test
+  constant; 20 passed; commit 8304285. Targeted validator approved; receipt burned. T1 closed.
