@@ -69,3 +69,5 @@ similarity lookup itself (memoria.py, threshold) and the calls that compute embe
   ((embedding IS NOT NULL) AND (embedding_modelo IS NOT NULL) AND (embedding_modelo <> ''::text))`. S4 met live.
   Not tested live: inserting rows against the CHECK (the MCP is read-only); the expression was evaluated in a
   SELECT over literal cases (both null and both set pass; null model, empty model, model only fail).
+- L11. User 2026-12-15: "APLIQUE EN PRODUCCION TAMBIEN Y PUSHEA. nO EMPIECES". 0053 applied in production by the
+  user (not checked here: the MCP sees only the test project). 3.7 not started.
