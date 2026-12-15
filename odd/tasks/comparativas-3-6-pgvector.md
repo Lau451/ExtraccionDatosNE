@@ -71,3 +71,6 @@ similarity lookup itself (memoria.py, threshold) and the calls that compute embe
   SELECT over literal cases (both null and both set pass; null model, empty model, model only fail).
 - L11. User 2026-12-15: "APLIQUE EN PRODUCCION TAMBIEN Y PUSHEA. nO EMPIECES". 0053 applied in production by the
   user (not checked here: the MCP sees only the test project). 3.7 not started.
+- L12. User 2026-12-15, production `pg_get_constraintdef` of ck_fdoc_embedding: "CHECK ((((embedding IS NULL) AND
+  (embedding_modelo IS NULL)) OR ((embedding IS NOT NULL) AND (embedding_modelo IS NOT NULL) AND (embedding_modelo <>
+  ''::text))))" — the corrected (8304285) version.
