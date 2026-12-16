@@ -1,0 +1,169 @@
+{
+  "fuente": "odd/mediciones/huella-comparativas-3-6.md: families F1-F10 of section 3 (lines 119-128, evidence quoted there) and the 'Fam.' column of the per-document table of 'Re-measurement after 3.5b' (lines 192-230; same families in the T3 table, lines 307-345). Set membership from the 'Set' column. A judgment from the document text (odd comparativas-3-8-reconocimiento S4).",
+  "nota": "familia null: a single document, its own template (section 3 lists no family for it). Left out of families on purpose: LICITACION ACELERADA 05-26 PRE ADJUDICACION (not F8, line 126), Precios_minimos_noviembre.xlsx (not F9, line 127), COMPARATIVA 066-2026 MED.xlsx (only resembles F10, line 130). Excluded document: the .docx twin of PEDIDO 1924 (outside EXTENSIONES, section 5).",
+  "equivalentes": [
+    [
+      "F5",
+      "F10"
+    ]
+  ],
+  "nota_equivalentes": "F5 and F10 share one spreadsheet layout and huella bc037663; the re-measurement after 3.5b counts them as one template by the F4 rule (S7, 'bc037663 (F5 + F10)', lines 272-277 and 383). The report classifies by the strict family and marks such a hit 'equivalente'.",
+  "documentos": {
+    "624.26.html": {
+      "conjunto": "referencia",
+      "familia": "F2"
+    },
+    "c10150_sept.xlsx": {
+      "conjunto": "referencia",
+      "familia": null
+    },
+    "COMP 93-458-011 JUNIO 2 Y N.D. URG.pdf": {
+      "conjunto": "referencia",
+      "familia": "F10"
+    },
+    "compa Muni Rivadavia c1449.xlsx": {
+      "conjunto": "referencia",
+      "familia": null
+    },
+    "COMPARA CP 30-26.pdf": {
+      "conjunto": "referencia",
+      "familia": "F4"
+    },
+    "Comparativa (2).html": {
+      "conjunto": "referencia",
+      "familia": "F1"
+    },
+    "Comparativa (3).pdf": {
+      "conjunto": "referencia",
+      "familia": "F1"
+    },
+    "COMPARATIVA 066-2026 MED.xlsx": {
+      "conjunto": "referencia",
+      "familia": null
+    },
+    "COMPARATIVA ANAULA Y REEMPLAZA.pdf": {
+      "conjunto": "referencia",
+      "familia": "F1"
+    },
+    "Comparativa Descartables Junio 2026.pdf": {
+      "conjunto": "referencia",
+      "familia": "F3"
+    },
+    "Comparativa Licitacion Acelerada  Nº 11-26 Medicamentos.xlsx": {
+      "conjunto": "referencia",
+      "familia": null
+    },
+    "Comparativa Licitacion Acelerada 06-26 FARMACIA.xlsx": {
+      "conjunto": "referencia",
+      "familia": "F8"
+    },
+    "COMPARATIVA LICITACION ACELERADA Nº 34-26 (INCLUYE COMPRE SANTAFESINO).xlsx": {
+      "conjunto": "referencia",
+      "familia": "F8"
+    },
+    "Comparativa Medicamentos JUNIO 2026.pdf": {
+      "conjunto": "referencia",
+      "familia": "F3"
+    },
+    "Comparativa medicamentos OCTUBRE.pdf": {
+      "conjunto": "referencia",
+      "familia": null
+    },
+    "Comparativa N° 168-458-17 Faltas Ocasa 1er Carga MEDICAMENTOS y NUTROTERAPICOS Septiembre 2026 Bell Ville.- (1).pdf": {
+      "conjunto": "referencia",
+      "familia": "F10"
+    },
+    "COMPARATIVA PEDIDO Nº 2099 (N).xlsx": {
+      "conjunto": "referencia",
+      "familia": null
+    },
+    "COMPARATIVA PEDIDO Nº 725 (P).pdf": {
+      "conjunto": "referencia",
+      "familia": null
+    },
+    "Comparativa Pliego - LICITACION PRIVADA 461-2026.PDF": {
+      "conjunto": "referencia",
+      "familia": "F6"
+    },
+    "COMPARATIVA PRECIOS LICITACION 05 2026.xlsx": {
+      "conjunto": "referencia",
+      "familia": null
+    },
+    "Comparativa_medicamentos_nov_26.xls": {
+      "conjunto": "referencia",
+      "familia": null
+    },
+    "F-LPR-034-26 Adjudicacion.pdf": {
+      "conjunto": "referencia",
+      "familia": "F7"
+    },
+    "IPre-2026-00135782-APPSF-PE#MS.pdf": {
+      "conjunto": "referencia",
+      "familia": null
+    },
+    "LIC PRIV 12-26 COMP.pdf": {
+      "conjunto": "referencia",
+      "familia": null
+    },
+    "LICITACION ACELERADA Nº 05-26 - COMPARATIVA GENERAL (CON COMPRE SANTAFESINO) - PRE ADJUDICACIÓN.xlsx": {
+      "conjunto": "referencia",
+      "familia": null
+    },
+    "PlanillaPreAdj.pdf": {
+      "conjunto": "referencia",
+      "familia": null
+    },
+    "5.1 - Comparativa 2026-217.pdf": {
+      "conjunto": "control",
+      "familia": "F5"
+    },
+    "5.1 - Comparativa 2026-222.pdf": {
+      "conjunto": "control",
+      "familia": "F5"
+    },
+    "C1163_presupuesto_2_menores_precios.xlsx": {
+      "conjunto": "control",
+      "familia": "F9"
+    },
+    "C1644_medicamentos_menores_precios.xlsx": {
+      "conjunto": "control",
+      "familia": "F9"
+    },
+    "Comparativa de Precios correspondiente al Expediente 001791 PEDIDO 1924.pdf": {
+      "conjunto": "control",
+      "familia": "F2"
+    },
+    "COMPARATIVA LIC. PUBLICA 03-26 MEDICAMENTOS.pdf": {
+      "conjunto": "control",
+      "familia": null
+    },
+    "Comparativa med.xlsx": {
+      "conjunto": "control",
+      "familia": null
+    },
+    "Comparativa Pliego - LICITACION PRIVADA 1058-2026.PDF": {
+      "conjunto": "control",
+      "familia": "F6"
+    },
+    "COTI 2204 - SP 2254.pdf": {
+      "conjunto": "control",
+      "familia": "F4"
+    },
+    "F-LPR-037-26 Adjudicacion.pdf": {
+      "conjunto": "control",
+      "familia": "F7"
+    },
+    "Garay_descartables_menores_precios.xlsx": {
+      "conjunto": "control",
+      "familia": "F9"
+    },
+    "Ofertas de LA 48.pdf": {
+      "conjunto": "control",
+      "familia": null
+    },
+    "Precios_minimos_noviembre.xlsx": {
+      "conjunto": "control",
+      "familia": null
+    }
+  }
+}
