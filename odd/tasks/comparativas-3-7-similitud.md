@@ -125,6 +125,27 @@ threshold. Embeddings are computed when validation inserts a format, plus a back
   and Traza.embedding_modelo (non-empty), both present only when the retrieval embedded the profile; validation
   checks length 768, finite numbers and a non-empty model, else inserts without both. T3b split out (extraction
   surfaces, separate worker).
+- L10. T3 implemented (writer, test-first, uncommitted). Validation half of S7: service._traza_formato also returns
+  the trace; `_embedding_de_la_traza` adds `embedding` (pgvector text by a private `_vector_literal`, pinned equal
+  to embeddings.vector_literal by a test) + `embedding_modelo` to the row guardar_formato_documento inserts only
+  when traza.embedding is a list of exactly 768 finite numbers (bool rejected) and embedding_modelo a non-empty
+  str; both None/absent -> no keys, no warning (a Traza dump has `null` for them); anything else -> no keys and a
+  warning with the extraction_id. An existing format (active or inactive) is never updated (repository
+  unchanged: the row is only used by the insert). No import of services.extraccion in presupuestacion; the model
+  name is not checked there (another model is re-embedded by the backfill). Item 2: the existing
+  test_describir_perfil_igual_que_el_de_la_extraccion already proves service._describir_perfil(
+  memoria.perfil_sin_proveedores(P)) == memoria.describir_perfil(P) for two profiles; passes, no fix. New
+  scripts/embeber_formatos_comparativas.py (`python -m scripts.embeber_formatos_comparativas [--dry-run]
+  [--drogueria <uuid>]`): reads all pages first (`embedding.is.null` or `embedding_modelo.neq.<MODELO_EMBEDDING>`,
+  ordered by id), embeds `descripcion` with embeddings.embeber_descripcion, updates both columns filtered by id and
+  drogueria_id; a failing row is printed, skipped and counted; prints pendientes/embebidos/fallidos; inactive
+  formats are included; service_role client via get_service_client like import_maestro_articulos.py. RED:
+  tests/scripts/test_embeber_formatos_comparativas.py collection ImportError; test_formato_al_validar 3 failed /
+  16 passed (the no-keys and existing-format tests pass at RED: preserved behavior). GREEN: script tests 8 passed;
+  test_formato_al_validar 19 passed; `pytest tests/extraccion_validacion tests/scripts tests/extraccion_agente`
+  1305 passed, exit 0 (an earlier run while T3b was mid-edit had 7 failures in tests/extraccion_agente, the
+  visible ones in T3b's new TestEmbeddingCalculado of test_memoria.py). Covers S5 (validation part as amended) and S7 (validation half),
+  S6 for the script; the trace producer is T3b.
 - L12. User 2026-12-16, applying 0054 on the test project: "Error: Failed to run sql query: ERROR: 42501: permission
   denied to set parameter "hnsw.iterative_scan" AL QUERER APLICAR LA 54". Cause: a function SET clause for an
   extension parameter needs a superuser on Supabase; the error aborted the script, nothing was created. Fix
@@ -134,3 +155,13 @@ threshold. Embeddings are computed when validation inserts a format, plus a back
   Structural 0053+0054: 10 passed. Read-only SELECTs on the test project: the body runs against the real table
   (0 rows); over literal rows another droguería's exact match and an inactive one are excluded, a 0.99504 row is
   kept at 0.85 and 0.995, nothing at 0.999.
+- L11. T3b (worker, test-first): MemoriaRecuperada.embedding/embedding_modelo set whenever the embed succeeded
+  (also when the RPC failed or nothing passed the threshold), None when the huella found a format, without
+  embeber or on embed failure; not in referencias(). Traza.embedding/embedding_modelo (default None, older traces
+  load), filled on the block and vision paths. RED 21 failed / 137 passed; GREEN tests/extraccion_agente 1125
+  passed.
+- L13. Parent check of T3 + T3b: tests/extraccion_validacion + tests/scripts + tests/extraccion_agente + 0054
+  structural: 1310 passed. Native review of the 0054 fix (192f39b, review-9c9add27891a351c, risk + reliability,
+  escalated item 2, intended untracked excluded: T3's in-progress script): approved, receipt burned. Advisory
+  R3-001: still only text equality for the SQL (integration test in T4 must cover the CTE form); R3-002: make
+  the SET regex case-insensitive (T4).

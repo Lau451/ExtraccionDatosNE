@@ -508,3 +508,125 @@ def test_resultado_ilegible_deja_formato_id_none_con_advertencia(tmp_path, monke
         registros = [r for r in caplog.records if "extraction_id=extraction-1" in r.getMessage()]
         assert len(registros) == 1, caso
         assert registros[0].levelno == logging.WARNING, caso
+
+
+# --- comparativas 3.7 T3 (odd/tasks/comparativas-3-7-similitud.md S5, S7): the trace's embedding -------------
+
+_VECTOR = [((i % 7) - 3) / 10 for i in range(768)]
+_MODELO = "gemini-embedding-2"
+
+
+def _traza_con_embedding(**claves) -> dict[str, Any]:
+    return {**_TRAZA, **claves}
+
+
+def _upsert(cliente) -> dict[str, Any]:
+    [upsert] = [c for c in cliente.consultas if c["op"] == "upsert"]
+    return upsert["fila"]
+
+
+def _advertencias(caplog) -> list[logging.LogRecord]:
+    return [
+        r for r in caplog.records
+        if r.levelno == logging.WARNING and "extraction_id=extraction-1" in r.getMessage()
+    ]
+
+
+def test_formato_nuevo_copia_el_embedding_de_la_traza(tmp_path, monkeypatch, caplog):  # S5, S7
+    from services.extraccion.comparativas_agente.embeddings import vector_literal
+
+    entorno = _Entorno(
+        monkeypatch, tmp_path, _traza_con_embedding(embedding=_VECTOR, embedding_modelo=_MODELO)
+    )
+    cliente = _ClienteFalso()
+
+    with caplog.at_level(logging.WARNING, logger=service.logger.name):
+        resultado = _validar(cliente)
+
+    assert resultado.model_dump() == _resultado_esperado()
+    assert entorno.correcciones == [_sin_cambios("formato-nuevo")]
+    fila = _upsert(cliente)
+    assert fila["embedding"] == vector_literal(_VECTOR)
+    assert fila["embedding_modelo"] == _MODELO
+    assert fila["descripcion"] == _DESCRIPCION
+    assert _operaciones(cliente) == ["select", "upsert", "select"]
+    assert _advertencias(caplog) == []
+
+
+def test_traza_sin_embedding_inserta_sin_los_dos_y_sin_advertencia(tmp_path, monkeypatch, caplog):  # S7
+    for indice, traza in enumerate(
+        (_TRAZA, _traza_con_embedding(embedding=None, embedding_modelo=None))
+    ):
+        directorio = tmp_path / str(indice)
+        directorio.mkdir()
+        entorno = _Entorno(monkeypatch, directorio, traza)
+        cliente = _ClienteFalso()
+        caplog.clear()
+
+        with caplog.at_level(logging.WARNING, logger=service.logger.name):
+            resultado = _validar(cliente)
+
+        assert resultado.model_dump() == _resultado_esperado()
+        assert entorno.correcciones == [_sin_cambios("formato-nuevo")]
+        fila = _upsert(cliente)
+        assert "embedding" not in fila and "embedding_modelo" not in fila
+        assert _advertencias(caplog) == []
+
+
+_EMBEDDINGS_INVALIDOS = {
+    "longitud": {"embedding": _VECTOR[:767], "embedding_modelo": _MODELO},
+    "no_numero": {"embedding": [*_VECTOR[:767], "x"], "embedding_modelo": _MODELO},
+    "booleano": {"embedding": [*_VECTOR[:767], True], "embedding_modelo": _MODELO},
+    "no_finito": {"embedding": [*_VECTOR[:767], float("nan")], "embedding_modelo": _MODELO},
+    "no_lista": {"embedding": "[0.1,0.2]", "embedding_modelo": _MODELO},
+    "modelo_vacio": {"embedding": _VECTOR, "embedding_modelo": ""},
+    "modelo_no_texto": {"embedding": _VECTOR, "embedding_modelo": 2},
+    "sin_modelo": {"embedding": _VECTOR},
+    "sin_vector": {"embedding_modelo": _MODELO},
+}
+
+
+def test_embedding_invalido_inserta_sin_los_dos_con_advertencia(tmp_path, monkeypatch, caplog):  # S5, S7
+    for caso, claves in _EMBEDDINGS_INVALIDOS.items():
+        directorio = tmp_path / caso
+        directorio.mkdir()
+        entorno = _Entorno(monkeypatch, directorio, _traza_con_embedding(**claves))
+        cliente = _ClienteFalso()
+        caplog.clear()
+
+        with caplog.at_level(logging.WARNING, logger=service.logger.name):
+            resultado = _validar(cliente)
+
+        assert resultado.model_dump() == _resultado_esperado(), caso
+        assert entorno.correcciones == [_sin_cambios("formato-nuevo")], caso
+        assert entorno.actualizaciones[0]["validado"] is True, caso
+        fila = _upsert(cliente)
+        assert "embedding" not in fila and "embedding_modelo" not in fila, caso
+        assert fila["descripcion"] == _DESCRIPCION, caso
+        [registro] = _advertencias(caplog)
+        assert "embedding" in registro.getMessage(), caso
+
+
+def test_formato_existente_no_recibe_el_embedding_de_la_traza(tmp_path, monkeypatch, caplog):  # S7
+    for activo in (True, False):
+        directorio = tmp_path / str(activo)
+        directorio.mkdir()
+        entorno = _Entorno(
+            monkeypatch, directorio, _traza_con_embedding(embedding=_VECTOR, embedding_modelo=_MODELO)
+        )
+        existente = _formato("formato-1", activo)
+        cliente = _ClienteFalso([dict(existente)])
+
+        resultado = _validar(cliente)
+
+        assert resultado.model_dump() == _resultado_esperado()
+        assert entorno.correcciones == [_sin_cambios("formato-1" if activo else None)]
+        assert _operaciones(cliente) == ["select"]
+        assert cliente.formatos == [existente]
+
+
+def test_vector_literal_igual_que_el_de_la_extraccion():  # S7: same pgvector text on both sides
+    from services.extraccion.comparativas_agente.embeddings import vector_literal
+
+    for valores in (_VECTOR, [1, 0.1, -2.5e-07, 1e20, 0], [0.30000000000000004, -0.0]):
+        assert service._vector_literal(valores) == vector_literal(valores)

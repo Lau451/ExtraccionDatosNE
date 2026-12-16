@@ -1,6 +1,7 @@
 import csv
 import json
 import logging
+import math
 import re
 import uuid
 from datetime import datetime, timezone
@@ -1484,11 +1485,14 @@ def _materializar_comparativa(
     return comparativa["id"], len(ofertas_creadas), reemplazo
 
 
-def _traza_formato(resultado_path: str | None) -> tuple[str, dict[str, Any]] | None:
+def _traza_formato(
+    resultado_path: str | None,
+) -> tuple[str, dict[str, Any], dict[str, Any]] | None:
     """comparativas 3.3 S4, S6: `traza.huella` (str) and `traza.perfil` (dict, PerfilEstructura dump
-    without proveedores) of the result JSON, or None when either is missing (a result stored before
-    3.3, no result file). An unreadable file, or a JSON whose top level is not an object, raises: the
-    caller logs it."""
+    without proveedores) of the result JSON, plus the whole trace (comparativas 3.7 S7: it may carry
+    the profile's embedding), or None when huella or perfil is missing (a result stored before 3.3, no
+    result file). An unreadable file, or a JSON whose top level is not an object, raises: the caller
+    logs it."""
     if not resultado_path:
         return None
     with open(resultado_path, encoding="utf-8") as archivo:
@@ -1501,7 +1505,46 @@ def _traza_formato(resultado_path: str | None) -> tuple[str, dict[str, Any]] | N
     huella, perfil = traza.get("huella"), traza.get("perfil")
     if not isinstance(huella, str) or not huella or not isinstance(perfil, dict) or not perfil:
         return None
-    return huella, perfil
+    return huella, perfil, traza
+
+
+# comparativas 3.7 S6, S7: gemini-embedding-2 at 768 (migration 0053, formatos_documento.embedding).
+_DIMENSION_EMBEDDING = 768
+
+
+def _vector_literal(valores: list[Any]) -> str:
+    """pgvector's text input "[v1,v2,...]", the same text as the extraction's embeddings.vector_literal
+    (a copy: no imports across services, comparativas 3.3 S5)."""
+    return "[" + ",".join(repr(float(valor)) for valor in valores) + "]"
+
+
+def _embedding_de_la_traza(traza: dict[str, Any], *, extraction_id: Any) -> dict[str, str]:
+    """comparativas 3.7 S5, S7: `{embedding, embedding_modelo}` for the new format row when the trace
+    carries a list of exactly 768 finite numbers and a non-empty model name; otherwise `{}` (both stay
+    null, ck_fdoc_embedding; the backfill script completes them), with a warning only when the trace
+    carried them but they are invalid."""
+    embedding, modelo = traza.get("embedding"), traza.get("embedding_modelo")
+    if embedding is None and modelo is None:
+        return {}
+    valido = (
+        isinstance(embedding, list)
+        and len(embedding) == _DIMENSION_EMBEDDING
+        and all(
+            isinstance(valor, (int, float)) and not isinstance(valor, bool) and math.isfinite(valor)
+            for valor in embedding
+        )
+        and isinstance(modelo, str)
+        and modelo != ""
+    )
+    if not valido:
+        logger.warning(
+            "El embedding de la traza no es válido, el formato se guarda sin embedding "
+            "(extraction_id=%s, modelo=%r, valores=%s)",
+            extraction_id, modelo,
+            len(embedding) if isinstance(embedding, list) else type(embedding).__name__,
+        )
+        return {}
+    return {"embedding": _vector_literal(embedding), "embedding_modelo": modelo}
 
 
 def _describir_perfil(perfil: dict[str, Any]) -> str:
@@ -1529,13 +1572,14 @@ def _describir_perfil(perfil: dict[str, Any]) -> str:
 def _formato_id_de_la_comparativa(client: Client, *, extraction: dict[str, Any]) -> str | None:
     """comparativas 3.3 S6, S7: saves the comparativa's format when its result trace has huella and
     perfil (insert if missing, never update) and returns its id only when it is active. Counters
-    (usos / validadas_sin_cambios) are not written (L4). Never raises: a failure is a warning and
-    the correction is stored without format."""
+    (usos / validadas_sin_cambios) are not written (L4). A new row carries the trace's embedding when it
+    is valid (comparativas 3.7 S7; an existing row is never updated). Never raises: a failure is a
+    warning and the correction is stored without format."""
     try:
         datos = _traza_formato(extraction.get("resultado_path"))
         if datos is None:
             return None
-        huella, perfil = datos
+        huella, perfil, traza = datos
         nombre = PurePath(extraction.get("source_filename") or "").stem or extraction["id"]
         formato = repo.guardar_formato_documento(
             client,
@@ -1549,6 +1593,7 @@ def _formato_id_de_la_comparativa(client: Client, *, extraction: dict[str, Any])
                 "hojas": perfil.get("hojas"),
                 "perfil": perfil,
                 "descripcion": _describir_perfil(perfil),
+                **_embedding_de_la_traza(traza, extraction_id=extraction.get("id")),
             },
         )
     except Exception as exc:  # noqa: BLE001 — the format is learning material, never blocks
