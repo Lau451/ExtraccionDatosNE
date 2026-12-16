@@ -84,3 +84,10 @@ threshold. Embeddings are computed when validation inserts a format, plus a back
   - prompt_builder: ETIQUETA_NIVEL "similitud" -> "similar format"; _ORDEN_NIVEL cliente 0, formato 1,
     similitud 2, tipo 3; PRECEDENCIA_LECCIONES says a [format] or [similar format] lesson wins over a [structure
     type] lesson (prompts without memory stay byte-identical; the example note stays as is).
+- L6. Verify of T1 (bef2afd, gentle-ai-verify): S1, S2, S6 met for T1, risk item 2 met; no blockers. Read-only
+  SELECT over literal rows on the test project: only the matching row passes the droguería, doc_type, activo,
+  model and threshold filters; the threshold is inclusive (a 0.99504 row is kept at 0.995, nothing at 0.999);
+  precedence reads (a <=> b) <= (1 - u). pg_default_acl grants EXECUTE on new public functions to anon and
+  authenticated, so the revokes are needed. Its pytest run failed only because its isolated copy has no Supabase
+  settings file; the parent ran the same tests in the workspace: 24 passed (L3). Advisory: a vector of another
+  dimension raises (T2 degrades). T1 done.
