@@ -51,3 +51,8 @@ threshold. Embeddings are computed when validation inserts a format, plus a back
   test project: the function's SELECT (literal 768-dim vector, OPERATOR(extensions.<=>), threshold 0.85) parses
   and runs (0 rows: no embeddings yet); `hnsw.iterative_scan` exists with values off/relaxed_order/strict_order
   (default off); `1 - ('[1,0,0]' <=> '[1,1,0]')` = 0.7071 (similarity = 1 - cosine distance).
+- L4. T1 commit bef2afd. Assess (escalated item 2): high, review due. Native review review-ae9cde57cd9f7d8e (risk,
+  reliability; 2 model runs, pi_host_relay): approved, receipt burned. Advisory: R3-001 only a text-equality test,
+  no executable proof of threshold/filters/ties (plan: integration test against the test project once 0054 is
+  applied, in T4); R3-002 strict_order needs pgvector >= 0.8.0 (production has 0.8.0, L10 of 3.6); R3-003 a
+  dimension mismatch raises instead of returning empty (T2's caller degrades on any exception, S6).
