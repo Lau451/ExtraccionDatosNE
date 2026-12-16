@@ -173,3 +173,5 @@ threshold. Embeddings are computed when validation inserts a format, plus a back
   memoria.recuperar end to end through PostgREST with the vector literal, a 3-dim vector raises in SQL and
   recuperar degrades); afterwards 0 leftover rows. R3-002: the SET regex is case-insensitive (5 passed).
   tasks.md 3.7 [x] and design.md 3.3 item 4 updated. Pending: production apply of 0054 and the backfill.
+- L15. User 2026-12-16: "YA ESTÁ APLICADA LA 54 EN PRODUCCION" (not checked here: the MCP sees only the test
+  project). Similarity stays off since 3.8 (memoria.SIMILITUD_ACTIVA False), so the embedding backfill is not run.
