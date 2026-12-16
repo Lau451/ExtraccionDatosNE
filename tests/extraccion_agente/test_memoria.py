@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import functools
 import itertools
+import logging
+import math
 from collections import deque
 from types import SimpleNamespace
 
@@ -135,9 +137,46 @@ class _FakeSupabase:
         # One-shot hooks around the next upsert: what another save or a delete does in between.
         self.antes_de_upsert = None
         self.despues_de_upsert = None
+        # RPC calls as (name, params); falla_rpc makes the next one raise (task 3.7).
+        self.rpcs: list[tuple[str, dict]] = []
+        self.falla_rpc: Exception | None = None
 
     def table(self, nombre):
         return _Consulta(self, nombre)
+
+    def rpc(self, nombre, params):
+        """Emulates public.buscar_formato_similar (migration 0054): one droguería and doc_type, active, with an
+        embedding of the given model, similarity (1 - cosine distance) at or above p_umbral, the nearest first
+        (then id), limit 1; a vector of another dimension raises as pgvector does."""
+        assert nombre == "buscar_formato_similar", nombre
+        self.rpcs.append((nombre, dict(params)))
+        if self.falla_rpc is not None:
+            error, self.falla_rpc = self.falla_rpc, None
+            raise error
+        consulta = _vector(params["p_embedding"])
+        candidatos = []
+        for fila in self.tablas.get("formatos_documento", []):
+            if (fila["drogueria_id"] != params["p_drogueria_id"] or fila["doc_type"] != params["p_doc_type"]
+                    or not fila.get("activo") or fila.get("embedding") is None
+                    or fila.get("embedding_modelo") != params["p_embedding_modelo"]):
+                continue
+            guardado = _vector(fila["embedding"])
+            if len(guardado) != len(consulta):
+                raise RuntimeError(f"different vector dimensions {len(guardado)} and {len(consulta)}")
+            distancia = 1 - _coseno(guardado, consulta)
+            if distancia <= 1 - params["p_umbral"]:
+                candidatos.append((distancia, fila["id"]))
+        datos = [{"id": id_, "similitud": 1 - distancia} for distancia, id_ in sorted(candidatos)[:1]]
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data=datos))
+
+
+def _vector(literal: str) -> list[float]:
+    assert literal.startswith("[") and literal.endswith("]"), literal
+    return [float(v) for v in literal[1:-1].split(",")] if literal != "[]" else []
+
+
+def _coseno(a: list[float], b: list[float]) -> float:
+    return sum(x * y for x, y in zip(a, b)) / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b)))
 
 
 def _perfil(**ejes) -> PerfilEstructura:
@@ -186,10 +225,10 @@ def _formato(id_="fmt-1", *, drog=DROG, huella="huella-1", activo=True, doc_type
             "perfil": {}, "nombre": "n", "descripcion": "d"}
 
 
-def _recuperar(fake, *, cliente_id="cli-1", huella="huella-1", perfil=None, drogueria_id=DROG):
+def _recuperar(fake, *, cliente_id="cli-1", huella="huella-1", perfil=None, drogueria_id=DROG, **extra):
     return memoria.recuperar(
         fake, drogueria_id=drogueria_id, doc_type="comparativa", huella=huella,
-        perfil=perfil or _perfil(), cliente_id=cliente_id,
+        perfil=perfil or _perfil(), cliente_id=cliente_id, **extra,
     )
 
 
@@ -620,6 +659,196 @@ class TestRecuperar:
             "lecciones": [{"id": "fmt-l1", "version": 3, "nivel": "formato"}],
             "ejemplos": ["e1"],
         }
+
+
+# ---------------------------------------------------------------------------
+# Task 3.7 T2 (odd comparativas-3-7-similitud S1-S4, S6): the similarity level when the huella finds no format
+# ---------------------------------------------------------------------------
+
+# Unit vectors in 3 dimensions: cos(CONSULTA, CERCANO) = 0.96, cos(CONSULTA, LEJANO) = 0.6.
+CONSULTA = [1.0, 0.0, 0.0]
+CERCANO = "[0.96,0.28,0.0]"
+LEJANO = "[0.6,0.8,0.0]"
+
+
+class _Embeber:
+    """A fake embeber: records the descriptions and returns CONSULTA, or raises."""
+
+    def __init__(self, vector=CONSULTA, error: Exception | None = None):
+        self.vector, self.error = vector, error
+        self.descripciones: list[str] = []
+
+    def __call__(self, descripcion: str) -> list[float]:
+        self.descripciones.append(descripcion)
+        if self.error is not None:
+            raise self.error
+        return list(self.vector)
+
+
+def _similar(id_="fmt-sim", *, embedding=CERCANO, drog=DROG, huella="huella-otra", activo=True,
+             modelo="gemini-embedding-2", doc_type="comparativa"):
+    return {**_formato(id_, drog=drog, huella=huella, activo=activo, doc_type=doc_type),
+            "embedding": embedding, "embedding_modelo": modelo}
+
+
+def _ejemplo_de(id_, formato_id, fecha="2026-12-01", drog=DROG):
+    return {"id": id_, "drogueria_id": drog, "formato_id": formato_id, "created_at": fecha,
+            "fragmento_entrada": f"in {id_}", "salida_esperada": {"r": id_}, "version_reglas": "V1"}
+
+
+def _memoria_similar(**formato):
+    """A droguería with a client lesson, a type lesson and a similar format (no format with huella-1)."""
+    return _FakeSupabase(
+        formatos_documento=[_similar(**formato)],
+        formato_lecciones=(
+            [_leccion("cli-l1", "cliente", cliente_id="cli-1", hash_="mismo"),
+             _leccion("sim-repetida", "formato", formato_id="fmt-sim", hash_="mismo", usos=9)]
+            + [_leccion(f"sim-{i}", "formato", formato_id="fmt-sim", usos=5 - i) for i in range(5)]
+            + [_leccion("tipo-1", "tipo", tipo_ejes=EJES)]
+        ),
+        formato_ejemplos=[_ejemplo_de("e1", "fmt-sim", "2026-10-01"), _ejemplo_de("e2", "fmt-sim", "2026-12-01"),
+                          _ejemplo_de("e3", "fmt-sim", "2026-11-01"), _ejemplo_de("e-otro", "fmt-otro")],
+    )
+
+
+class TestRecuperarPorSimilitud:
+    def test_constantes(self):
+        assert (memoria.UMBRAL_SIMILITUD, memoria.CUPO_SIMILITUD) == (0.85, 3)
+
+    def test_la_huella_encuentra_un_formato_activo_no_se_embebe_ni_se_busca_por_similitud(self):
+        fake = _FakeSupabase(formatos_documento=[_formato(), _similar()],
+                             formato_lecciones=[_leccion("fmt-l1", "formato", formato_id="fmt-1")])
+        embeber = _Embeber()
+
+        resultado = _recuperar(fake, embeber=embeber)
+
+        assert embeber.descripciones == []
+        assert fake.rpcs == []
+        assert resultado.formato_id == "fmt-1"
+        assert resultado.formato_similar is None
+        assert [(l.id, l.nivel) for l in resultado.lecciones] == [("fmt-l1", "formato")]
+
+    def test_sin_formato_por_huella_trae_lecciones_y_ejemplos_del_formato_mas_parecido(self):
+        fake = _memoria_similar()
+        embeber = _Embeber()
+        perfil = _perfil()
+
+        resultado = _recuperar(fake, perfil=perfil, embeber=embeber)
+
+        assert embeber.descripciones == [memoria.describir_perfil(perfil)]
+        assert fake.rpcs == [("buscar_formato_similar", {
+            "p_drogueria_id": DROG, "p_doc_type": "comparativa", "p_embedding": "[1.0,0.0,0.0]",
+            "p_embedding_modelo": "gemini-embedding-2", "p_umbral": 0.85,
+        })]
+        assert resultado.formato_id is None
+        assert (resultado.formato_similar.id, resultado.formato_similar.similitud) == ("fmt-sim", pytest.approx(0.96))
+        # cliente, then the similar format's lessons (quota 3, the content already seen at cliente dropped), tipo.
+        assert [(l.id, l.nivel) for l in resultado.lecciones] == [
+            ("cli-l1", "cliente"), ("sim-0", "similitud"), ("sim-1", "similitud"), ("sim-2", "similitud"),
+            ("tipo-1", "tipo"),
+        ]
+        assert [e.id for e in resultado.ejemplos] == ["e2", "e3"]
+        referencias = resultado.referencias()
+        assert referencias["formato_documento_id"] is None
+        assert referencias["formato_similar"] == {"id": "fmt-sim", "similitud": pytest.approx(0.96)}
+        assert {"id": "sim-0", "version": 1, "nivel": "similitud"} in referencias["lecciones"]
+        assert referencias["ejemplos"] == ["e2", "e3"]
+
+    def test_por_debajo_del_umbral_no_trae_nada_del_formato_parecido(self):
+        fake = _memoria_similar(embedding=LEJANO)
+
+        resultado = _recuperar(fake, embeber=_Embeber())
+
+        assert len(fake.rpcs) == 1
+        assert resultado.formato_similar is None
+        assert resultado.ejemplos == []
+        assert [(l.id, l.nivel) for l in resultado.lecciones] == [("cli-l1", "cliente"), ("tipo-1", "tipo")]
+
+    def test_el_umbral_es_un_parametro(self):
+        fake = _memoria_similar(embedding=LEJANO)
+
+        resultado = _recuperar(fake, embeber=_Embeber(), umbral=0.5)
+
+        assert fake.rpcs[0][1]["p_umbral"] == 0.5
+        assert (resultado.formato_similar.id, resultado.formato_similar.similitud) == ("fmt-sim", pytest.approx(0.6))
+
+    def test_sin_huella_no_consulta_por_huella_y_busca_por_similitud(self):
+        fake = _memoria_similar()
+
+        resultado = _recuperar(fake, huella=None, embeber=_Embeber())
+
+        assert not [c for c in fake.consultas if any(f[1] == "huella" for f in c.filtros)]
+        assert len(fake.rpcs) == 1
+        assert resultado.formato_id is None
+        assert resultado.formato_similar is not None and resultado.formato_similar.id == "fmt-sim"
+        assert [l.nivel for l in resultado.lecciones] == ["cliente", "similitud", "similitud", "similitud", "tipo"]
+
+    def test_sin_huella_y_sin_embeber_solo_cliente_y_tipo(self):
+        fake = _memoria_similar()
+
+        resultado = _recuperar(fake, huella=None)
+
+        assert fake.rpcs == []
+        assert not [c for c in fake.consultas if c.tabla == "formatos_documento"]
+        assert [l.id for l in resultado.lecciones] == ["cli-l1", "tipo-1"]
+
+    @pytest.mark.parametrize("falla", ["embeber", "rpc", "dimension"])
+    def test_una_falla_del_embedding_o_de_la_busqueda_deja_cliente_y_tipo(self, falla, caplog):
+        fake = _memoria_similar()
+        embeber = _Embeber(error=TimeoutError("gemini lento")) if falla == "embeber" else _Embeber()
+        if falla == "rpc":
+            fake.falla_rpc = ConnectionError("postgrest caído")
+        if falla == "dimension":
+            embeber = _Embeber(vector=[1.0, 0.0])  # the stored vectors have 3: the function raises
+
+        with caplog.at_level(logging.WARNING, logger=memoria.__name__):
+            resultado = _recuperar(fake, embeber=embeber)
+
+        assert resultado.formato_id is None
+        assert resultado.formato_similar is None
+        assert resultado.ejemplos == []
+        assert [(l.id, l.nivel) for l in resultado.lecciones] == [("cli-l1", "cliente"), ("tipo-1", "tipo")]
+        esperado = {"embeber": "TimeoutError", "rpc": "ConnectionError", "dimension": "RuntimeError"}[falla]
+        [registro] = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert esperado in registro.getMessage()
+        assert "similitud" in registro.getMessage()
+
+    def test_sin_embeber_no_hay_busqueda_por_similitud(self):
+        fake = _memoria_similar()
+
+        resultado = _recuperar(fake)
+
+        assert fake.rpcs == []
+        assert resultado.formato_similar is None
+        assert [l.id for l in resultado.lecciones] == ["cli-l1", "tipo-1"]
+
+    def test_no_devuelve_el_formato_parecido_de_otra_drogueria(self):
+        fake = _FakeSupabase(
+            formatos_documento=[_similar("fmt-ajeno", drog=OTRA)],
+            formato_lecciones=[_leccion("fmt-ajena", "formato", drog=OTRA, formato_id="fmt-ajeno")],
+            formato_ejemplos=[_ejemplo_de("ej-ajeno", "fmt-ajeno", drog=OTRA)],
+        )
+
+        resultado = _recuperar(fake, embeber=_Embeber())
+
+        assert fake.rpcs[0][1]["p_drogueria_id"] == DROG
+        assert resultado.formato_similar is None
+        assert (resultado.lecciones, resultado.ejemplos) == ([], [])
+
+    @pytest.mark.parametrize("formato", [{"activo": False}, {"modelo": "otro-modelo"}, {"embedding": None},
+                                         {"doc_type": "orden_compra"}])
+    def test_solo_formatos_activos_del_doc_type_con_embedding_del_modelo_actual(self, formato):
+        fake = _memoria_similar(**formato)
+
+        assert _recuperar(fake, embeber=_Embeber()).formato_similar is None
+
+    def test_el_mas_parecido_gana(self):
+        fake = _FakeSupabase(formatos_documento=[_similar("fmt-a", embedding="[0.9,0.4359,0.0]", huella="h-a"),
+                                                 _similar("fmt-b", embedding=CERCANO, huella="h-b")])
+
+        resultado = _recuperar(fake, embeber=_Embeber())
+
+        assert resultado.formato_similar.id == "fmt-b"
 
 
 # ---------------------------------------------------------------------------

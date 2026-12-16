@@ -9,8 +9,8 @@ Layers in fixed order, each within its token cap:
 3. Client instructions: cliente_formato_documentos.instrucciones_prompt, read by the caller.
 4. Validated lessons and 5. examples of the format memory (task 3.4, memoria.recuperar already keeps
    only validated, current lessons and at most 2 examples). Layer 4 opens with the precedence (the
-   rules above win; a client lesson over a format one, a format one over a structure type one) and
-   lists the lessons cliente, formato, tipo; layer 5 shows each example's input and expected output
+   rules above win; a client lesson over a format or similar format one, those over a structure type one)
+   and lists the lessons cliente, formato, similitud (the most similar format's, task 3.7), tipo; layer 5 shows each example's input and expected output
    as another document's. Both take whole items until their cap, never a cut one nor the truncation
    marker; memoria_en_prompt is the selection, shared with the trace. Without memory, or with one
    that has no lessons and no examples, every prompt is byte for byte the previous one.
@@ -165,10 +165,11 @@ TITULO_CAPA_5 = "=== EXAMPLES ==="
 # Layer 4 precedence (odd comparativas-3-4-capas-memoria S7); conflicts are checked before a lesson is approved.
 PRECEDENCIA_LECCIONES = (
     "Lessons learned from corrections of documents like this one. The rules above always win over a lesson. "
-    "When two lessons disagree, the more specific one wins: a [client] lesson wins over a [format] lesson, "
-    "and a [format] lesson over a [structure type] lesson."
+    "When two lessons disagree, the more specific one wins: a [client] lesson wins over a [format] or "
+    "[similar format] lesson, and a [format] or [similar format] lesson over a [structure type] lesson."
 )
-ETIQUETA_NIVEL = {"cliente": "client", "formato": "format", "tipo": "structure type"}
+# similitud: a lesson of the most similar format, retrieved when the huella found none (task 3.7).
+ETIQUETA_NIVEL = {"cliente": "client", "formato": "format", "similitud": "similar format", "tipo": "structure type"}
 NOTA_EJEMPLOS = (
     "Examples of this format from another document. Their values are synthetic, and their providers, "
     '"p" indices and renglones are their own, not this document\'s: never copy them into the answer.'
@@ -214,7 +215,7 @@ def estimar_tokens(texto: str) -> int:
     return math.ceil(len(texto) / 4)
 
 
-_ORDEN_NIVEL = {"cliente": 0, "formato": 1, "tipo": 2}
+_ORDEN_NIVEL = {"cliente": 0, "formato": 1, "similitud": 2, "tipo": 3}
 
 
 def _enteros(
@@ -237,8 +238,8 @@ def _salida(valor: Any) -> str:
 
 
 def memoria_en_prompt(memoria: Optional[MemoriaRecuperada]) -> MemoriaEnPrompt:
-    """Layers 4 and 5 of a retrieved memory (module doc): lessons ordered cliente, formato, tipo (stable within
-    a level) and the examples in their order, each whole until its layer's cap."""
+    """Layers 4 and 5 of a retrieved memory (module doc): lessons ordered cliente, formato, similitud, tipo
+    (stable within a level) and the examples in their order, each whole until its layer's cap."""
     if memoria is None:
         return MemoriaEnPrompt()
     lecciones = sorted(memoria.lecciones, key=lambda leccion: _ORDEN_NIVEL[leccion.nivel])

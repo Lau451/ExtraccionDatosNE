@@ -583,8 +583,9 @@ def test_layer_4_opens_with_the_precedence_and_lists_the_lessons_cliente_formato
         "- [structure type] Type rule.",
     ]
     assert "The rules above always win over a lesson" in pb.PRECEDENCIA_LECCIONES
-    assert ("a [client] lesson wins over a [format] lesson, and a [format] lesson over a [structure type] lesson"
-            in pb.PRECEDENCIA_LECCIONES)
+    # Task 3.7 T2: a lesson of the similar format ranks as a format lesson.
+    assert ("a [client] lesson wins over a [format] or [similar format] lesson, and a [format] or "
+            "[similar format] lesson over a [structure type] lesson" in pb.PRECEDENCIA_LECCIONES)
 
 
 def test_layer_5_shows_each_example_input_and_expected_output_as_another_documents():
@@ -685,3 +686,24 @@ def test_layer_1_is_unchanged_by_the_memory():
     assert pb.PROMPT_BASE_V1 == antes
     assert armado.texto[: len(pb.PROMPT_BASE_V1)] == pb.PROMPT_BASE_V1
     assert armado.texto.count(pb.PROMPT_BASE_V1) == 1
+
+
+# --- Task 3.7 T2 (odd comparativas-3-7-similitud S3, L5): lessons of the similar format --------------------------
+
+
+def test_a_similar_format_lesson_is_tagged_and_goes_between_format_and_structure_type():
+    memoria = MemoriaRecuperada(lecciones=[
+        _leccion("t1", "tipo", "Type rule."), _leccion("s1", "similitud", "Similar rule one."),
+        _leccion("c1", "cliente", "Client rule."), _leccion("f1", "formato", "Format rule."),
+        _leccion("s2", "similitud", "Similar rule two."),
+    ])
+
+    capa = _capa(pb.construir_prompt(_perfil(), _bloque(), memoria=memoria).texto, pb.TITULO_CAPA_4)
+
+    assert capa.split("\n") == [
+        pb.TITULO_CAPA_4, pb.PRECEDENCIA_LECCIONES,
+        "- [client] Client rule.", "- [format] Format rule.", "- [similar format] Similar rule one.",
+        "- [similar format] Similar rule two.", "- [structure type] Type rule.",
+    ]
+    assert [l.id for l in pb.memoria_en_prompt(memoria).lecciones] == ["c1", "f1", "s1", "s2", "t1"]
+    assert pb.ETIQUETA_NIVEL["similitud"] == "similar format"

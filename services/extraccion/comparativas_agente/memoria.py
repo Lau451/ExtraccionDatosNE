@@ -9,8 +9,17 @@ Retrieval, from the most specific level to the most general:
 
 1. cliente: lessons of ámbito cliente for the given cliente_id (only when one is given).
 2. formato: the active format with the document's huella (the client is a priority hint, not a filter)
-   and its lessons of ámbito formato, plus up to MAX_EJEMPLOS of its examples, newest first.
-3. tipo: lessons of ámbito tipo whose axes {layout, clase_documento, marca_en, hojas} equal the
+   and its lessons of ámbito formato, plus up to MAX_EJEMPLOS of its examples, newest first. A document
+   without huella (None: no header) skips this level and its query.
+3. similitud (task 3.7, odd comparativas-3-7-similitud): only when no active format was found by huella
+   (also without huella) and the caller gives `embeber`: the profile description (describir_perfil) is
+   embedded and public.buscar_formato_similar (migration 0054) returns the most similar active format of the
+   droguería and doc_type whose embedding comes from embeddings.MODELO_EMBEDDING, at or above `umbral`
+   (cosine similarity, UMBRAL_SIMILITUD); below it nothing is retrieved. That format's lessons of ámbito
+   formato come at nivel similitud (CUPO_SIMILITUD) with up to MAX_EJEMPLOS of its examples. It is not the
+   document's format: formato_id stays None and MemoriaRecuperada.formato_similar records it apart. A failure
+   of the embedding or of the lookup is logged as a warning and leaves no similarity (the other levels stay).
+4. tipo: lessons of ámbito tipo whose axes {layout, clase_documento, marca_en, hojas} equal the
    document's; an axis in "otro" retrieves no tipo lessons (no query at all).
 
 Hard filters on every level: drogueria_id, doc_type, estado validada and retirada_en IS NULL. Each level
@@ -20,21 +29,29 @@ match and then the same keys, and cuts it to the level's quota.
 A lesson whose contenido_hash already came from a more specific level is dropped.
 
 Functions are sync and take the supabase client first (callers run them in a thread). Client errors
-propagate: the caller decides how a failed lookup degrades.
+propagate (the similarity level aside): the caller decides how a failed lookup degrades.
 """
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
-from typing import Any, Literal, Optional
+from typing import Any, Callable, Literal, Optional
 
-from services.extraccion.comparativas_agente.modelos import PerfilEstructura
+from services.extraccion.comparativas_agente.embeddings import MODELO_EMBEDDING, vector_literal
+from services.extraccion.comparativas_agente.modelos import FormatoSimilar, PerfilEstructura
+
+logger = logging.getLogger(__name__)
 
 # Quotas per level (user decision 2026-12-13) and examples per format (design 3.3).
 CUPO_CLIENTE = 3
 CUPO_FORMATO = 3
 CUPO_TIPO = 2
 MAX_EJEMPLOS = 2
+# Similarity level (task 3.7): quota and minimum cosine similarity (user decision 2026-12-16, provisional,
+# calibrated in task 3.8).
+CUPO_SIMILITUD = 3
+UMBRAL_SIMILITUD = 0.85
 
 # Candidates fetched per level before the Python sort and the quota cut.
 _CANDIDATOS = 50
@@ -42,13 +59,14 @@ _CANDIDATOS = 50
 _FORMATOS = "formatos_documento"
 _LECCIONES = "formato_lecciones"
 _EJEMPLOS = "formato_ejemplos"
+_BUSCAR_SIMILAR = "buscar_formato_similar"
 
 _COLUMNAS_LECCION = (
     "id,version,ambito,cliente_id,instruccion,contenido_hash,usos_sin_correccion,vigente_desde,created_at"
 )
 _COLUMNAS_EJEMPLO = "id,fragmento_entrada,salida_esperada,version_reglas,created_at"
 
-Nivel = Literal["cliente", "formato", "tipo"]
+Nivel = Literal["cliente", "formato", "similitud", "tipo"]
 
 
 @dataclass(frozen=True)
@@ -74,19 +92,25 @@ class EjemploRecuperado:
 
 @dataclass
 class MemoriaRecuperada:
-    """What recuperar found: the format, its lessons by level and up to MAX_EJEMPLOS examples."""
+    """What recuperar found: the format, its lessons by level and up to MAX_EJEMPLOS examples (of the format,
+    or of the similar format when the huella found none)."""
 
     formato_id: Optional[str] = None
     lecciones: list[LeccionRecuperada] = field(default_factory=list)
     ejemplos: list[EjemploRecuperado] = field(default_factory=list)
+    formato_similar: Optional[FormatoSimilar] = None
 
     def referencias(self) -> dict[str, Any]:
-        """Ids and versions for the trace (design 3.3): examples have no version column."""
-        return {
+        """Ids and versions for the trace (design 3.3): examples have no version column. formato_similar (id and
+        similitud) only when the memory came from a similar format (task 3.7)."""
+        referencias: dict[str, Any] = {
             "formato_documento_id": self.formato_id,
             "lecciones": [{"id": l.id, "version": l.version, "nivel": l.nivel} for l in self.lecciones],
             "ejemplos": [e.id for e in self.ejemplos],
         }
+        if self.formato_similar is not None:
+            referencias["formato_similar"] = self.formato_similar.model_dump()
+        return referencias
 
 
 # ---------------------------------------------------------------------------
@@ -238,17 +262,67 @@ def _candidatas(consulta) -> list[dict]:
     )
 
 
+def _ejemplos(client, *, drogueria_id: str, formato_id: str) -> list[EjemploRecuperado]:
+    filas = (
+        client.table(_EJEMPLOS)
+        .select(_COLUMNAS_EJEMPLO)
+        .eq("drogueria_id", drogueria_id)
+        .eq("formato_id", formato_id)
+        .order("created_at", desc=True)
+        .order("id", desc=True)
+        .limit(MAX_EJEMPLOS)
+        .execute()
+        .data
+    )
+    return [
+        EjemploRecuperado(
+            id=fila["id"],
+            fragmento_entrada=fila["fragmento_entrada"],
+            salida_esperada=fila["salida_esperada"],
+            version_reglas=fila["version_reglas"],
+        )
+        for fila in filas
+    ]
+
+
+def _buscar_formato_similar(
+    client, *, drogueria_id: str, doc_type: str, perfil: PerfilEstructura,
+    embeber: Callable[[str], list[float]], umbral: float,
+) -> Optional[FormatoSimilar]:
+    """The most similar active format at or above umbral (module doc), or None. Any failure of the embedding or
+    of the lookup (a vector of another dimension raises in SQL) is a warning and None (S6)."""
+    try:
+        vector = embeber(describir_perfil(perfil))
+        filas = client.rpc(_BUSCAR_SIMILAR, {
+            "p_drogueria_id": drogueria_id,
+            "p_doc_type": doc_type,
+            "p_embedding": vector_literal(vector),
+            "p_embedding_modelo": MODELO_EMBEDDING,
+            "p_umbral": umbral,
+        }).execute().data
+    except Exception as exc:  # noqa: BLE001 -- the similarity never blocks the other levels (S6)
+        logger.warning("Memoria: no se pudo buscar un formato por similitud, se sigue sin él — %s: %s",
+                       type(exc).__name__, exc)
+        return None
+    if not filas:
+        return None
+    return FormatoSimilar(id=str(filas[0]["id"]), similitud=float(filas[0]["similitud"]))
+
+
 def recuperar(
     client,
     *,
     drogueria_id: str,
     doc_type: str,
-    huella: str,
+    huella: Optional[str],
     perfil: PerfilEstructura,
     cliente_id: Optional[str] = None,
+    embeber: Optional[Callable[[str], list[float]]] = None,
+    umbral: float = UMBRAL_SIMILITUD,
 ) -> MemoriaRecuperada:
-    """The memory of a document inside one droguería: format by huella, lessons by level with quotas and
-    up to MAX_EJEMPLOS examples of the format."""
+    """The memory of a document inside one droguería: format by huella (or the most similar format when the
+    huella finds none and embeber is given), lessons by level with quotas and up to MAX_EJEMPLOS examples of
+    the format (module doc)."""
     lecciones: list[LeccionRecuperada] = []
     vistos: set[str] = set()
 
@@ -257,45 +331,38 @@ def recuperar(
         filas = _candidatas(consulta.eq("cliente_id", cliente_id))
         lecciones += _seleccionar(filas, nivel="cliente", cupo=CUPO_CLIENTE, cliente_id=cliente_id, vistos=vistos)
 
-    formatos = (
-        client.table(_FORMATOS)
-        .select("id")
-        .eq("drogueria_id", drogueria_id)
-        .eq("doc_type", doc_type)
-        .eq("huella", huella)
-        .eq("activo", True)
-        .limit(1)
-        .execute()
-        .data
-    )
-    formato_id = formatos[0]["id"] if formatos else None
+    formato_id: Optional[str] = None
+    if huella is not None:
+        formatos = (
+            client.table(_FORMATOS)
+            .select("id")
+            .eq("drogueria_id", drogueria_id)
+            .eq("doc_type", doc_type)
+            .eq("huella", huella)
+            .eq("activo", True)
+            .limit(1)
+            .execute()
+            .data
+        )
+        formato_id = formatos[0]["id"] if formatos else None
 
     ejemplos: list[EjemploRecuperado] = []
+    formato_similar: Optional[FormatoSimilar] = None
     if formato_id is not None:
         consulta = _consulta_lecciones(client, drogueria_id=drogueria_id, doc_type=doc_type, ambito="formato")
         filas = _candidatas(consulta.eq("formato_id", formato_id))
         lecciones += _seleccionar(filas, nivel="formato", cupo=CUPO_FORMATO, cliente_id=cliente_id, vistos=vistos)
-
-        filas_ejemplo = (
-            client.table(_EJEMPLOS)
-            .select(_COLUMNAS_EJEMPLO)
-            .eq("drogueria_id", drogueria_id)
-            .eq("formato_id", formato_id)
-            .order("created_at", desc=True)
-            .order("id", desc=True)
-            .limit(MAX_EJEMPLOS)
-            .execute()
-            .data
+        ejemplos = _ejemplos(client, drogueria_id=drogueria_id, formato_id=formato_id)
+    elif embeber is not None:
+        formato_similar = _buscar_formato_similar(
+            client, drogueria_id=drogueria_id, doc_type=doc_type, perfil=perfil, embeber=embeber, umbral=umbral,
         )
-        ejemplos = [
-            EjemploRecuperado(
-                id=fila["id"],
-                fragmento_entrada=fila["fragmento_entrada"],
-                salida_esperada=fila["salida_esperada"],
-                version_reglas=fila["version_reglas"],
-            )
-            for fila in filas_ejemplo
-        ]
+        if formato_similar is not None:
+            consulta = _consulta_lecciones(client, drogueria_id=drogueria_id, doc_type=doc_type, ambito="formato")
+            filas = _candidatas(consulta.eq("formato_id", formato_similar.id))
+            lecciones += _seleccionar(filas, nivel="similitud", cupo=CUPO_SIMILITUD, cliente_id=cliente_id,
+                                      vistos=vistos)
+            ejemplos = _ejemplos(client, drogueria_id=drogueria_id, formato_id=formato_similar.id)
 
     ejes = {
         "layout": perfil.layout,
@@ -308,4 +375,6 @@ def recuperar(
         filas = _candidatas(consulta.contains("tipo_ejes", ejes))
         lecciones += _seleccionar(filas, nivel="tipo", cupo=CUPO_TIPO, cliente_id=cliente_id, vistos=vistos)
 
-    return MemoriaRecuperada(formato_id=formato_id, lecciones=lecciones, ejemplos=ejemplos)
+    return MemoriaRecuperada(
+        formato_id=formato_id, lecciones=lecciones, ejemplos=ejemplos, formato_similar=formato_similar,
+    )

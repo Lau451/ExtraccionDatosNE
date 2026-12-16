@@ -1077,6 +1077,7 @@ def test_a_failed_re_evaluation_keeps_the_warnings_of_a_correction_that_did_not_
 
 # --- Task 3.3 (odd comparativas-3-3-formato-conocido T1): known format by huella ----------------
 
+from services.extraccion.comparativas_agente import embeddings as embeddings_mod  # noqa: E402
 from services.extraccion.comparativas_agente import memoria as memoria_mod  # noqa: E402
 from services.extraccion.comparativas_agente.memoria import MemoriaRecuperada  # noqa: E402
 
@@ -1098,9 +1099,10 @@ def test_with_drogueria_and_client_the_memory_is_looked_up_after_the_analysis(pa
     resultado = agente.ejecutar(RUTA, drogueria_id="drog-1", cliente_id=CLIENTE_ID, client=CLIENTE_SUPABASE)
 
     assert [llamada[0] for llamada in pasos.mock_calls][:3] == ["parsear", "analizar", "recuperar"]
+    # Task 3.7 T2: the similarity level gets the Gemini embedding of the profile description.
     recuperar.assert_called_once_with(
         CLIENTE_SUPABASE, drogueria_id="drog-1", doc_type="comparativa", huella="abc123", perfil=PERFIL,
-        cliente_id=CLIENTE_ID,
+        cliente_id=CLIENTE_ID, embeber=embeddings_mod.embeber_descripcion,
     )
     assert resultado.traza.formato_documento_id == "fmt-1"
     assert resultado.memoria is MEMORIA
@@ -1160,34 +1162,45 @@ def test_the_vision_path_also_recognizes_the_format(pasos, recuperar):
     assert resultado.perfil == SUELTOS
 
 
-def test_a_document_without_headers_gets_no_memory_lookup_and_no_huella(pasos, recuperar):
-    # odd comparativas-3-5b-huella S2: a huella made of the layout alone is no huella; the extraction is unchanged.
+def test_a_document_without_headers_looks_up_the_memory_with_no_huella(pasos, recuperar):
+    # odd comparativas-3-5b-huella S2: a huella made of the layout alone is no huella. Task 3.7 S4 changes the
+    # lookup: recuperar runs with huella None (no format by huella, the similarity can still find one); with an
+    # empty memory the extraction is unchanged.
+    recuperar.return_value = MemoriaRecuperada()
     pasos.analizar.return_value = ResultadoAnalisis(perfil=PERFIL, huella=None, senales=ANALISIS.senales)
 
     resultado = agente.ejecutar(RUTA, drogueria_id="drog-1", cliente_id=CLIENTE_ID, client=CLIENTE_SUPABASE)
     sin_memoria = agente.ejecutar(RUTA)
 
-    recuperar.assert_not_called()
+    recuperar.assert_called_once_with(
+        CLIENTE_SUPABASE, drogueria_id="drog-1", doc_type="comparativa", huella=None, perfil=PERFIL,
+        cliente_id=CLIENTE_ID, embeber=embeddings_mod.embeber_descripcion,
+    )
     assert resultado.huella is None
-    assert resultado.memoria is None
+    assert resultado.memoria == MemoriaRecuperada()
     assert resultado.traza.formato_documento_id is None
     assert (resultado.traza.lecciones, resultado.traza.ejemplos) == ([], [])
     assert resultado.traza == sin_memoria.traza
     assert [o.model_dump() for o in resultado.ofertas] == [o.model_dump() for o in sin_memoria.ofertas]
-    assert pasos.extraer.call_args_list[0].kwargs["memoria"] is None
+    assert pasos.extraer.call_args_list[0].kwargs["memoria"] == MemoriaRecuperada()
 
 
-def test_the_vision_path_without_headers_gets_no_memory_lookup(pasos, recuperar):
-    # S2 on the presupuestos_sueltos path.
+def test_the_vision_path_without_headers_looks_up_the_memory_with_no_huella(pasos, recuperar):
+    # Task 3.7 S4 on the presupuestos_sueltos path.
+    recuperar.return_value = MemoriaRecuperada()
     pasos.analizar.return_value = ResultadoAnalisis(perfil=SUELTOS, huella=None, senales=ANALISIS.senales)
     with patch.object(orq, "leer_presupuestos", return_value=_lectura_vision([_o(proveedor="Labelec")])) as leer:
         resultado = agente.ejecutar(Path("scan.pdf"), drogueria_id="drog-1", client=CLIENTE_SUPABASE)
 
-    recuperar.assert_not_called()
+    recuperar.assert_called_once()
+    assert recuperar.call_args.kwargs["huella"] is None
+    assert recuperar.call_args.kwargs["perfil"] == SUELTOS
+    assert recuperar.call_args.kwargs["embeber"] is embeddings_mod.embeber_descripcion
     assert list(leer.call_args.kwargs["lecciones"]) == []
     assert resultado.huella is None
-    assert resultado.memoria is None
+    assert resultado.memoria == MemoriaRecuperada()
     assert resultado.traza.formato_documento_id is None
+    assert resultado.traza.formato_similar is None
 
 
 def test_the_profile_dump_without_providers_is_public():
@@ -1308,3 +1321,51 @@ def test_the_vision_path_without_lessons_passes_none_and_records_none(pasos, rec
 
     assert list(leer.call_args.kwargs["lecciones"]) == []
     assert (resultado.traza.lecciones, resultado.traza.ejemplos) == ([], [])
+
+
+# --- Task 3.7 T2 (odd comparativas-3-7-similitud S3, S4, S6): the similar format on the trace ------------------
+
+from services.extraccion.comparativas_agente.modelos import FormatoSimilar  # noqa: E402
+
+SIMILAR = FormatoSimilar(id="fmt-sim", similitud=0.91)
+MEMORIA_SIMILAR = MemoriaRecuperada(
+    lecciones=[_leccion_mem("c1", "cliente", version=2), _leccion_mem("s1", "similitud", version=4)],
+    ejemplos=[EJEMPLO_MEM], formato_similar=SIMILAR,
+)
+
+
+@pytest.mark.parametrize("huella", ["abc123", None])
+def test_the_trace_carries_the_similar_format_and_its_lessons_at_nivel_similitud(pasos, recuperar, huella):
+    # S6: formato_documento_id stays the huella's (None: the similar format is not the document's).
+    recuperar.return_value = MEMORIA_SIMILAR
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=PERFIL, huella=huella, senales=ANALISIS.senales)
+    pasos.extraer.return_value = _extraccion_con_memoria()
+
+    resultado = agente.ejecutar(RUTA, drogueria_id="drog-1", client=CLIENTE_SUPABASE)
+
+    pasos.extraer.assert_called_once_with(BLOQUES, PERFIL, None, memoria=MEMORIA_SIMILAR)
+    assert resultado.traza.formato_documento_id is None
+    assert resultado.traza.formato_similar == SIMILAR
+    assert resultado.traza.lecciones == [LeccionUsada(id="c1", version=2, nivel="cliente"),
+                                         LeccionUsada(id="s1", version=4, nivel="similitud")]
+    assert resultado.traza.ejemplos == ["e1"]
+    guardada = json.loads(resultado.traza.model_dump_json())
+    assert guardada["formato_similar"] == {"id": "fmt-sim", "similitud": 0.91}
+    assert Traza.model_validate(guardada) == resultado.traza
+
+
+def test_the_vision_path_trace_carries_the_similar_format(pasos, recuperar):
+    recuperar.return_value = MEMORIA_SIMILAR
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=SUELTOS, huella=None, senales=ANALISIS.senales)
+    with patch.object(orq, "leer_presupuestos", return_value=_lectura_vision([_o(proveedor="Labelec")])) as leer:
+        resultado = agente.ejecutar(Path("scan.pdf"), drogueria_id="drog-1", client=CLIENTE_SUPABASE)
+
+    assert [l.id for l in leer.call_args.kwargs["lecciones"]] == ["c1", "s1"]
+    assert resultado.traza.formato_similar == SIMILAR
+    assert resultado.traza.lecciones[-1] == LeccionUsada(id="s1", version=4, nivel="similitud")
+    assert resultado.traza.ejemplos == []
+
+
+def test_without_a_similar_format_the_trace_has_none_and_an_older_trace_loads():
+    assert Traza(prompt_base="P", criterios="C").formato_similar is None
+    assert Traza.model_validate({"prompt_base": "P", "criterios": "C"}).formato_similar is None

@@ -91,3 +91,20 @@ threshold. Embeddings are computed when validation inserts a format, plus a back
   authenticated, so the revokes are needed. Its pytest run failed only because its isolated copy has no Supabase
   settings file; the parent ran the same tests in the workspace: 24 passed (L3). Advisory: a vector of another
   dimension raises (T2 degrades). T1 done.
+- L7. T2 implemented (writer, test-first, uncommitted). New embeddings.py (MODELO_EMBEDDING, DIMENSION_EMBEDDING
+  768, texto_para_embeber, embeber_descripcion with lazy get_next_client and ValueError on another length,
+  vector_literal "[1.0,0.5,...]" from float repr). memoria.recuperar: huella Optional (no huella query when None),
+  embeber, umbral=UMBRAL_SIMILITUD 0.85, CUPO_SIMILITUD 3, nivel "similitud"; similarity only when no active
+  format by huella and embeber given; RPC buscar_formato_similar with the L5 params; embed/RPC failure (also a
+  dimension mismatch) caught inside recuperar with a warning naming the exception type; examples query factored
+  into _ejemplos. FormatoSimilar(id, similitud) is a frozen pydantic model in modelos.py shared by
+  MemoriaRecuperada.formato_similar and Traza.formato_similar; LeccionUsada.nivel adds "similitud". referencias()
+  adds "formato_similar" only when there is one (keeps the existing exact-dict test; deviation from a literal
+  reading of L5). orquestador passes embeber=embeddings.embeber_descripcion and looks up with huella None (S4),
+  both paths put formato_similar in the trace. prompt_builder: "[similar format]" tag, order cliente, formato,
+  similitud, tipo, new PRECEDENCIA_LECCIONES ("a [client] lesson wins over a [format] or [similar format]
+  lesson, and a [format] or [similar format] lesson over a [structure type] lesson"). RED: test_embeddings
+  ImportError (collection error); test_memoria 17 failed/30 passed; test_prompt_builder 2 failed/73 passed;
+  test_orquestador 6 failed/83 passed (the Traza default/old-trace test passed at RED since modelos changed with
+  the memoria step). GREEN: tests/extraccion_agente 1103 passed (exit 0); 0054 structural test 4 passed (exit 0).
+  Covers S1-S4, S6 for T2; S5 is T3.

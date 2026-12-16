@@ -55,8 +55,13 @@ what was used. The format memory is only looked up (3.3, below), and the trace i
   (memoria.recuperar, doc_type comparativa, cliente_id only a priority hint); its active format id goes to
   Traza.formato_documento_id and the memory travels on ResultadoAgente.memoria. An inactive format is not found (recuperar filters activo). A failed lookup is a warning and
   the extraction goes on with no memory. Without a droguería or a client nothing is looked up.
-  A document without any header has no huella (None, odd comparativas-3-5b-huella S2): nothing is looked up
-  either (no format, lessons or examples) and ResultadoAgente.huella is None; the extraction is unchanged.
+  A document without any header has no huella (None, odd comparativas-3-5b-huella S2) and ResultadoAgente.huella
+  is None: the memory is still looked up with huella None (task 3.7 S4), so it finds no format by huella.
+- Similar format (task 3.7, odd comparativas-3-7-similitud): recuperar gets embeber=embeddings.embeber_descripcion;
+  when the huella finds no active format (or there is no huella) it retrieves the most similar active format's
+  lessons (nivel similitud) and examples above the threshold. Traza.formato_documento_id stays the huella's and
+  Traza.formato_similar records the similar format (id, similitud), on both paths. A failed embedding or
+  similarity lookup leaves no similarity and never blocks (memoria logs it).
 - Memory in the prompt (task 3.4, odd comparativas-3-4-capas-memoria): the memory goes to extraer_bloques and
   to every reprocess round (layers 4 and 5, prompt_builder.memoria_en_prompt); Traza.lecciones keeps id,
   version and nivel of the lessons put in the prompt and Traza.ejemplos the ids of the examples, both empty
@@ -72,6 +77,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 from uuid import UUID
 
+from . import embeddings
 from . import memoria as memoria_formatos
 from .analizador import analizar_estructura
 from .bloques import cortar_en_bloques
@@ -143,19 +149,19 @@ def _cliente_id_como_pista(cliente_id: Optional[str]) -> Optional[str]:
 def _recuperar_memoria(
     analisis: Any, *, drogueria_id: Optional[str], cliente_id: Optional[str], client: Any,
 ) -> Optional[MemoriaRecuperada]:
-    """The memory of the analyzed document, or None without a droguería or a client, without a huella (a
-    document with no header, odd comparativas-3-5b-huella S2), or when the lookup fails (logged as a
-    warning: it never blocks the extraction)."""
+    """The memory of the analyzed document, or None without a droguería or a client, or when the lookup fails
+    (logged as a warning: it never blocks the extraction). A document with no header (huella None, odd
+    comparativas-3-5b-huella S2) is still looked up: no format by huella, the similarity may find one (task 3.7
+    S4)."""
     if drogueria_id is None or client is None:
         return None
     if analisis.huella is None:
-        logger.info("Agente: el documento no tiene encabezados, no hay huella: se sigue sin memoria del formato")
-        return None
+        logger.info("Agente: el documento no tiene encabezados, no hay huella: se busca la memoria por similitud")
     cliente_id = _cliente_id_como_pista(cliente_id)
     try:
         return memoria_formatos.recuperar(
             client, drogueria_id=drogueria_id, doc_type=_DOC_TYPE, huella=analisis.huella,
-            perfil=analisis.perfil, cliente_id=cliente_id,
+            perfil=analisis.perfil, cliente_id=cliente_id, embeber=embeddings.embeber_descripcion,
         )
     except Exception as exc:  # noqa: BLE001 -- any lookup failure degrades to no memory (S3)
         logger.warning("Agente: no se pudo recuperar la memoria del formato (huella %s), se sigue sin ella — %s: %s",
@@ -233,6 +239,7 @@ def ejecutar(
             prompt_base=extraccion.version_prompt,
             criterios=CRITERIOS_OFERTA_VERSION,
             formato_documento_id=formato_documento_id,
+            formato_similar=memoria.formato_similar if memoria is not None else None,
             capas=capas,
             lecciones=_lecciones_usadas(en_prompt.lecciones) if 4 in capas else [],
             ejemplos=[ejemplo.id for ejemplo in en_prompt.ejemplos] if 5 in capas else [],
@@ -293,6 +300,7 @@ def _ejecutar_vision(
             prompt_base=PROMPT_VISION_VERSION,
             criterios=CRITERIOS_OFERTA_VERSION,
             formato_documento_id=memoria.formato_id if memoria is not None else None,
+            formato_similar=memoria.formato_similar if memoria is not None else None,
             lecciones=_lecciones_usadas(lecciones),
             problemas=lectura.problemas,
             columna_de_marca=senales.columna_de_marca,

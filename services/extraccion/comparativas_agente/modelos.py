@@ -217,7 +217,16 @@ class LeccionUsada(BaseModel):
 
     id: str
     version: int
-    nivel: Literal["cliente", "formato", "tipo"]
+    # similitud: a lesson of the most similar format, retrieved when the huella found none (task 3.7).
+    nivel: Literal["cliente", "formato", "similitud", "tipo"]
+
+
+class FormatoSimilar(BaseModel, frozen=True):
+    """The active format most similar to the document (task 3.7, odd comparativas-3-7-similitud S6): its id and
+    cosine similarity (1 - distance), at or above memoria.UMBRAL_SIMILITUD. It is not the document's format."""
+
+    id: str
+    similitud: float
 
 
 class Traza(BaseModel):
@@ -226,6 +235,9 @@ class Traza(BaseModel):
     prompt_base: str                  # PROMPT_BASE_V<n>
     criterios: str                    # CRITERIOS_OFERTA_V<n>
     formato_documento_id: Optional[str] = None
+    # The similar format whose memory was used when the huella found none (task 3.7); formato_documento_id stays
+    # the huella's. None otherwise and in results stored before.
+    formato_similar: Optional[FormatoSimilar] = None
     capas: list[int] = Field(default_factory=list)       # prompt layers used (design 3.4)
     # The lessons (layer 4) and the example ids (layer 5) actually put in the prompt (task 3.4); a retrieved
     # one left out by its layer's cap is not listed. The vision path takes lessons only.
