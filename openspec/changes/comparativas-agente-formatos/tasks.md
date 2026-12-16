@@ -1776,7 +1776,17 @@
       no vacío), índice HNSW por coseno; el down no borra la extensión. Aplicada en pruebas (verificada por
       solo lectura) y en producción (el usuario, 2026-12-15). Para 3.7: el operador `<=>` vive en `extensions` (un RPC con `search_path=''` necesita
       `OPERATOR(extensions.<=>)`); gemini-embedding-2 no usa `task_type` (la tarea va como instrucción en el texto).
-- [ ] 3.7 Test + `memoria.py`: recuperación por similitud con umbral; vacío por debajo del umbral.
+- [x] 3.7 Test + `memoria.py`: recuperación por similitud con umbral; vacío por debajo del umbral.
+      Hecho 2026-12-16 (odd/tasks/comparativas-3-7-similitud.md): bef2afd + 192f39b (migración 0054
+      `buscar_formato_similar`: el formato activo más parecido de la droguería, tipo y modelo, en o sobre el umbral;
+      solo `service_role`; búsqueda exacta con un CTE MATERIALIZED porque Supabase rechaza `SET hnsw.iterative_scan`
+      en una función sin superusuario), 21147bf (embeddings.py y nivel `similitud` en memoria.recuperar; también sin
+      huella), 644a7a7 (embedding y modelo en la traza), 45eecdd (la validación copia el embedding de la traza al
+      formato nuevo, sin import cruzado; script de backfill). Decisiones del usuario: umbral provisorio 0,85 a
+      calibrar en 3.8; solo cuando la huella no encuentra formato; también sin huella; el embedding viaja en la
+      traza. Aplicada en pruebas; tests de integración contra pruebas (umbral inclusivo, filtros, empate por id,
+      sin EXECUTE para authenticated, recuperar de punta a punta). Pendientes: aplicar 0054 en producción y correr
+      el backfill; calibrar el umbral en 3.8.
       Si la medición 3.8 muestra que la huella y la similitud no alcanzan, evaluar búsqueda híbrida
       (embedding + texto completo con configuración `spanish`, combinadas por posición); no antes.
 - [ ] 3.8 Medición: procesar dos veces el set y comparar la segunda pasada.

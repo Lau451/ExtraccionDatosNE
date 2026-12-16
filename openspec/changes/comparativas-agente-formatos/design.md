@@ -154,8 +154,15 @@ Recuperación en cascada, de más específico a más general:
    de prioridad, no un filtro: un cliente cambia de planilla y varios clientes comparten la misma.
 3. **Tipo de estructura**: lecciones de ámbito `tipo` cuya combinación de ejes (sección 3.2)
    coincide con la del documento. Un eje en `otro` no recupera lecciones de tipo.
-4. **Similitud** (más adelante, tarea 3.7): pgvector sobre el embedding de la descripción del perfil,
-   con umbral mínimo. Si no supera el umbral, no se recupera nada.
+4. **Similitud** (tarea 3.7): pgvector sobre el embedding de la descripción del perfil (`describir_perfil`,
+   gemini-embedding-2 a 768 con el prefijo `task: sentence similarity | query: `), con umbral mínimo
+   (`UMBRAL_SIMILITUD` 0,85 en `memoria.py`, provisorio hasta medir en 3.8). Corre solo cuando la huella no
+   encuentra un formato activo, también sin huella; trae las lecciones de formato del formato más parecido en el
+   nivel `similitud` (cupo 3, entre formato y tipo) y sus ejemplos. Si no supera el umbral, no se recupera nada.
+   El formato parecido no es el del documento: `formato_documento_id` queda vacío y la traza lo anota aparte
+   (`formato_similar`). La búsqueda es la función `buscar_formato_similar` (migración 0054, solo `service_role`,
+   búsqueda exacta entre los formatos de la droguería). El embedding calculado viaja en la traza y la validación
+   lo copia al formato nuevo; `scripts/embeber_formatos_comparativas.py` completa los que no lo tienen.
 
 Reglas de selección:
 
