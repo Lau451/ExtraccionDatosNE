@@ -851,6 +851,59 @@ class TestRecuperarPorSimilitud:
         assert resultado.formato_similar.id == "fmt-b"
 
 
+# Task 3.7 T3b (odd comparativas-3-7-similitud S7): the vector recuperar computed and its model travel on the
+# memory (and from there on the trace) only when the embedding call succeeded.
+
+
+class TestEmbeddingCalculado:
+    def test_embebido_y_con_formato_parecido_lleva_el_vector_y_el_modelo(self):
+        resultado = _recuperar(_memoria_similar(), embeber=_Embeber())
+
+        assert resultado.formato_similar is not None
+        assert (resultado.embedding, resultado.embedding_modelo) == (CONSULTA, "gemini-embedding-2")
+
+    @pytest.mark.parametrize("huella", ["huella-1", None])
+    def test_embebido_pero_debajo_del_umbral_igual_lleva_el_vector_y_el_modelo(self, huella):
+        resultado = _recuperar(_memoria_similar(embedding=LEJANO), huella=huella, embeber=_Embeber())
+
+        assert resultado.formato_similar is None
+        assert (resultado.embedding, resultado.embedding_modelo) == (CONSULTA, "gemini-embedding-2")
+
+    def test_embebido_pero_la_busqueda_falla_igual_lleva_el_vector_y_el_modelo(self):
+        fake = _memoria_similar()
+        fake.falla_rpc = ConnectionError("postgrest caído")
+
+        resultado = _recuperar(fake, embeber=_Embeber())
+
+        assert resultado.formato_similar is None
+        assert (resultado.embedding, resultado.embedding_modelo) == (CONSULTA, "gemini-embedding-2")
+
+    def test_una_falla_del_embedding_deja_los_dos_en_none(self):
+        resultado = _recuperar(_memoria_similar(), embeber=_Embeber(error=TimeoutError("gemini lento")))
+
+        assert (resultado.embedding, resultado.embedding_modelo) == (None, None)
+
+    def test_la_huella_encuentra_el_formato_no_se_embebe_y_quedan_en_none(self):
+        fake = _FakeSupabase(formatos_documento=[_formato(), _similar()])
+
+        resultado = _recuperar(fake, embeber=_Embeber())
+
+        assert resultado.formato_id == "fmt-1"
+        assert (resultado.embedding, resultado.embedding_modelo) == (None, None)
+
+    def test_sin_embeber_quedan_en_none(self):
+        resultado = _recuperar(_memoria_similar())
+
+        assert (resultado.embedding, resultado.embedding_modelo) == (None, None)
+        vacia = memoria.MemoriaRecuperada()
+        assert (vacia.embedding, vacia.embedding_modelo) == (None, None)
+
+    def test_referencias_no_lleva_el_vector(self):
+        referencias = _recuperar(_memoria_similar(), embeber=_Embeber()).referencias()
+
+        assert set(referencias) == {"formato_documento_id", "lecciones", "ejemplos", "formato_similar"}
+
+
 # ---------------------------------------------------------------------------
 # S2, S5: the requests the real postgrest builder sends (execute patched, no network)
 # ---------------------------------------------------------------------------

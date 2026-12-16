@@ -19,6 +19,9 @@ Retrieval, from the most specific level to the most general:
    formato come at nivel similitud (CUPO_SIMILITUD) with up to MAX_EJEMPLOS of its examples. It is not the
    document's format: formato_id stays None and MemoriaRecuperada.formato_similar records it apart. A failure
    of the embedding or of the lookup is logged as a warning and leaves no similarity (the other levels stay).
+   The vector computed and its model go on MemoriaRecuperada.embedding / embedding_modelo whenever the
+   embedding call succeeded, even when the lookup then failed or found nothing at or above the threshold
+   (S7: the trace carries them so validation can store them on the format it inserts).
 4. tipo: lessons of ámbito tipo whose axes {layout, clase_documento, marca_en, hojas} equal the
    document's; an axis in "otro" retrieves no tipo lessons (no query at all).
 
@@ -99,6 +102,11 @@ class MemoriaRecuperada:
     lecciones: list[LeccionRecuperada] = field(default_factory=list)
     ejemplos: list[EjemploRecuperado] = field(default_factory=list)
     formato_similar: Optional[FormatoSimilar] = None
+    # The profile embedding recuperar computed and its model (task 3.7 T3b, S7): set only when the embedding
+    # call succeeded; None when nothing was embedded (a format by huella, no embeber) or it failed. Not in
+    # referencias().
+    embedding: Optional[list[float]] = None
+    embedding_modelo: Optional[str] = None
 
     def referencias(self) -> dict[str, Any]:
         """Ids and versions for the trace (design 3.3): examples have no version column. formato_similar (id and
@@ -288,11 +296,13 @@ def _ejemplos(client, *, drogueria_id: str, formato_id: str) -> list[EjemploRecu
 def _buscar_formato_similar(
     client, *, drogueria_id: str, doc_type: str, perfil: PerfilEstructura,
     embeber: Callable[[str], list[float]], umbral: float,
-) -> Optional[FormatoSimilar]:
-    """The most similar active format at or above umbral (module doc), or None. Any failure of the embedding or
-    of the lookup (a vector of another dimension raises in SQL) is a warning and None (S6)."""
+) -> tuple[Optional[FormatoSimilar], Optional[list[float]]]:
+    """The most similar active format at or above umbral (module doc), or None, and the embedded vector (None
+    when the embedding failed). Any failure of the embedding or of the lookup (a vector of another dimension
+    raises in SQL) is a warning and no format (S6)."""
+    vector: Optional[list[float]] = None
     try:
-        vector = embeber(describir_perfil(perfil))
+        vector = list(embeber(describir_perfil(perfil)))
         filas = client.rpc(_BUSCAR_SIMILAR, {
             "p_drogueria_id": drogueria_id,
             "p_doc_type": doc_type,
@@ -303,10 +313,10 @@ def _buscar_formato_similar(
     except Exception as exc:  # noqa: BLE001 -- the similarity never blocks the other levels (S6)
         logger.warning("Memoria: no se pudo buscar un formato por similitud, se sigue sin él — %s: %s",
                        type(exc).__name__, exc)
-        return None
+        return None, vector
     if not filas:
-        return None
-    return FormatoSimilar(id=str(filas[0]["id"]), similitud=float(filas[0]["similitud"]))
+        return None, vector
+    return FormatoSimilar(id=str(filas[0]["id"]), similitud=float(filas[0]["similitud"])), vector
 
 
 def recuperar(
@@ -348,13 +358,14 @@ def recuperar(
 
     ejemplos: list[EjemploRecuperado] = []
     formato_similar: Optional[FormatoSimilar] = None
+    embedding: Optional[list[float]] = None
     if formato_id is not None:
         consulta = _consulta_lecciones(client, drogueria_id=drogueria_id, doc_type=doc_type, ambito="formato")
         filas = _candidatas(consulta.eq("formato_id", formato_id))
         lecciones += _seleccionar(filas, nivel="formato", cupo=CUPO_FORMATO, cliente_id=cliente_id, vistos=vistos)
         ejemplos = _ejemplos(client, drogueria_id=drogueria_id, formato_id=formato_id)
     elif embeber is not None:
-        formato_similar = _buscar_formato_similar(
+        formato_similar, embedding = _buscar_formato_similar(
             client, drogueria_id=drogueria_id, doc_type=doc_type, perfil=perfil, embeber=embeber, umbral=umbral,
         )
         if formato_similar is not None:
@@ -377,4 +388,5 @@ def recuperar(
 
     return MemoriaRecuperada(
         formato_id=formato_id, lecciones=lecciones, ejemplos=ejemplos, formato_similar=formato_similar,
+        embedding=embedding, embedding_modelo=MODELO_EMBEDDING if embedding is not None else None,
     )

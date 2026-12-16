@@ -238,6 +238,11 @@ class Traza(BaseModel):
     # The similar format whose memory was used when the huella found none (task 3.7); formato_documento_id stays
     # the huella's. None otherwise and in results stored before.
     formato_similar: Optional[FormatoSimilar] = None
+    # The profile embedding the memory lookup computed and its model (task 3.7 T3b, S7): both set only when the
+    # embedding succeeded (also when no similar format passed the threshold); validation copies them onto the
+    # format it inserts. None otherwise and in results stored before.
+    embedding: Optional[list[float]] = None
+    embedding_modelo: Optional[str] = None
     capas: list[int] = Field(default_factory=list)       # prompt layers used (design 3.4)
     # The lessons (layer 4) and the example ids (layer 5) actually put in the prompt (task 3.4); a retrieved
     # one left out by its layer's cap is not listed. The vision path takes lessons only.

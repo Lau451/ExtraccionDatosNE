@@ -61,7 +61,9 @@ what was used. The format memory is only looked up (3.3, below), and the trace i
   when the huella finds no active format (or there is no huella) it retrieves the most similar active format's
   lessons (nivel similitud) and examples above the threshold. Traza.formato_documento_id stays the huella's and
   Traza.formato_similar records the similar format (id, similitud), on both paths. A failed embedding or
-  similarity lookup leaves no similarity and never blocks (memoria logs it).
+  similarity lookup leaves no similarity and never blocks (memoria logs it). Traza.embedding and
+  Traza.embedding_modelo carry the vector recuperar computed and its model (task 3.7 T3b, S7), on both paths,
+  only when the embedding succeeded; validation copies them onto the format it inserts.
 - Memory in the prompt (task 3.4, odd comparativas-3-4-capas-memoria): the memory goes to extraer_bloques and
   to every reprocess round (layers 4 and 5, prompt_builder.memoria_en_prompt); Traza.lecciones keeps id,
   version and nivel of the lessons put in the prompt and Traza.ejemplos the ids of the examples, both empty
@@ -240,6 +242,8 @@ def ejecutar(
             criterios=CRITERIOS_OFERTA_VERSION,
             formato_documento_id=formato_documento_id,
             formato_similar=memoria.formato_similar if memoria is not None else None,
+            embedding=memoria.embedding if memoria is not None else None,
+            embedding_modelo=memoria.embedding_modelo if memoria is not None else None,
             capas=capas,
             lecciones=_lecciones_usadas(en_prompt.lecciones) if 4 in capas else [],
             ejemplos=[ejemplo.id for ejemplo in en_prompt.ejemplos] if 5 in capas else [],
@@ -301,6 +305,8 @@ def _ejecutar_vision(
             criterios=CRITERIOS_OFERTA_VERSION,
             formato_documento_id=memoria.formato_id if memoria is not None else None,
             formato_similar=memoria.formato_similar if memoria is not None else None,
+            embedding=memoria.embedding if memoria is not None else None,
+            embedding_modelo=memoria.embedding_modelo if memoria is not None else None,
             lecciones=_lecciones_usadas(lecciones),
             problemas=lectura.problemas,
             columna_de_marca=senales.columna_de_marca,

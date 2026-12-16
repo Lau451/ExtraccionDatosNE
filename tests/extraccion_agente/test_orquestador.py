@@ -1369,3 +1369,70 @@ def test_the_vision_path_trace_carries_the_similar_format(pasos, recuperar):
 def test_without_a_similar_format_the_trace_has_none_and_an_older_trace_loads():
     assert Traza(prompt_base="P", criterios="C").formato_similar is None
     assert Traza.model_validate({"prompt_base": "P", "criterios": "C"}).formato_similar is None
+
+
+# --- Task 3.7 T3b (odd comparativas-3-7-similitud S7): the profile embedding travels on the trace -------------
+
+VECTOR = [0.25, -0.5, 1.0]
+MODELO = "gemini-embedding-2"
+
+
+def _con_embedding(memoria: MemoriaRecuperada, vector=VECTOR, modelo=MODELO) -> MemoriaRecuperada:
+    return MemoriaRecuperada(formato_id=memoria.formato_id, lecciones=memoria.lecciones, ejemplos=memoria.ejemplos,
+                             formato_similar=memoria.formato_similar, embedding=vector, embedding_modelo=modelo)
+
+
+@pytest.mark.parametrize("base", [MEMORIA_SIMILAR, MemoriaRecuperada()], ids=["similar-found", "below-threshold"])
+def test_the_block_path_trace_carries_the_embedding_and_its_model(pasos, recuperar, base):
+    recuperar.return_value = _con_embedding(base)
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=PERFIL, huella=None, senales=ANALISIS.senales)
+
+    resultado = agente.ejecutar(RUTA, drogueria_id="drog-1", client=CLIENTE_SUPABASE)
+
+    assert (resultado.traza.embedding, resultado.traza.embedding_modelo) == (VECTOR, MODELO)
+    guardada = json.loads(resultado.traza.model_dump_json())
+    assert (guardada["embedding"], guardada["embedding_modelo"]) == (VECTOR, MODELO)
+    assert Traza.model_validate(guardada) == resultado.traza
+
+
+@pytest.mark.parametrize("base", [MEMORIA_SIMILAR, MemoriaRecuperada()], ids=["similar-found", "below-threshold"])
+def test_the_vision_path_trace_carries_the_embedding_and_its_model(pasos, recuperar, base):
+    recuperar.return_value = _con_embedding(base)
+    pasos.analizar.return_value = ResultadoAnalisis(perfil=SUELTOS, huella=None, senales=ANALISIS.senales)
+    with patch.object(orq, "leer_presupuestos", return_value=_lectura_vision([_o(proveedor="Labelec")])):
+        resultado = agente.ejecutar(Path("scan.pdf"), drogueria_id="drog-1", client=CLIENTE_SUPABASE)
+
+    assert (resultado.traza.embedding, resultado.traza.embedding_modelo) == (VECTOR, MODELO)
+
+
+@pytest.mark.parametrize("memoria", [MemoriaRecuperada(), MEMORIA, None],
+                         ids=["embed-failed", "huella-found-format", "lookup-failed"])
+@pytest.mark.parametrize("vision", [False, True])
+def test_without_an_embedding_in_the_memory_the_trace_has_neither(pasos, recuperar, memoria, vision):
+    recuperar.return_value = memoria
+    if vision:
+        pasos.analizar.return_value = ResultadoAnalisis(perfil=SUELTOS, huella="h", senales=ANALISIS.senales)
+        with patch.object(orq, "leer_presupuestos", return_value=_lectura_vision([_o(proveedor="Labelec")])):
+            resultado = agente.ejecutar(Path("scan.pdf"), drogueria_id="drog-1", client=CLIENTE_SUPABASE)
+    else:
+        resultado = agente.ejecutar(RUTA, drogueria_id="drog-1", client=CLIENTE_SUPABASE)
+
+    assert (resultado.traza.embedding, resultado.traza.embedding_modelo) == (None, None)
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"drogueria_id": "drog-1"}, {"client": CLIENTE_SUPABASE}])
+def test_without_drogueria_or_client_the_trace_has_no_embedding(pasos, recuperar, kwargs):
+    recuperar.return_value = _con_embedding(MEMORIA_SIMILAR)
+
+    resultado = agente.ejecutar(RUTA, **kwargs)
+
+    recuperar.assert_not_called()
+    assert (resultado.traza.embedding, resultado.traza.embedding_modelo) == (None, None)
+
+
+def test_an_older_trace_without_the_embedding_keys_loads():
+    viejo = Traza.model_validate({"prompt_base": "P", "criterios": "C", "formato_similar": None})
+
+    assert (viejo.embedding, viejo.embedding_modelo) == (None, None)
+    assert (Traza(prompt_base="P", criterios="C").embedding, Traza(prompt_base="P", criterios="C").embedding_modelo) \
+        == (None, None)
