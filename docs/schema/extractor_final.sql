@@ -552,6 +552,7 @@ CREATE TABLE processing_sessions (
     status                  TEXT            NOT NULL DEFAULT 'running',
     error_msg               TEXT            NULL,
     formato_usado_id        UUID            NULL,
+    traza                   JSONB           NULL,             -- 0049; la lee v_formatos_sin_clasificar (0055)
     formato_documento_id    UUID            NULL,             -- 0049; FK fk_ps_fdoc a formatos_documento (0051)
     created_at              TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
     completed_at            TIMESTAMPTZ     NULL,
@@ -2704,6 +2705,39 @@ LEFT JOIN acciones_ejecutadas a ON a.regla_id = r.id
 GROUP BY r.id, r.drogueria_id, r.nombre, r.tipo_accion, r.modo_ejecucion;
 
 COMMENT ON VIEW v_metricas_automatizacion IS 'Rendimiento por regla: cuánto tarda, cuántas veces falla, cuántos reintentos necesita. Base para medir agentes de IA.';
+
+-- 0055 (tarea 3.9): sesiones con algún eje de la traza en otro, una fila por sesión; solo service_role.
+CREATE OR REPLACE VIEW public.v_formatos_sin_clasificar WITH (security_invoker = true) AS
+SELECT
+    ps.id                                   AS session_id,
+    ps.drogueria_id,
+    ps.created_at,
+    ps.doc_type,
+    ps.doc_name,
+    ps.traza ->> 'huella'                   AS huella,
+    ps.traza -> 'perfil' ->> 'layout'       AS layout,
+    ps.traza ->> 'clase_documento'          AS clase_documento,
+    ps.traza ->> 'marca_en'                 AS marca_en,
+    ps.traza ->> 'hojas'                    AS hojas,
+    array_remove(ARRAY[
+        CASE WHEN ps.traza ->> 'clase_documento' = 'otro' THEN 'clase_documento' END,
+        CASE WHEN ps.traza ->> 'marca_en' = 'otro' THEN 'marca_en' END
+    ]::text[], NULL)                        AS ejes_en_otro,
+    jsonb_strip_nulls(jsonb_build_object(
+        'layout', ps.traza -> 'perfil' ->> 'layout',
+        'clase_documento', NULLIF(ps.traza ->> 'clase_documento', 'otro'),
+        'marca_en', NULLIF(ps.traza ->> 'marca_en', 'otro'),
+        'hojas', ps.traza ->> 'hojas'
+    ))                                      AS clave_ejes,
+    ps.formato_documento_id
+FROM public.processing_sessions ps
+WHERE ps.traza ->> 'clase_documento' = 'otro'
+   OR ps.traza ->> 'marca_en' = 'otro';
+
+COMMENT ON VIEW public.v_formatos_sin_clasificar IS 'Sesiones de extracción con algún eje de la traza en otro (clase_documento o marca_en; un eje NULL no cuenta), una fila por sesión. ejes_en_otro: los ejes que valen otro, en orden fijo. clave_ejes: layout (traza.perfil), clase_documento, marca_en y hojas sin los que valen otro ni los NULL. La lee solo service_role (detector de la tarea 3.9b, filtra por drogueria_id). Agregada en 0055.';
+
+REVOKE ALL ON public.v_formatos_sin_clasificar FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.v_formatos_sin_clasificar TO service_role;
 
 
 -- =============================================================================

@@ -1,0 +1,54 @@
+# comparativas 3.9: view of sessions whose axes fall in `otro`
+
+Task 3.9 of openspec/changes/comparativas-agente-formatos (design 3.9, DEC-10): extraccion_ia exposes a view over
+processing_sessions.traza with the sessions that have an axis in `otro`, with the keys 3.9b groups by. Detection
+and notification are 3.9b (presupuestacion).
+
+## Specs
+
+- S1. tasks.md 3.9: "Vista en `extraccion_ia` sobre `processing_sessions.traza` con los patrones que caen en `otro`
+  (misma huella, o mismos valores en los ejes que sí encajaron), por droguería (design 3.9)."
+- S2. User decision 2026-12-16: "Vista cruda, regla en 3.9b (Rec.)" — option text: "Una fila por sesión con algún
+  eje en otro; los 90 días y el 3 se ajustan sin migración, como dice el design (valores iniciales, a ajustar)."
+- S3. User decision 2026-12-16: "Por sesión con las dos claves (Rec.)" — option text: "Cada fila trae la huella y
+  una clave de ejes (los ejes que no están en otro); 3.9b agrupa por una y por otra y une los avisos."
+- S4. User decision 2026-12-16: "Los cuatro menos los que están en otro (Rec.)" — option text: "layout (sale de
+  traza.perfil), clase_documento, marca_en y hojas; se excluyen los que valen otro. Hoy en la práctica solo
+  clase_documento cae en otro."
+- S5. User decision 2026-12-16: "Solo service_role (Rec.)" — option text: "security_invoker como todas las vistas,
+  sin SELECT para anon ni authenticated: la lee el detector de 3.9b con service_role, filtrando por droguería. La
+  traza tiene el perfil del documento."
+
+## Tasks
+
+- T1 [S1-S5] Migration 0055 view + down + structural test + schema snapshot. Route: worker, test-first. Risk: item
+  2 (grants on a service_role-only view). Commit: own.
+- T2 [S1-S5] User applies 0055 on test; read-only check; integration test with seeded sessions; tasks.md/design.md.
+
+## Log
+
+- L1. Exploration (gentle-ai-explore): processing_sessions.traza JSONB exists (0049) and formato_documento_id
+  (0049, FK 0051); the trace keys huella, clase_documento, marca_en, hojas are top-level, layout only at
+  traza->'perfil'->>'layout' (robot_comparativas.py:1257-1265); axes with `otro`: clase_documento and marca_en
+  (fijar_marca_en rewrites marca_en otro, so in practice only clase_documento); traces before 2.5/3.0 have null
+  axes. Views use `WITH (security_invoker = true)` (0008:318-338) and structural tests
+  (tests/extraccion/test_migracion_0049_traza.py). Test project: 164 sessions, 0 with traza. Presupuestacion reads
+  no processing_sessions today; the view is the contract (design section 2).
+- L2. Parent design for T1: view `public.v_formatos_sin_clasificar` WITH (security_invoker = true), one row per
+  processing_sessions row whose traza has clase_documento = 'otro' or marca_en = 'otro' (a null axis is not
+  `otro`: old traces drop out); columns session id, drogueria_id, created_at, huella (traza->>'huella', may be
+  null), layout (traza->'perfil'->>'layout'), clase_documento, marca_en, hojas, ejes_en_otro text[] (names of the
+  axes equal to 'otro', fixed order), clave_ejes jsonb (the four axes minus those in otro and minus nulls; same
+  value for equal axes so 3.9b can group by it), formato_documento_id; plus doc type / client columns only if
+  processing_sessions has them. REVOKE ALL FROM PUBLIC, anon, authenticated; GRANT SELECT TO service_role.
+  Rerunnable; NOTIFY pgrst. No table change, no data change.
+- L3. T1 (worker, test-first: RED 6 failed, GREEN 6 passed): 0055 creates public.v_formatos_sin_clasificar
+  (security_invoker; one row per session with clase_documento or marca_en = 'otro'; columns session_id,
+  drogueria_id, created_at, doc_type, doc_name, huella, layout, clase_documento, marca_en, hojas, ejes_en_otro
+  text[], clave_ejes jsonb, formato_documento_id; no client column exists in processing_sessions); down drops it.
+  The snapshot gains processing_sessions.traza (missing since 0049). Read-only MCP: the SELECT over a CTE with
+  sample traces keeps the otro rows and drops non-otro, null-axis and null-trace rows; EXPLAIN on the live table
+  resolves (0 rows today).
+- L4. Parent (test-first: RED 2 failed, GREEN 16 passed with 0049/0054): the REVOKE also covers service_role
+  before GRANT SELECT, because a simple view is auto-updatable and Supabase's default privileges would let
+  service_role write through it.
