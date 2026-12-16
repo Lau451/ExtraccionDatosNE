@@ -21,17 +21,20 @@ FUNCION = (
     "RETURNS TABLE (id UUID, similitud DOUBLE PRECISION) "
     "LANGUAGE sql STABLE SECURITY INVOKER "
     "SET search_path = '' "
-    "SET hnsw.iterative_scan = strict_order "
     "AS $$ "
-    "SELECT f.id, 1 - (f.embedding OPERATOR(extensions.<=>) p_embedding) AS similitud "
+    "WITH candidatos AS MATERIALIZED ( "
+    "SELECT f.id, f.embedding OPERATOR(extensions.<=>) p_embedding AS distancia "
     "FROM public.formatos_documento f "
     "WHERE f.drogueria_id = p_drogueria_id "
     "AND f.doc_type = p_doc_type "
     "AND f.activo "
     "AND f.embedding IS NOT NULL "
     "AND f.embedding_modelo = p_embedding_modelo "
-    "AND f.embedding OPERATOR(extensions.<=>) p_embedding <= 1 - p_umbral "
-    "ORDER BY f.embedding OPERATOR(extensions.<=>) p_embedding, f.id "
+    ") "
+    "SELECT c.id, 1 - c.distancia AS similitud "
+    "FROM candidatos c "
+    "WHERE c.distancia <= 1 - p_umbral "
+    "ORDER BY c.distancia, c.id "
     "LIMIT 1; "
     "$$;"
 )
@@ -73,3 +76,11 @@ def test_the_schema_snapshot_shows_the_function_and_its_grants():
     snapshot = _sentencias(SNAPSHOT.read_text(encoding="utf-8"))
     assert FUNCION in snapshot
     assert PERMISOS in snapshot
+
+
+def test_sets_no_extension_parameter():
+    # The first 0054 failed on Supabase with 42501 "permission denied to set parameter hnsw.iterative_scan": a
+    # function SET clause for an extension parameter needs a superuser there.
+    sql = _sentencias(MIGRACION.read_text(encoding="utf-8"))
+    assert "hnsw." not in sql
+    assert re.findall(r"\bSET (\w[\w.]*)", sql) == ["search_path"]

@@ -22,6 +22,12 @@ threshold. Embeddings are computed when validation inserts a format, plus a back
 - S5. Existing rows, user decision 2026-12-16: "Embeber al validar + script de backfill (Rec.)" — option text: "Al
   insertar el formato en la validación se calcula el embedding; si Gemini falla se guarda sin embedding (los dos
   nulos). Un script aparte completa las filas viejas y las que fallaron."
+  Amended by S7 (how validation gets the embedding).
+- S7. User decision 2026-12-16 (T3 conflicted with comparativas 3.3 S5 "No se cruzan imports entre servicios";
+  presupuestacion has no Gemini client): "El embedding viaja en la traza (Rec.)" — option text: "La extracción ya
+  calcula el embedding del perfil cuando la huella no encuentra formato; se guarda en la traza (con el modelo) y
+  al validar se copia a la fila nueva. Sin Gemini ni imports cruzados en presupuestacion. Si falta o falló, los
+  dos nulos y lo completa el backfill. Costo: la traza pesa ~10 KB más en esos documentos."
 - S6. From 3.6 (tasks.md 3.6, design PA-2): model gemini-embedding-2 at 768, no `task_type` (the task goes as an
   instruction in the text); `embedding_modelo` names the model and only rows of the current model are compared;
   `<=>` lives in schema `extensions`. A similar format is not the document's format: `formato_id` (and
@@ -36,8 +42,10 @@ threshold. Embeddings are computed when validation inserts a format, plus a back
 - T2 [S1-S4, S6] `embeddings.py` (gemini-embedding-2, 768) + `memoria.recuperar` similarity level (nivel
   `similitud`, CUPO_SIMILITUD 3, UMBRAL_SIMILITUD 0.85, examples of the similar format) + orquestador runs it
   without huella too; trace. Route: inline, test-first.
-- T3 [S5, S6] Validation embeds the format it inserts (null pair on failure) + backfill script for rows without
-  embedding. Route: inline, test-first.
+- T3 [S5-S7] Validation copies the trace's embedding onto the format it inserts (null pair when absent or
+  invalid) + backfill script for rows without embedding (or of another model).
+- T3b [S7] Extraction side: Traza.embedding + Traza.embedding_modelo, set only when recuperar embedded the
+  profile successfully (memoria exposes the vector it computed). Route: inline, test-first.
 - T4 [S1-S6] User applies 0054 on test and production; read-only check on test; tasks.md/design.md close 3.7.
 
 ## Log
@@ -112,3 +120,17 @@ threshold. Embeddings are computed when validation inserts a format, plus a back
   assess (HEAD~1, committed): medium, review not due (under_budget); no verifier (no high-risk item: the
   recuperar signature change is backward compatible, the no-huella lookup is the requested S4). Risk: none.
   T2 done.
+- L9. Worker q1 on T3: calling embeddings.py from presupuestacion would be the first cross-service import (3.3 S5);
+  presupuestacion has no Gemini client. Asked the user: S7. Trace contract: Traza.embedding (list of 768 floats)
+  and Traza.embedding_modelo (non-empty), both present only when the retrieval embedded the profile; validation
+  checks length 768, finite numbers and a non-empty model, else inserts without both. T3b split out (extraction
+  surfaces, separate worker).
+- L12. User 2026-12-16, applying 0054 on the test project: "Error: Failed to run sql query: ERROR: 42501: permission
+  denied to set parameter "hnsw.iterative_scan" AL QUERER APLICAR LA 54". Cause: a function SET clause for an
+  extension parameter needs a superuser on Supabase; the error aborted the script, nothing was created. Fix
+  (inline, test-first: the new test_sets_no_extension_parameter fails on bef2afd, which has `SET
+  hnsw.iterative_scan`): no SET besides search_path; a MATERIALIZED CTE filters the droguería's own formats first
+  and orders them exactly by distance (the HNSW index is not used by this function, so no post-filter miss).
+  Structural 0053+0054: 10 passed. Read-only SELECTs on the test project: the body runs against the real table
+  (0 rows); over literal rows another droguería's exact match and an inactive one are excluded, a 0.99504 row is
+  kept at 0.85 and 0.995, nothing at 0.999.

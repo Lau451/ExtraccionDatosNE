@@ -2287,19 +2287,24 @@ LANGUAGE sql
 STABLE
 SECURITY INVOKER
 SET search_path = ''
--- Without iterative scans an HNSW index scan returns its first ef_search candidates and filters them afterwards,
--- so another droguería's formats could hide this one's; strict_order keeps scanning in distance order.
-SET hnsw.iterative_scan = strict_order
+-- Exact search over the droguería's own formats: the MATERIALIZED CTE filters first, so the HNSW index of 0053
+-- is not used here. An index scan would take its first ef_search neighbours of every droguería and filter them
+-- afterwards, so other droguerías' formats could hide this one's; hnsw.iterative_scan would fix that, but a
+-- function SET clause for it needs a superuser on Supabase (error 42501 applying the first 0054).
 AS $$
-    SELECT f.id, 1 - (f.embedding OPERATOR(extensions.<=>) p_embedding) AS similitud
-      FROM public.formatos_documento f
-     WHERE f.drogueria_id = p_drogueria_id
-       AND f.doc_type = p_doc_type
-       AND f.activo
-       AND f.embedding IS NOT NULL
-       AND f.embedding_modelo = p_embedding_modelo
-       AND f.embedding OPERATOR(extensions.<=>) p_embedding <= 1 - p_umbral
-     ORDER BY f.embedding OPERATOR(extensions.<=>) p_embedding, f.id
+    WITH candidatos AS MATERIALIZED (
+        SELECT f.id, f.embedding OPERATOR(extensions.<=>) p_embedding AS distancia
+          FROM public.formatos_documento f
+         WHERE f.drogueria_id = p_drogueria_id
+           AND f.doc_type = p_doc_type
+           AND f.activo
+           AND f.embedding IS NOT NULL
+           AND f.embedding_modelo = p_embedding_modelo
+    )
+    SELECT c.id, 1 - c.distancia AS similitud
+      FROM candidatos c
+     WHERE c.distancia <= 1 - p_umbral
+     ORDER BY c.distancia, c.id
      LIMIT 1;
 $$;
 
