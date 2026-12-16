@@ -55,6 +55,11 @@ MAX_EJEMPLOS = 2
 # calibrated in task 3.8).
 CUPO_SIMILITUD = 3
 UMBRAL_SIMILITUD = 0.85
+# Off since task 3.8 (odd comparativas-3-8-reconocimiento, user decision 2026-12-16): the embedding of
+# describir_perfil does not separate templates (different families up to 0.990, same family from 0.959; at 0.85
+# 27 of 29 lookups returned another template's format). The orchestrator passes no embedder while it is off, so
+# recuperar makes no embedding call and no lookup. Task 3.7b embeds text of the document itself and re-measures.
+SIMILITUD_ACTIVA = False
 
 # Candidates fetched per level before the Python sort and the quota cut.
 _CANDIDATOS = 50

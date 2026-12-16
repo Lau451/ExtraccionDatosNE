@@ -156,7 +156,9 @@ Recuperación en cascada, de más específico a más general:
    coincide con la del documento. Un eje en `otro` no recupera lecciones de tipo.
 4. **Similitud** (tarea 3.7): pgvector sobre el embedding de la descripción del perfil (`describir_perfil`,
    gemini-embedding-2 a 768 con el prefijo `task: sentence similarity | query: `), con umbral mínimo
-   (`UMBRAL_SIMILITUD` 0,85 en `memoria.py`, provisorio hasta medir en 3.8). Corre solo cuando la huella no
+   (`UMBRAL_SIMILITUD` 0,85 en `memoria.py`). **Apagada desde la 3.8** (`SIMILITUD_ACTIVA = False`): el texto de
+   `describir_perfil` no separa plantillas (odd/mediciones/reconocimiento-comparativas-3-8.md); la 3.7b embebe
+   texto del propio documento y vuelve a medir. Corre solo cuando la huella no
    encuentra un formato activo, también sin huella; trae las lecciones de formato del formato más parecido en el
    nivel `similitud` (cupo 3, entre formato y tipo) y sus ejemplos. Si no supera el umbral, no se recupera nada.
    El formato parecido no es el del documento: `formato_documento_id` queda vacío y la traza lo anota aparte

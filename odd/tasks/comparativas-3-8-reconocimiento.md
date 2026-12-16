@@ -50,3 +50,14 @@ threshold of task 3.7. The full second extraction pass waits for stage 4 (no les
   Gemini call (usage_metadata; embeddings report no tokens on the Gemini API, so `caracteres`). Deviations:
   `--control` / $COMPARATIVAS_CONTROL_DIR; pass 2 embeds every document. RED: ImportError at collection; GREEN:
   tests/scripts 191 passed.
+- L4. T2: run of 2026-12-16 (15 min, exit 0), report Ejemplos-comparativas\reconocimiento\t2-20261216.json.
+  Huella: 0 changes between passes, hits right (2 wrong are F5/F10). describir_perfil changed in 25/39.
+  Similarity: same family 0.959-0.996, different family 0.886-0.990 (median 0.969); at 0.85, 27 of 29 lookups
+  wrong; at 0.99, 1 correct, 0 wrong, 3 missed. Cost ≈ US$0.57 (565k in / 37k out tokens, embeddings 46k chars).
+- L5. User 2026-12-16: "Apagar la similitud y rehacer el texto (Rec.)" — option text: "Ahora: la similitud queda
+  desactivada (sin llamada de embedding ni búsqueda; el código y la 0054 quedan). Tarea nueva 3.7b: embeber texto
+  del propio documento (apertura del primer fragmento + fila de encabezados, donde difieren emisor y sistema) y
+  volver a medir con este script (~US$0,6)." Done inline, test-first: memoria.SIMILITUD_ACTIVA = False and the
+  orchestrator passes no embedder while off (RED 4 failed; GREEN tests/extraccion_agente + extraccion_validacion +
+  scripts 1343 passed). T3: report odd/mediciones/reconocimiento-comparativas-3-8.md, tasks.md 3.8 [x] + new 3.7b,
+  design.md 3.3 item 4.

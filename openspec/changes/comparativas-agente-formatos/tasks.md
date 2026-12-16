@@ -1789,7 +1789,18 @@
       el backfill; calibrar el umbral en 3.8.
       Si la medición 3.8 muestra que la huella y la similitud no alcanzan, evaluar búsqueda híbrida
       (embedding + texto completo con configuración `spanish`, combinadas por posición); no antes.
-- [ ] 3.8 Medición: procesar dos veces el set y comparar la segunda pasada.
+- [ ] 3.7b Test + texto propio del documento para la similitud (decisión del usuario 2026-12-16, tras la 3.8):
+      embeber la apertura del primer fragmento + la fila de encabezados (donde difieren emisor y sistema) en vez
+      de `describir_perfil`, y volver a medir con `scripts/reconocimiento_formatos_comparativas.py`. Hasta
+      entonces la similitud queda apagada (`memoria.SIMILITUD_ACTIVA = False`).
+- [x] 3.8 Medición: procesar dos veces el set y comparar la segunda pasada.
+      Hecho 2026-12-16, redefinida por el usuario ("Medir reconocimiento y calibrar el umbral"; sin lecciones
+      la segunda pasada de extracción no cambia nada y queda para después de la etapa 4)
+      (odd/tasks/comparativas-3-8-reconocimiento.md; reporte odd/mediciones/reconocimiento-comparativas-3-8.md):
+      2124fa9 (script + 30 tests; familias en odd/mediciones/familias-comparativas.json). Corrida 15 min,
+      ~US$0,57: la huella no cambió entre pasadas y sus aciertos son correctos (2 "errores" son F5/F10); la
+      similitud de `describir_perfil` no separa plantillas (distintas familias hasta 0,990, misma familia desde
+      0,959; con 0,85 erra 27 de 29). Decisión del usuario: apagar la similitud y rehacer el texto (3.7b).
 - [ ] 3.9 Vista en `extraccion_ia` sobre `processing_sessions.traza` con los patrones que caen en `otro`
       (misma huella, o mismos valores en los ejes que sí encajaron), por droguería (design 3.9).
 - [ ] 3.9b Test + aviso `formato_sin_clasificar` en `presupuestacion/notificaciones`: 3 documentos del

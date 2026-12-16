@@ -57,7 +57,9 @@ what was used. The format memory is only looked up (3.3, below), and the trace i
   the extraction goes on with no memory. Without a droguería or a client nothing is looked up.
   A document without any header has no huella (None, odd comparativas-3-5b-huella S2) and ResultadoAgente.huella
   is None: the memory is still looked up with huella None (task 3.7 S4), so it finds no format by huella.
-- Similar format (task 3.7, odd comparativas-3-7-similitud): recuperar gets embeber=embeddings.embeber_descripcion;
+- Similar format (task 3.7, odd comparativas-3-7-similitud), OFF since task 3.8 (memoria.SIMILITUD_ACTIVA False:
+  recuperar gets no embedder, so no embedding call and no lookup). When on, recuperar gets
+  embeber=embeddings.embeber_descripcion;
   when the huella finds no active format (or there is no huella) it retrieves the most similar active format's
   lessons (nivel similitud) and examples above the threshold. Traza.formato_documento_id stays the huella's and
   Traza.formato_similar records the similar format (id, similitud), on both paths. A failed embedding or
@@ -163,7 +165,8 @@ def _recuperar_memoria(
     try:
         return memoria_formatos.recuperar(
             client, drogueria_id=drogueria_id, doc_type=_DOC_TYPE, huella=analisis.huella,
-            perfil=analisis.perfil, cliente_id=cliente_id, embeber=embeddings.embeber_descripcion,
+            perfil=analisis.perfil, cliente_id=cliente_id,
+            embeber=embeddings.embeber_descripcion if memoria_formatos.SIMILITUD_ACTIVA else None,
         )
     except Exception as exc:  # noqa: BLE001 -- any lookup failure degrades to no memory (S3)
         logger.warning("Agente: no se pudo recuperar la memoria del formato (huella %s), se sigue sin ella — %s: %s",

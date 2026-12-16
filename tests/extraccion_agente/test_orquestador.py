@@ -1102,7 +1102,7 @@ def test_with_drogueria_and_client_the_memory_is_looked_up_after_the_analysis(pa
     # Task 3.7 T2: the similarity level gets the Gemini embedding of the profile description.
     recuperar.assert_called_once_with(
         CLIENTE_SUPABASE, drogueria_id="drog-1", doc_type="comparativa", huella="abc123", perfil=PERFIL,
-        cliente_id=CLIENTE_ID, embeber=embeddings_mod.embeber_descripcion,
+        cliente_id=CLIENTE_ID, embeber=None,
     )
     assert resultado.traza.formato_documento_id == "fmt-1"
     assert resultado.memoria is MEMORIA
@@ -1174,7 +1174,7 @@ def test_a_document_without_headers_looks_up_the_memory_with_no_huella(pasos, re
 
     recuperar.assert_called_once_with(
         CLIENTE_SUPABASE, drogueria_id="drog-1", doc_type="comparativa", huella=None, perfil=PERFIL,
-        cliente_id=CLIENTE_ID, embeber=embeddings_mod.embeber_descripcion,
+        cliente_id=CLIENTE_ID, embeber=None,
     )
     assert resultado.huella is None
     assert resultado.memoria == MemoriaRecuperada()
@@ -1195,7 +1195,7 @@ def test_the_vision_path_without_headers_looks_up_the_memory_with_no_huella(paso
     recuperar.assert_called_once()
     assert recuperar.call_args.kwargs["huella"] is None
     assert recuperar.call_args.kwargs["perfil"] == SUELTOS
-    assert recuperar.call_args.kwargs["embeber"] is embeddings_mod.embeber_descripcion
+    assert recuperar.call_args.kwargs["embeber"] is None
     assert list(leer.call_args.kwargs["lecciones"]) == []
     assert resultado.huella is None
     assert resultado.memoria == MemoriaRecuperada()
@@ -1436,3 +1436,16 @@ def test_an_older_trace_without_the_embedding_keys_loads():
     assert (viejo.embedding, viejo.embedding_modelo) == (None, None)
     assert (Traza(prompt_base="P", criterios="C").embedding, Traza(prompt_base="P", criterios="C").embedding_modelo) \
         == (None, None)
+
+
+def test_with_similarity_off_no_embedding_is_requested_and_on_it_is(pasos, recuperar):
+    # odd comparativas-3-8-reconocimiento L5: the 3.8 measurement showed that the profile description does not
+    # separate templates (27 of 29 lookups wrong at 0.85), so memoria.SIMILITUD_ACTIVA is off: recuperar gets no
+    # embeber (no embedding call, no lookup). Turning it on passes the embedder again.
+    assert memoria_mod.SIMILITUD_ACTIVA is False
+    agente.ejecutar(RUTA, drogueria_id="drog-1", client=CLIENTE_SUPABASE)
+    assert recuperar.call_args.kwargs["embeber"] is None
+
+    with patch.object(memoria_mod, "SIMILITUD_ACTIVA", True):
+        agente.ejecutar(RUTA, drogueria_id="drog-1", client=CLIENTE_SUPABASE)
+    assert recuperar.call_args.kwargs["embeber"] is embeddings_mod.embeber_descripcion
