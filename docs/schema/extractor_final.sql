@@ -2274,6 +2274,40 @@ REVOKE EXECUTE ON FUNCTION marcar_oc_exportada(UUID,UUID,UUID,TEXT,TEXT) FROM an
 REVOKE EXECUTE ON FUNCTION marcar_oc_exportada(UUID,UUID,UUID,TEXT,TEXT) FROM authenticated;
 GRANT  EXECUTE ON FUNCTION marcar_oc_exportada(UUID,UUID,UUID,TEXT,TEXT) TO service_role;
 
+-- 0054 (tarea 3.7): el formato activo más parecido por coseno, solo sobre el umbral; solo service_role.
+CREATE OR REPLACE FUNCTION public.buscar_formato_similar(
+    p_drogueria_id     UUID,
+    p_doc_type         TEXT,
+    p_embedding        extensions.vector,
+    p_embedding_modelo TEXT,
+    p_umbral           DOUBLE PRECISION
+)
+RETURNS TABLE (id UUID, similitud DOUBLE PRECISION)
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = ''
+-- Without iterative scans an HNSW index scan returns its first ef_search candidates and filters them afterwards,
+-- so another droguería's formats could hide this one's; strict_order keeps scanning in distance order.
+SET hnsw.iterative_scan = strict_order
+AS $$
+    SELECT f.id, 1 - (f.embedding OPERATOR(extensions.<=>) p_embedding) AS similitud
+      FROM public.formatos_documento f
+     WHERE f.drogueria_id = p_drogueria_id
+       AND f.doc_type = p_doc_type
+       AND f.activo
+       AND f.embedding IS NOT NULL
+       AND f.embedding_modelo = p_embedding_modelo
+       AND f.embedding OPERATOR(extensions.<=>) p_embedding <= 1 - p_umbral
+     ORDER BY f.embedding OPERATOR(extensions.<=>) p_embedding, f.id
+     LIMIT 1;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.buscar_formato_similar(UUID, TEXT, extensions.vector, TEXT, DOUBLE PRECISION) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION public.buscar_formato_similar(UUID, TEXT, extensions.vector, TEXT, DOUBLE PRECISION) FROM anon;
+REVOKE EXECUTE ON FUNCTION public.buscar_formato_similar(UUID, TEXT, extensions.vector, TEXT, DOUBLE PRECISION) FROM authenticated;
+GRANT  EXECUTE ON FUNCTION public.buscar_formato_similar(UUID, TEXT, extensions.vector, TEXT, DOUBLE PRECISION) TO service_role;
+
 CREATE OR REPLACE FUNCTION trg_oc_exportada_congela_plan()
 RETURNS TRIGGER
 LANGUAGE plpgsql
