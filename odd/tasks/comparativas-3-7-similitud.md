@@ -56,3 +56,31 @@ threshold. Embeddings are computed when validation inserts a format, plus a back
   no executable proof of threshold/filters/ties (plan: integration test against the test project once 0054 is
   applied, in T4); R3-002 strict_order needs pgvector >= 0.8.0 (production has 0.8.0, L10 of 3.6); R3-003 a
   dimension mismatch raises instead of returning empty (T2's caller degrades on any exception, S6).
+- L5. T2 design (parent, technical): gemini-embedding-2 docs (ai.google.dev/gemini-api/docs/embeddings, read
+  2026-12-16): `client.models.embed_content(model="gemini-embedding-2", contents=text,
+  config=types.EmbedContentConfig(output_dimensionality=768))`, values in `result.embeddings[0].values`, truncated
+  dimensions come normalized, no task_type; symmetric task prefix "task: sentence similarity | query: {content}"
+  for both the stored and the query text (same format on both sides).
+  - New `services/extraccion/comparativas_agente/embeddings.py`: MODELO_EMBEDDING "gemini-embedding-2",
+    DIMENSION_EMBEDDING 768, `texto_para_embeber(descripcion)` (the prefix), `embeber_descripcion(descripcion,
+    *, cliente=None) -> list[float]` (cliente defaults to services.extraccion.config.get_next_client(), imported
+    lazily; ValueError when the length is not 768), `vector_literal(valores) -> str` ("[v1,v2,...]", the text
+    input of pgvector, used for the RPC parameter and the column).
+  - memoria.py: Nivel adds "similitud"; CUPO_SIMILITUD 3; UMBRAL_SIMILITUD 0.85 (S2, one constant). `recuperar`
+    takes `huella: Optional[str]`, `embeber: Optional[Callable[[str], list[float]]] = None`,
+    `umbral: float = UMBRAL_SIMILITUD`. Order: cliente; formato by huella (no query when huella is None);
+    only when no active format was found and embeber is given: embed `describir_perfil(perfil)`, call
+    `client.rpc("buscar_formato_similar", {p_drogueria_id, p_doc_type, p_embedding: vector_literal(...),
+    p_embedding_modelo: MODELO_EMBEDDING, p_umbral: umbral})`; a returned row gives that format's ámbito
+    formato lessons at nivel "similitud" (cupo 3, same dedup by contenido_hash) and up to MAX_EJEMPLOS of its
+    examples; then tipo. formato_id stays None for a similar format; MemoriaRecuperada adds
+    `formato_similar: Optional[FormatoSimilar(id, similitud)]` and referencias() adds it. A failure of the embed
+    or the RPC is caught inside recuperar (warning log with the exception type), so cliente and tipo lessons
+    survive and the similarity is just absent (S6); other client errors keep propagating as today.
+  - orquestador: `_recuperar_memoria` passes `embeber=embeddings.embeber_descripcion` and no longer returns early
+    when huella is None (S4: recuperar runs with huella=None, both text and vision paths); the trace gets
+    `formato_similar` (modelos.Traza: `formato_similar: Optional[FormatoSimilar]` with id and similitud;
+    LeccionUsada.nivel adds "similitud").
+  - prompt_builder: ETIQUETA_NIVEL "similitud" -> "similar format"; _ORDEN_NIVEL cliente 0, formato 1,
+    similitud 2, tipo 3; PRECEDENCIA_LECCIONES says a [format] or [similar format] lesson wins over a [structure
+    type] lesson (prompts without memory stay byte-identical; the example note stays as is).
