@@ -165,3 +165,11 @@ threshold. Embeddings are computed when validation inserts a format, plus a back
   escalated item 2, intended untracked excluded: T3's in-progress script): approved, receipt burned. Advisory
   R3-001: still only text equality for the SQL (integration test in T4 must cover the CTE form); R3-002: make
   the SET regex case-insensitive (T4).
+- L14. User 2026-12-16: "ya apllique" (the corrected 0054 on the test project). Read-only check: the function
+  exists with the 5 arguments, SECURITY INVOKER, STABLE, proconfig search_path="", body with the MATERIALIZED CTE
+  and no hnsw; acl {postgres=X, service_role=X}: anon and authenticated cannot execute. New integration tests
+  (tests/extraccion_agente/test_buscar_formato_similar_integration.py, R3-001): 7 passed against the test project
+  (filters, inclusive threshold, nearest first and tie by id, model filter, 42501 for an authenticated admin,
+  memoria.recuperar end to end through PostgREST with the vector literal, a 3-dim vector raises in SQL and
+  recuperar degrades); afterwards 0 leftover rows. R3-002: the SET regex is case-insensitive (5 passed).
+  tasks.md 3.7 [x] and design.md 3.3 item 4 updated. Pending: production apply of 0054 and the backfill.

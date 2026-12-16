@@ -82,5 +82,6 @@ def test_sets_no_extension_parameter():
     # The first 0054 failed on Supabase with 42501 "permission denied to set parameter hnsw.iterative_scan": a
     # function SET clause for an extension parameter needs a superuser there.
     sql = _sentencias(MIGRACION.read_text(encoding="utf-8"))
-    assert "hnsw." not in sql
-    assert re.findall(r"\bSET (\w[\w.]*)", sql) == ["search_path"]
+    assert "hnsw." not in sql.lower()
+    # Case-insensitive (review R3-002 of 192f39b): a lowercase `set ivfflat.probes = ...` must fail too.
+    assert re.findall(r"\bSET (\w[\w.]*)", sql, flags=re.IGNORECASE) == ["search_path"]
