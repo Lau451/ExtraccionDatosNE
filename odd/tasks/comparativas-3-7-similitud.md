@@ -108,3 +108,7 @@ threshold. Embeddings are computed when validation inserts a format, plus a back
   test_orquestador 6 failed/83 passed (the Traza default/old-trace test passed at RED since modelos changed with
   the memoria step). GREEN: tests/extraccion_agente 1103 passed (exit 0); 0054 structural test 4 passed (exit 0).
   Covers S1-S4, S6 for T2; S5 is T3.
+- L8. Parent check of T2: `pytest tests/extraccion_agente` + 0054 structural: 1107 passed. Commit 21147bf. RDD
+  assess (HEAD~1, committed): medium, review not due (under_budget); no verifier (no high-risk item: the
+  recuperar signature change is backward compatible, the no-huella lookup is the requested S4). Risk: none.
+  T2 done.
