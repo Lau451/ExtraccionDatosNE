@@ -67,3 +67,36 @@ embedding call, no lookup; the code and migration 0054 stay). New task 3.7b: emb
 
 At the current price (US$0.75 in / US$3.75 out per 1M; embeddings US$0.20 per 1M tokens): about US$0.42 input +
 US$0.14 output + under US$0.01 embeddings ≈ **US$0.57**. Thinking tokens were reported as 0.
+
+## Re-measurement with the document's own text (task 3.7b)
+
+Date: 2026-12-16. Commit 2f4f84b (`analizador.texto_de_similitud`: opening of the first fragment up to the first
+data row + the huella's header titles, no digits, no provider names, <= 1,200 chars). Run: `--texto documento
+--segunda-con-cache`, 9.6 min, exit 0; report `Escritorio\Ejemplos-comparativas\reconocimiento\t3-texto-documento.json`.
+Both passes used the same cached analysis, so variation between analyses is not measured here (the text depends on
+the analysis only through the provider names).
+
+| Pairs | n | min | median | max |
+|---|---|---|---|---|
+| Same family | 15 | 0.869 | 0.979 | 1.000 |
+| Different family | 897 | 0.780 | 0.848 | 0.969 |
+| Equivalent families (F5/F10) | 4 | 0.859 | 0.892 | 0.925 |
+
+| Threshold | Correct | Wrong | Missed | Empty |
+|---|---|---|---|---|
+| 0.85 | 2 | 27 | 0 | 0 |
+| 0.90 | 1 | 12 | 2 | 14 |
+| 0.94 | 1 | 2 | 2 | 24 |
+| 0.96 | 1 | 1 | 2 | 25 |
+| 0.97 | 1 | 0 | 3 | 25 |
+| 0.99 | 0 | 0 | 4 | 25 |
+
+- The document text separates far better than describir_perfil (different families: median 0.848 instead of
+  0.969), but this set has only 4 documents with no huella hit and a stored family member. At 0.97 it recovers 1
+  (COMPARATIVA ANAULA -> F1, 0.981) with no wrong match; the highest different-family pair is 0.969 (a control F2
+  document against F1: the same system with another layout).
+- F6 (Pliego 461 / 1058) is missed: the parser puts page 1 in one table row, so the text reaches the cap with data.
+- Cost: 13 analysis calls (88,789 in / 6,751 out) + 63 embeddings (21,774 characters) ≈ US$0.09.
+
+Decision (user, 2026-12-16): "Dejarla apagada; volver con más datos (Rec.)": similarity stays off; the code,
+migration 0054, texto_de_similitud and the script stay; re-evaluate in stage 4, with lessons and more saved formats.

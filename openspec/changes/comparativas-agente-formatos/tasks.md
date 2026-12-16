@@ -1789,10 +1789,16 @@
       el backfill; calibrar el umbral en 3.8.
       Si la medición 3.8 muestra que la huella y la similitud no alcanzan, evaluar búsqueda híbrida
       (embedding + texto completo con configuración `spanish`, combinadas por posición); no antes.
-- [ ] 3.7b Test + texto propio del documento para la similitud (decisión del usuario 2026-12-16, tras la 3.8):
+- [x] 3.7b Test + texto propio del documento para la similitud (decisión del usuario 2026-12-16, tras la 3.8):
       embeber la apertura del primer fragmento + la fila de encabezados (donde difieren emisor y sistema) en vez
       de `describir_perfil`, y volver a medir con `scripts/reconocimiento_formatos_comparativas.py`. Hasta
       entonces la similitud queda apagada (`memoria.SIMILITUD_ACTIVA = False`).
+      Hecho 2026-12-16 (odd/tasks/comparativas-3-7b-texto-similitud.md): 2f4f84b (`analizador.texto_de_similitud`:
+      apertura del primer fragmento + títulos del encabezado, sin dígitos ni proveedores; `--texto documento` en el
+      script). Medición (odd/mediciones/reconocimiento-comparativas-3-8.md, ~US$0,09): separa mucho mejor (distintas
+      familias mediana 0,848 contra 0,969), pero en este set recupera 1 de 4 posibles con 0,97 y margen de milésimas.
+      Decisión del usuario: "Dejarla apagada; volver con más datos": la similitud sigue apagada y se reevalúa en la
+      etapa 4; no se cableó el texto nuevo en el producto.
 - [x] 3.8 Medición: procesar dos veces el set y comparar la segunda pasada.
       Hecho 2026-12-16, redefinida por el usuario ("Medir reconocimiento y calibrar el umbral"; sin lecciones
       la segunda pasada de extracción no cambia nada y queda para después de la etapa 4)

@@ -40,3 +40,10 @@ the document itself and re-measure; measure first, wire into the product only if
   `--texto {perfil,documento}` (default perfil, unchanged). RED 8 + 20 failed; GREEN tests/extraccion_agente +
   tests/scripts 1339 passed. Local parse (no analysis, so providers not removed): F1, F4, F10 give short issuer +
   header texts; F6 Pliego's page 1 is one table row, so its text runs to the cap with data in it.
+- L3. T2: run 2026-12-16 (9.6 min, ≈ US$0.09), recorded in odd/mediciones/reconocimiento-comparativas-3-8.md
+  ("Re-measurement with the document's own text"): different families median 0.848 (was 0.969), same family
+  median 0.979; at 0.97 1 correct, 0 wrong, 3 missed of 4 recoverable; max different-family 0.969 (F2 vs F1).
+- L4. User 2026-12-16: "Dejarla apagada; volver con más datos (Rec.)" — option text: "La huella ya reconoce 8 de
+  los recuperables; la similitud suma 1 documento con margen mínimo. Se queda el código, la 0054 y el script;
+  cierro la 3.7b con la medición y se reevalúa en la etapa 4, cuando haya lecciones y más formatos guardados. Sin
+  cablear nada más." T3 dropped. 3.7b closed.
