@@ -771,15 +771,18 @@ def _proveedores_de_huella(perfil: PerfilEstructura) -> list[_Proveedor]:
     """The profile's providers by the words that identify them: the name without its legal suffix and its
     'DROGUERIA'/'LABORATORIO' (kept when the rest is only title words: 'DROGUERIA PRECIO'). A name made only of
     title words ('TOTAL') cannot be told from a column title and is left out."""
-    proveedores = []
-    for nombre in perfil.proveedores:
-        palabras = _palabras(nombre)
-        clave = [p for p in palabras if p not in _SUFIJOS_SOCIETARIOS and p not in _RUBROS_DE_PROVEEDOR]
-        if not clave or all(p in _PALABRAS_DE_TITULO for p in clave):
-            clave = [p for p in palabras if p not in _SUFIJOS_SOCIETARIOS]
-        if clave and not all(p in _PALABRAS_DE_TITULO for p in clave):
-            proveedores.append(_Proveedor(frozenset(palabras), tuple(clave)))
-    return proveedores
+    return [p for p in (_proveedor_de_huella(nombre) for nombre in perfil.proveedores) if p is not None]
+
+
+def _proveedor_de_huella(nombre: str) -> _Proveedor | None:
+    """One provider of _proveedores_de_huella, or None when its name is only title words."""
+    palabras = _palabras(nombre)
+    clave = [p for p in palabras if p not in _SUFIJOS_SOCIETARIOS and p not in _RUBROS_DE_PROVEEDOR]
+    if not clave or all(p in _PALABRAS_DE_TITULO for p in clave):
+        clave = [p for p in palabras if p not in _SUFIJOS_SOCIETARIOS]
+    if clave and not all(p in _PALABRAS_DE_TITULO for p in clave):
+        return _Proveedor(frozenset(palabras), tuple(clave))
+    return None
 
 
 def _nombra_proveedor(palabras: list[str], proveedores: list[_Proveedor]) -> _Proveedor | None:
@@ -954,6 +957,120 @@ def huella_estructural(perfil: PerfilEstructura, fragmentos: list[Fragmento]) ->
         return None
     contenido = json.dumps({"layout": perfil.layout, "encabezados": encabezados}, ensure_ascii=True)
     return hashlib.sha256(contenido.encode("utf-8")).hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# Similarity text (odd comparativas-3-7b-texto-similitud T1)
+# ---------------------------------------------------------------------------
+
+# The issuer and system block of a comparativa (organism, form title, expediente / cotizacion / apertura labels)
+# and its header row take a few hundred characters in the openings quoted in huella-comparativas-3-6.md
+# section 3; the 3.8 describir_perfil texts averaged ~740. 1,200 keeps that block and the headers whole and
+# leaves no room for many data rows; it is far under the embedding model's input limit. At most 400 of them
+# go to the huella's header titles, so a long opening cannot push the headers out.
+MAX_TEXTO_SIMILITUD = 1_200
+_MAX_ENCABEZADOS_SIMILITUD = 400
+
+
+def _cortar(texto: str, limite: int) -> str:
+    """texto cut to limite characters at a word boundary."""
+    if len(texto) <= limite:
+        return texto
+    corte = texto[:limite + 1]
+    return corte[:corte.rfind(" ")].rstrip() if " " in corte else ""
+
+
+def _sin_proveedores(palabras: list[str], perfil: PerfilEstructura) -> list[str]:
+    """The words (_normalizar) of a line or cell without the profile's provider names: every run of a
+    provider's identifying words (_proveedores_de_huella, stop words skipped, N°/Nº as 'n'), widened to the
+    words of the provider's own name next to it ('drogueria del' ... 's a')."""
+    quitar: set[int] = set()
+    for nombre in perfil.proveedores:
+        proveedor = _proveedor_de_huella(nombre)
+        if proveedor is None:
+            continue
+        propias = set(_normalizar(nombre).split())
+        indices = [i for i, p in enumerate(palabras) if p not in _PALABRAS_VACIAS]
+        formas = ["n" if palabras[i] in _FORMAS_DE_NUMERO else palabras[i] for i in indices]
+        largo = len(proveedor.clave)
+        for k in range(len(formas) - largo + 1):
+            if tuple(formas[k:k + largo]) != proveedor.clave:
+                continue
+            desde, hasta = indices[k], indices[k + largo - 1]
+            while desde > 0 and palabras[desde - 1] in propias:
+                desde -= 1
+            while hasta + 1 < len(palabras) and palabras[hasta + 1] in propias:
+                hasta += 1
+            quitar.update(range(desde, hasta + 1))
+    return [p for i, p in enumerate(palabras) if i not in quitar]
+
+
+def _texto_de_celda(celda: str, perfil: PerfilEstructura, proveedores: list[_Proveedor]) -> str:
+    """A table cell as the similarity text keeps it: a cell naming a provider keeps only its title words
+    ('OFERENTE Nº 1 DROGUERIA DEL SUD S.A.' -> 'oferente no'), as the huella does; any other cell its words
+    without provider names."""
+    palabras = _normalizar(celda).split()
+    if _nombra_proveedor(_palabras(celda), proveedores) is not None:
+        return " ".join(p for p in palabras if p in _PALABRAS_DE_TITULO or p in _FORMAS_DE_NUMERO)
+    return " ".join(_sin_proveedores(palabras, perfil))
+
+
+def _es_fila_de_datos(celdas: list[str]) -> bool:
+    """A row before any header row that is already data: 3+ filled cells, most with digits, and a word."""
+    llenas = [c for c in celdas if c]
+    return (len(llenas) >= 3 and not _es_encabezado(celdas)
+            and any(len(p) > 3 for c in llenas for p in _normalizar(c).split()))
+
+
+def _apertura(fragmento: Fragmento, perfil: PerfilEstructura, limite: int) -> str:
+    """The opening of a fragment: its lines up to the first data row (the row after a table's header block, a
+    data row before it, or the line after a plain-text header line), normalized, without provider names, up
+    to limite characters."""
+    proveedores = _proveedores_de_huella(perfil)
+    partes: list[str] = []
+    largo = 0
+    encabezado = False   # a header row of the current table was seen
+    for linea in fragmento.texto.splitlines():
+        limpia = linea.strip()
+        es_fila = len(limpia) > 1 and limpia.startswith("|") and limpia.endswith("|")
+        if es_fila:
+            celdas = _celdas(limpia)
+            if all(_SEPARADOR.match(c.replace(" ", "")) for c in celdas) or not any(celdas):
+                continue
+            filas = _celdas_de_encabezado(celdas, proveedores)
+            llenas = [c for c in celdas if c]
+            if encabezado and not (filas and _es_segundo_nivel(filas)):
+                break
+            if not encabezado and not filas and _es_fila_de_datos(celdas):
+                break
+            encabezado = encabezado or bool(filas) or (len(llenas) == 1 and bool(_titulo_de_linea(llenas[0])))
+            texto = " ".join(t for t in (_texto_de_celda(c, perfil, proveedores) for c in celdas) if t)
+        else:
+            if encabezado:
+                break
+            texto = " ".join(_sin_proveedores(_normalizar(limpia).split(), perfil))
+            encabezado = bool(_titulo_de_linea(limpia))
+        if texto:
+            partes.append(texto)
+            largo += len(texto) + 1
+        if largo > limite:
+            break
+    return _cortar(" ".join(partes), limite)
+
+
+def texto_de_similitud(perfil: PerfilEstructura, fragmentos: list[Fragmento]) -> str | None:
+    """The text a format is embedded with (odd comparativas-3-7b-texto-similitud S1): the opening of the first
+    fragment, where the issuer and the system name differ between templates, then the huella's header titles
+    (encabezados_de_huella). Normalized as the huella (lowercase, no accents, no digits, punctuation and table
+    pipes out, whitespace collapsed), without the profile's provider names (S4), at most MAX_TEXTO_SIMILITUD
+    characters. None when nothing is left. Deterministic, no model call: the same document gives the same text
+    unless perfil.proveedores differs."""
+    if not fragmentos:
+        return None
+    encabezados = _cortar(" ".join(encabezados_de_huella(perfil, fragmentos)), _MAX_ENCABEZADOS_SIMILITUD)
+    limite = MAX_TEXTO_SIMILITUD - (len(encabezados) + 1 if encabezados else 0)
+    texto = " ".join(t for t in (_apertura(fragmentos[0], perfil, limite), encabezados) if t)
+    return texto or None
 
 
 # ---------------------------------------------------------------------------

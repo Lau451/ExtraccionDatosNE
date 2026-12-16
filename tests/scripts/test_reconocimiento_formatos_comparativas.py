@@ -29,8 +29,11 @@ class Fake:
     """respuestas: document name -> one answer per analysis call (pass 1 then pass 2): an _analisis or an exception.
     vectores: description -> vector (or exception). The parser returns the work copy's text, the document name."""
 
-    def __init__(self, respuestas, vectores, *, parseo_falla=(), aciertos_cache=0):
+    def __init__(self, respuestas, vectores, *, parseo_falla=(), aciertos_cache=0, textos=None):
         self.respuestas = {k: list(v) for k, v in respuestas.items()}
+        self.textos = {k: list(v) for k, v in (textos or {}).items()}   # document -> one text per pass
+        self.textos_pedidos: list[tuple[object, list]] = []
+        self.descripciones_pedidas = 0
         self.vectores = vectores
         self.parseo_falla = set(parseo_falla)
         self.parseos: list[Path] = []
@@ -55,7 +58,12 @@ class Fake:
         return respuesta
 
     def describir(self, perfil):
+        self.descripciones_pedidas += 1
         return perfil.descripcion
+
+    def texto_documento(self, perfil, fragmentos):
+        self.textos_pedidos.append((perfil, fragmentos))
+        return self.textos[fragmentos[0]].pop(0)
 
     def embeber(self, descripcion, registro):
         self.embebidos.append(descripcion)
@@ -79,7 +87,7 @@ class Fake:
 
     def herramientas(self):
         return rf.Herramientas(parsear=self.parsear, analizar=self.analizar, describir=self.describir,
-                               embeber=self.embeber, entorno=self.entorno)
+                               embeber=self.embeber, entorno=self.entorno, texto_documento=self.texto_documento)
 
 
 def _conjuntos(tmp_path, referencia, control=()):
@@ -541,6 +549,125 @@ def test_main_escribe_el_reporte_y_el_resumen(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "Huella" in out
     assert str(salida) in out
+
+
+# ---------------------------------------------------------------------------
+# --texto: describir_perfil (default) or the document's own text (odd comparativas-3-7b-texto-similitud T1)
+# ---------------------------------------------------------------------------
+
+
+def test_por_defecto_se_embebe_la_descripcion_del_perfil(tmp_path):
+    fake = Fake({"a.pdf": [_analisis("h1", "da"), _analisis("h1", "da")], "x.pdf": [_analisis(None, "dx")]},
+                {"da": [1.0], "dx": [1.0]}, textos={"a.pdf": ["ta", "ta"], "x.pdf": ["tx"]})
+
+    reporte = _medir(tmp_path, fake, ["a.pdf"], ["x.pdf"])
+
+    assert reporte["texto"] == "perfil"
+    assert fake.embebidos == ["da", "da", "dx"]
+    assert fake.textos_pedidos == []
+    assert _doc(reporte, "a.pdf")["pasada1"]["descripcion"] == "da"
+
+
+def test_texto_documento_embebe_el_texto_del_documento(tmp_path):
+    fake = Fake({"a.pdf": [_analisis("h1", "da"), _analisis("h1", "da")], "x.pdf": [_analisis(None, "dx")]},
+                {"ta": [1.0, 0.0], "tx": [0.6, 0.8]}, textos={"a.pdf": ["ta", "ta"], "x.pdf": ["tx"]})
+    etiquetas = _etiquetas(**{"a.pdf": ("referencia", "F1"), "x.pdf": ("control", "F1")})
+
+    reporte = _medir(tmp_path, fake, ["a.pdf"], ["x.pdf"], etiquetas, texto="documento")
+
+    assert reporte["texto"] == "documento"
+    assert fake.embebidos == ["ta", "ta", "tx"]
+    assert fake.descripciones_pedidas == 0
+    # The text is built from the analysis's profile and the document's fragments.
+    assert [(p.descripcion, f) for p, f in fake.textos_pedidos] == [("da", ["a.pdf"]), ("da", ["a.pdf"]),
+                                                                    ("dx", ["x.pdf"])]
+    a, x = _doc(reporte, "a.pdf"), _doc(reporte, "x.pdf")
+    assert a["pasada1"]["descripcion"] == "ta" and a["pasada1"]["guardado"] is True
+    assert x["pasada2"]["descripcion"] == "tx"
+    assert x["similitud"]["similitud"] == pytest.approx(0.6)
+    assert x["similitud"]["clase"] == "correcto"
+    assert reporte["totales"]["sin_texto"] == {"pasada1": 0, "pasada2": 0}
+
+
+def test_un_documento_sin_texto_no_se_guarda_ni_se_embebe(tmp_path):
+    fake = Fake({"a.pdf": [_analisis("h1", "da"), _analisis("h1", "da")],
+                 "b.pdf": [_analisis("h2", "db"), _analisis("h2", "db")], "x.pdf": [_analisis(None, "dx")]},
+                {"ta": [1.0]}, textos={"a.pdf": ["ta", "ta"], "b.pdf": [None, None], "x.pdf": [None]})
+
+    reporte = _medir(tmp_path, fake, ["a.pdf", "b.pdf"], ["x.pdf"], texto="documento")
+
+    b, x = _doc(reporte, "b.pdf"), _doc(reporte, "x.pdf")
+    assert [g["documento"] for g in reporte["guardados"]] == ["a.pdf"]
+    assert fake.embebidos == ["ta", "ta"]
+    assert b["pasada1"] | {"cache_hits": None, "cache_misses": None} == {
+        "huella": "h2", "descripcion": None, "guardado": False, "sin_texto": True, "error_analisis": None,
+        "error_embedding": None, "cache_hits": None, "cache_misses": None}
+    assert x["pasada2"]["sin_texto"] is True
+    assert x["similitud"] is None and x["similitud_sin_propio"] is None
+    assert _doc(reporte, "a.pdf")["pasada1"]["sin_texto"] is False
+    assert reporte["totales"]["sin_texto"] == {"pasada1": 1, "pasada2": 2}
+    assert reporte["totales"]["con_error"] == 0
+
+
+def test_herramienta_real_del_texto_es_texto_de_similitud():
+    from services.extraccion.comparativas_agente import analizador
+    from services.extraccion.comparativas_agente.modelos import PerfilEstructura
+    from services.extraccion.parsers import Fragmento
+
+    perfil = PerfilEstructura(
+        layout="proveedores_en_filas", patron_renglon=r"^\d+$", columnas={}, ubicacion_marca="",
+        ubicacion_proveedor="", proveedores=["MACROPHARMA S.A."], no_cotiza=[], encabezados_repetidos=False,
+        tablas_partidas_entre_paginas=False, numeracion_reinicia_por_seccion=False, confianza=0.9)
+    fragmentos = [Fragmento(paginas=(1, 1), hoja=None, texto="Hospital Central 2026 MACROPHARMA S.A.")]
+
+    texto = rf.HERRAMIENTAS.texto_documento(perfil, fragmentos)
+
+    assert texto == analizador.texto_de_similitud(perfil, fragmentos) == "hospital central"
+
+
+def test_main_texto_documento_imprime_el_texto_recortado(tmp_path, monkeypatch, capsys):
+    largo = "comparativa de precios " * 20
+    fake = Fake({"a.pdf": [_analisis("h1", "da"), _analisis("h1", "da")], "x.pdf": [_analisis(None, "dx")]},
+                {largo.strip(): [1.0]}, textos={"a.pdf": [largo.strip()] * 2, "x.pdf": [None]})
+    ref, ctrl = _conjuntos(tmp_path, ["a.pdf"], ["x.pdf"])
+    etiquetas = tmp_path / "f.json"
+    etiquetas.write_text(json.dumps({"documentos": {}}), encoding="utf-8")
+    monkeypatch.setattr(rf, "HERRAMIENTAS", fake.herramientas())
+    salida = tmp_path / "out" / "r.json"
+
+    codigo = rf.main(["--referencia", str(ref), "--control", str(ctrl), "--etiquetas", str(etiquetas),
+                      "--salida", str(salida), "--umbrales", "0.8", "--texto", "documento"])
+
+    assert codigo == 0
+    reporte = json.loads(salida.read_text(encoding="utf-8"))
+    assert reporte["texto"] == "documento"
+    assert _doc(reporte, "a.pdf")["pasada2"]["descripcion"] == largo.strip()   # whole in the report
+    out = capsys.readouterr().out
+    assert "Texto embebido: documento (texto_de_similitud); sin texto: pasada 1 0, pasada 2 1" in out
+    assert f"  a.pdf: {largo.strip()[:100]}..." in out
+    assert largo.strip() not in out
+    assert "  x.pdf: (sin texto)" in out
+
+
+def test_main_texto_perfil_no_imprime_textos(tmp_path, monkeypatch, capsys):
+    fake = Fake({"a.pdf": [_analisis("h1", "da"), _analisis("h1", "da")]}, {"da": [1.0]})
+    ref, ctrl = _conjuntos(tmp_path, ["a.pdf"])
+    etiquetas = tmp_path / "f.json"
+    etiquetas.write_text(json.dumps({"documentos": {}}), encoding="utf-8")
+    monkeypatch.setattr(rf, "HERRAMIENTAS", fake.herramientas())
+
+    assert rf.main(["--referencia", str(ref), "--control", str(ctrl), "--etiquetas", str(etiquetas),
+                    "--salida", str(tmp_path / "r.json"), "--umbrales", "0.8"]) == 0
+
+    out = capsys.readouterr().out
+    assert "Texto embebido" not in out
+    assert json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))["texto"] == "perfil"
+
+
+def test_main_texto_invalido(tmp_path):
+    with pytest.raises(SystemExit) as exc:
+        rf.main(["--referencia", str(tmp_path), "--control", str(tmp_path), "--texto", "otro"])
+    assert exc.value.code == 2
 
 
 @pytest.mark.parametrize("umbrales", ["0.8,x", "1.5", ""])

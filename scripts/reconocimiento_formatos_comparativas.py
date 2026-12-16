@@ -5,7 +5,7 @@ Usage (from the repository root):
 
     venv\\Scripts\\python -m scripts.reconocimiento_formatos_comparativas
         [--referencia DIR] [--control DIR] [--etiquetas FAMILIAS.json] [--salida REPORTE.json]
-        [--umbrales 0.80,0.85,...] [--segunda-con-cache]
+        [--umbrales 0.80,0.85,...] [--segunda-con-cache] [--texto {perfil,documento}]
 
 Inputs: the supported files (linea_base_comparativas.EXTENSIONES) at the top level of the reference folder
 (--referencia, default $COMPARATIVAS_REFERENCIA_DIR) and of the control folder (--control, default
@@ -20,9 +20,13 @@ similarity math of migration 0054 (cosine, top-1, at or above the threshold).
   changed; linea_base_comparativas.copia_de_trabajo) and analyzed with the current code
   (analizador.analizar_estructura) through the model cache <ref>/cache_modelo (linea_base_comparativas.CacheModelo
   and ClienteConCache: a miss calls Gemini and is stored). A document with a huella is "saved": documento, huella,
-  family, description (memoria.describir_perfil) and the embedding of that description
-  (embeddings.embeber_descripcion). As guardar_formato does, a huella already saved keeps the first document's
-  format; a failed embedding still saves the format, without embedding (validation does the same).
+  family, description and the embedding of that description (embeddings.embeber_descripcion). As guardar_formato
+  does, a huella already saved keeps the first document's format; a failed embedding still saves the format,
+  without embedding (validation does the same).
+- The embedded text (--texto, odd comparativas-3-7b-texto-similitud T1): "perfil" (default) is
+  memoria.describir_perfil of the analysis's profile; "documento" is analizador.texto_de_similitud(profile,
+  fragments), the document's own opening and header titles. A document whose text is None (texto_de_similitud
+  found nothing) is neither saved nor embedded and is reported with sin_texto.
 - Pass 2: every reference and control document (same parse) is analyzed again, by default without the model cache
   (an independent second analysis; --segunda-con-cache uses each set's cache_modelo), and its description is
   embedded. Lookup as memoria.recuperar: exact huella among the saved formats first; when none (or no huella), the
@@ -32,8 +36,10 @@ similarity math of migration 0054 (cosine, top-1, at or above the threshold).
 
 Report (JSON, --salida; default <ref>/reconocimiento/<YYYYmmdd-HHMMSS>.json) and a short printed summary:
 
-    documentos[]: documento, conjunto, familia, error_parseo, pasada1/pasada2 (huella, descripcion, guardado,
-        error_analisis, error_embedding, cache_hits, cache_misses), huella_cambio, descripcion_cambio,
+    texto: "perfil" or "documento" (--texto)
+    documentos[]: documento, conjunto, familia, error_parseo, pasada1/pasada2 (huella, descripcion: the embedded
+        text, guardado, sin_texto, error_analisis, error_embedding, cache_hits, cache_misses), huella_cambio,
+        descripcion_cambio,
         huella_hit / huella_hit_sin_propio ({documento, familia, clase, equivalente}),
         similitud / similitud_sin_propio ({documento, familia, similitud, segunda, clase, equivalente}, the top-1
         whatever its score; only when the huella found nothing), similitud_propia (pass 2 vs own saved embedding),
@@ -48,7 +54,8 @@ Report (JSON, --salida; default <ref>/reconocimiento/<YYYYmmdd-HHMMSS>.json) and
     similitudes: pass-2 vector vs every saved embedding: misma_familia, distinta_familia (strict families; a single-
         document template is its own family), familia_equivalente (a subset of distinta_familia), propio;
         {n, min, mediana, max} each, and pares_misma_familia
-    totales: documentos, con_error, guardados, sin_huella per pass, huella_cambio, descripcion_cambio, huella_hits
+    totales: documentos, con_error, guardados, sin_huella and sin_texto per pass, huella_cambio, descripcion_cambio,
+        huella_hits
         (correcto/incorrecto/propio), huella_hits_sin_propio, huella_hits_incorrectos_equivalentes
     costo: per pass the model cache (dirs, hits, misses; null without cache) and, per call type (analisis,
         embedding) and model, llamadas, errores, sin_uso (no counts in the answer) and the summed usage_metadata
@@ -56,6 +63,9 @@ Report (JSON, --salida; default <ref>/reconocimiento/<YYYYmmdd-HHMMSS>.json) and
         embedded text); total; llamadas: every Gemini call with its pass, document and counts. Cache hits are not
         Gemini calls and are not in llamadas.
     avisos_etiquetas: sin_etiqueta, sin_documento, conjunto_distinto
+
+With --texto documento the printed summary also lists each document's embedded text (pass 2, else pass 1), cut to
+100 characters; the report keeps it whole.
 
 Per-document errors (parser, analysis, embedding) are recorded and the run goes on. Exit code 0 when the report is
 written; 2 for bad arguments, a missing folder or a malformed labels file.
@@ -88,6 +98,8 @@ CONJUNTOS = ("referencia", "control")
 UMBRALES = sorted({round(0.50 + i / 100, 2) for i in range(50)} | {0.85})
 _CAMPOS_USO = ("prompt_token_count", "candidates_token_count", "thoughts_token_count", "total_token_count")
 _CAMPOS_EMBEDDING = ("billable_character_count", "token_count", "caracteres")
+TEXTOS = ("perfil", "documento")
+_RECORTE_TEXTO = 100
 
 
 def _error(exc: BaseException) -> str:
@@ -316,6 +328,7 @@ class Herramientas:
     describir: Callable[[Any], str]
     embeber: Callable[[str, Registro], list[float]]
     entorno: Callable[[Optional[Path], Registro], ContextManager[Any]]
+    texto_documento: Optional[Callable[[Any, Any], Optional[str]]] = None   # (perfil, fragmentos); None: the real one
 
 
 def _parsear(ruta: Path) -> Any:
@@ -336,6 +349,12 @@ def _describir(perfil: Any) -> str:
     return describir_perfil(perfil)
 
 
+def _texto_documento(perfil: Any, fragmentos: Any) -> Optional[str]:
+    from services.extraccion.comparativas_agente.analizador import texto_de_similitud  # noqa: PLC0415
+
+    return texto_de_similitud(perfil, fragmentos)
+
+
 def _embeber(descripcion: str, registro: Registro) -> list[float]:
     from services.extraccion.comparativas_agente.embeddings import embeber_descripcion  # noqa: PLC0415
     from services.extraccion.config import get_next_client  # noqa: PLC0415
@@ -344,7 +363,7 @@ def _embeber(descripcion: str, registro: Registro) -> list[float]:
 
 
 HERRAMIENTAS = Herramientas(parsear=_parsear, analizar=_analizar, describir=_describir, embeber=_embeber,
-                            entorno=entorno_modelo)
+                            entorno=entorno_modelo, texto_documento=_texto_documento)
 
 
 # ---------------------------------------------------------------------------
@@ -366,7 +385,7 @@ class _Doc:
 
 
 def _paso_vacio() -> dict:
-    return {"huella": None, "descripcion": None, "guardado": False, "error_analisis": None,
+    return {"huella": None, "descripcion": None, "guardado": False, "sin_texto": False, "error_analisis": None,
             "error_embedding": None, "cache_hits": None, "cache_misses": None}
 
 
@@ -383,8 +402,9 @@ def _parsear_doc(doc: _Doc, herramientas: Herramientas, trabajo: Path, n: int) -
 
 
 def _analizar_doc(doc: _Doc, pasada: int, herramientas: Herramientas, registro: Registro,
-                  cache: Any) -> dict:
-    """The pass's analysis of one parsed document: huella and description, or the error."""
+                  cache: Any, texto: str = "perfil") -> dict:
+    """The pass's analysis of one parsed document: huella and the text to embed (describir_perfil, or the
+    document's own text with texto "documento"; sin_texto when that is None), or the error."""
     paso = _paso_vacio()
     if doc.error_parseo is not None:
         return paso
@@ -393,7 +413,12 @@ def _analizar_doc(doc: _Doc, pasada: int, herramientas: Herramientas, registro: 
     try:
         resultado = herramientas.analizar(doc.fragmentos)
         paso["huella"] = resultado.huella
-        paso["descripcion"] = herramientas.describir(resultado.perfil)
+        if texto == "documento":
+            textear = herramientas.texto_documento or _texto_documento
+            paso["descripcion"] = textear(resultado.perfil, doc.fragmentos)
+            paso["sin_texto"] = paso["descripcion"] is None
+        else:
+            paso["descripcion"] = herramientas.describir(resultado.perfil)
     except Exception as exc:  # noqa: BLE001 - a failed analysis is recorded, not fatal
         paso["error_analisis"] = _error(exc)
         paso["huella"] = paso["descripcion"] = None
@@ -516,8 +541,11 @@ def _similitudes(docs: list[_Doc], guardados: list[Formato], etiquetas: Etiqueta
 
 
 def medir(ref_dir: Path, ctrl_dir: Path, etiquetas: Etiquetas, *, umbrales: Optional[list[float]] = None,
-          herramientas: Optional[Herramientas] = None, segunda_con_cache: bool = False) -> dict:
-    """Both passes over the two sets; the report (module doc)."""
+          herramientas: Optional[Herramientas] = None, segunda_con_cache: bool = False,
+          texto: str = "perfil") -> dict:
+    """Both passes over the two sets; the report (module doc). texto: the embedded text, "perfil" or "documento"."""
+    if texto not in TEXTOS:
+        raise ValueError(f"texto debe ser uno de {TEXTOS}: {texto!r}")
     herramientas = herramientas or HERRAMIENTAS
     umbrales = list(umbrales or UMBRALES)
     registro = Registro()
@@ -552,8 +580,8 @@ def medir(ref_dir: Path, ctrl_dir: Path, etiquetas: Etiquetas, *, umbrales: Opti
         with herramientas.entorno(directorio, registro) as cache:
             for n, doc in enumerate(referencia, 1):
                 print(f"[pasada 1 {n}/{len(referencia)}] {doc.nombre}", flush=True)
-                paso = doc.pasada1 = _analizar_doc(doc, 1, herramientas, registro, cache)
-                if paso["huella"] is None:
+                paso = doc.pasada1 = _analizar_doc(doc, 1, herramientas, registro, cache, texto)
+                if paso["huella"] is None or paso["descripcion"] is None:
                     continue
                 vector = _embeber_doc(doc, paso, herramientas, registro, 1)
                 paso["guardado"] = True
@@ -566,7 +594,7 @@ def medir(ref_dir: Path, ctrl_dir: Path, etiquetas: Etiquetas, *, umbrales: Opti
             with herramientas.entorno(directorio if segunda_con_cache else None, registro) as cache:
                 for n, doc in enumerate(conjunto, 1):
                     print(f"[pasada 2 {doc.conjunto} {n}/{len(conjunto)}] {doc.nombre}", flush=True)
-                    paso = doc.pasada2 = _analizar_doc(doc, 2, herramientas, registro, cache)
+                    paso = doc.pasada2 = _analizar_doc(doc, 2, herramientas, registro, cache, texto)
                     if paso["descripcion"] is not None:
                         doc.vector2 = _embeber_doc(doc, paso, herramientas, registro, 2)
                 anotar_cache(2, cache, directorio)
@@ -614,12 +642,16 @@ def medir(ref_dir: Path, ctrl_dir: Path, etiquetas: Etiquetas, *, umbrales: Opti
         return sum(1 for f in documentos if f[clave] is not None and f["error_parseo"] is None
                    and f[clave]["error_analisis"] is None and f[clave]["huella"] is None)
 
+    def sin_texto(clave: str) -> int:
+        return sum(1 for f in documentos if f[clave] is not None and f[clave]["sin_texto"])
+
     resumen_llamadas = registro.resumen()
     return {
         "referencia": str(ref_dir),
         "control": str(ctrl_dir),
         "umbrales": umbrales,
         "segunda_con_cache": segunda_con_cache,
+        "texto": texto,
         "documentos": documentos,
         "guardados": [{"documento": f.documento, "huella": f.huella, "familia": f.familia,
                        "visible": any(f is v for v in visibles), "con_embedding": f.embedding is not None} for f in guardados],
@@ -632,6 +664,7 @@ def medir(ref_dir: Path, ctrl_dir: Path, etiquetas: Etiquetas, *, umbrales: Opti
             "con_error": sum(1 for f in documentos if _con_error(f)),
             "guardados": len(guardados),
             "sin_huella": {"pasada1": sin_huella("pasada1"), "pasada2": sin_huella("pasada2")},
+            "sin_texto": {"pasada1": sin_texto("pasada1"), "pasada2": sin_texto("pasada2")},
             "huella_cambio": sum(1 for f in documentos if f["huella_cambio"]),
             "descripcion_cambio": sum(1 for f in documentos if f["descripcion_cambio"]),
             "huella_hits": hits,
@@ -695,7 +728,26 @@ def resumen(reporte: dict) -> str:
     avisos = reporte["avisos_etiquetas"]
     if any(avisos.values()):
         lineas.append(f"Avisos de etiquetas: {json.dumps(avisos, ensure_ascii=False)}")
+    if reporte.get("texto") == "documento":
+        lineas.extend(_textos_embebidos(reporte))
     return "\n".join(lineas)
+
+
+def _textos_embebidos(reporte: dict) -> list[str]:
+    """--texto documento: each document's embedded text (pass 2, else pass 1), cut for the printed summary."""
+    t = reporte["totales"]["sin_texto"]
+    lineas = [f"Texto embebido: documento (texto_de_similitud); sin texto: pasada 1 {t['pasada1']}, "
+              f"pasada 2 {t['pasada2']}"]
+    for fila in reporte["documentos"]:
+        pasos = [p for p in (fila["pasada2"], fila["pasada1"]) if p is not None]
+        texto = next((p["descripcion"] for p in pasos if p["descripcion"] is not None), None)
+        if texto is None:
+            motivo = "sin texto" if any(p["sin_texto"] for p in pasos) else "sin análisis"
+            lineas.append(f"  {fila['documento']}: ({motivo})")
+        else:
+            corto = texto if len(texto) <= _RECORTE_TEXTO else texto[:_RECORTE_TEXTO] + "..."
+            lineas.append(f"  {fila['documento']}: {corto}")
+    return lineas
 
 
 def _umbrales(valor: str) -> list[float]:
@@ -726,6 +778,9 @@ def _parser() -> argparse.ArgumentParser:
                         help="similarity thresholds, comma separated, 0..1 (default 0.50..0.99 step 0.01)")
     parser.add_argument("--segunda-con-cache", action="store_true",
                         help="pass 2 reads and writes each set's cache_modelo (default: pass 2 bypasses it)")
+    parser.add_argument("--texto", choices=TEXTOS, default="perfil",
+                        help="embedded text: perfil = memoria.describir_perfil (default); documento = "
+                             "analizador.texto_de_similitud, the document's opening and header titles")
     return parser
 
 
@@ -756,7 +811,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     salida = args.salida or ref_dir / "reconocimiento" / f"{datetime.now():%Y%m%d-%H%M%S}.json"
 
     reporte = medir(ref_dir, ctrl_dir, etiquetas, umbrales=args.umbrales or UMBRALES, herramientas=HERRAMIENTAS,
-                    segunda_con_cache=args.segunda_con_cache)
+                    segunda_con_cache=args.segunda_con_cache, texto=args.texto)
     salida.parent.mkdir(parents=True, exist_ok=True)
     salida.write_text(json.dumps(reporte, ensure_ascii=False, indent=2), encoding="utf-8")
     print(resumen(reporte))
