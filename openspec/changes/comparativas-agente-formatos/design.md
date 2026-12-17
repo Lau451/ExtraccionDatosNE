@@ -291,7 +291,8 @@ acumulan sin que nadie decida si hace falta un valor nuevo en un eje.
   `clase_documento` o `marca_en` en `otro` (un eje NULL no cuenta, así que las trazas anteriores a
   2.5/3.0 quedan afuera). Columnas: `session_id`, `drogueria_id`, `created_at`, `doc_type`, `doc_name`,
   `huella`, `layout` (de `traza.perfil`), los tres ejes, `ejes_en_otro` (en orden fijo), `clave_ejes`
-  (los cuatro ejes sin los que valen `otro` ni los NULL) y `formato_documento_id`. La regla (90 días,
+  (los cuatro ejes sin los que valen `otro` ni los NULL; NULL si no queda ninguno, migración 0056, para no
+  agrupar sesiones sin relación por una clave vacía) y `formato_documento_id`. La regla (90 días,
   3 documentos) vive en el detector de 3.9b, que agrupa por `huella` y por `clave_ejes` y une los
   avisos; se ajusta sin migración. Solo la lee `service_role`, filtrando por droguería.
 - El aviso no bloquea la extracción. La confianza que declara el modelo no dispara avisos: no está

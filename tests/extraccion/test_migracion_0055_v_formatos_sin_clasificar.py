@@ -96,11 +96,10 @@ def test_down_drops_only_the_view():
     )
 
 
-def test_the_schema_snapshot_shows_the_view_and_its_grants():
+def test_the_schema_snapshot_shows_the_view_grants():
+    # The view and its comment in the snapshot are 0056's (test_migracion_0056_clave_ejes_vacia.py).
     snapshot = _sentencias(SNAPSHOT.read_text(encoding="utf-8"))
-    assert VISTA in snapshot
     assert PERMISOS in snapshot
-    assert _comentario(_sentencias(MIGRACION.read_text(encoding="utf-8"))) in snapshot
     # The view reads processing_sessions.traza (0049), so the snapshot's table must carry it.
     tabla = snapshot.split("CREATE TABLE processing_sessions (", 1)[1].split(");", 1)[0]
     assert "traza JSONB NULL," in tabla

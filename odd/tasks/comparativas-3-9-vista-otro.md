@@ -18,6 +18,11 @@ and notification are 3.9b (presupuestacion).
 - S5. User decision 2026-12-16: "Solo service_role (Rec.)" — option text: "security_invoker como todas las vistas,
   sin SELECT para anon ni authenticated: la lee el detector de 3.9b con service_role, filtrando por droguería. La
   traza tiene el perfil del documento."
+- S6. User decision 2026-12-16 on verifier advisory A1: "Migración 0056: NULL en vez de {} (Rec.)" — option text:
+  "La vista devuelve clave_ejes NULL cuando no queda ningún eje; esas sesiones solo se agrupan por huella. Con
+  test. La aplicás en test y en prod".
+- S7. User decision 2026-12-16 on the unverified rerun/down: "Lo corrés vos en test (Rec.)" — option text: "En el
+  SQL editor de test: 0055 de nuevo, después la down, después la 0055. Yo chequeo cada paso en modo lectura".
 
 ## Tasks
 
@@ -25,6 +30,10 @@ and notification are 3.9b (presupuestacion).
   2 (grants on a service_role-only view). Commit: own. DONE 475aa7d.
 - T2 [S1-S5] User applies 0055 on test; read-only check; integration test with seeded sessions; tasks.md/design.md.
   DONE (see L5-L6).
+- T3 [S6] Migration 0056 (clave_ejes NULL instead of {}) + down restoring 0055 + structural test + snapshot +
+  integration test. Route: inline, test-first. Risk: item 2 (re-creates the service_role-only view). Commit: own.
+- T4 [S6-S7] User runs the one-pass check script on test (0055 twice, its down, 0055, 0056 twice, its down, 0056);
+  read-only check; integration test green.
 
 ## Log
 
@@ -67,3 +76,12 @@ and notification are 3.9b (presupuestacion).
   12 passed; advisories A1 (a trace with only clase_documento otro gives clave_ejes {} and would group unrelated
   sessions: a 3.9b grouping-rule concern), A2 (no INSERT / anon test). Pinning tests added for R3-001 and A2
   (behavior already in place, so no RED): 15 passed.
+- L8. User: "pushea y antes de empezar con la 3.9b arregla los hallazgos". Pushed e0b3b6c. R3-001 and A2 were
+  already fixed; A1 and the rerun/down check decided as S6-S7. A3 (integration test needs the workspace .env) is
+  not a defect.
+- L9. T3 (test-first: RED 7 failed, the 6 structural for missing files and the integration one receiving {}):
+  0056 wraps clave_ejes in NULLIF(..., '{}'::jsonb) and says so in the view comment; the down is the 0055
+  statements verbatim (CREATE OR REPLACE back). The 0055 structural test now only pins the grants in the
+  snapshot, whose view is 0056's. Structural GREEN 21 passed with 0053/0054/0055; integration waits for 0056 on
+  test. Check script for T4 written to the OS temp dir (verif-0056/verificar_0055_0056_test.sql): one
+  transaction, a RAISE EXCEPTION per step on view presence, clave_ejes form and ACL; ends with 0056 applied.

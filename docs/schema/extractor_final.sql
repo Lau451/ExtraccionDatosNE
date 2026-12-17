@@ -2723,18 +2723,18 @@ SELECT
         CASE WHEN ps.traza ->> 'clase_documento' = 'otro' THEN 'clase_documento' END,
         CASE WHEN ps.traza ->> 'marca_en' = 'otro' THEN 'marca_en' END
     ]::text[], NULL)                        AS ejes_en_otro,
-    jsonb_strip_nulls(jsonb_build_object(
+    NULLIF(jsonb_strip_nulls(jsonb_build_object(
         'layout', ps.traza -> 'perfil' ->> 'layout',
         'clase_documento', NULLIF(ps.traza ->> 'clase_documento', 'otro'),
         'marca_en', NULLIF(ps.traza ->> 'marca_en', 'otro'),
         'hojas', ps.traza ->> 'hojas'
-    ))                                      AS clave_ejes,
+    )), '{}'::jsonb)                        AS clave_ejes,  -- 0056: NULL en vez de {}
     ps.formato_documento_id
 FROM public.processing_sessions ps
 WHERE ps.traza ->> 'clase_documento' = 'otro'
    OR ps.traza ->> 'marca_en' = 'otro';
 
-COMMENT ON VIEW public.v_formatos_sin_clasificar IS 'Sesiones de extracción con algún eje de la traza en otro (clase_documento o marca_en; un eje NULL no cuenta), una fila por sesión. ejes_en_otro: los ejes que valen otro, en orden fijo. clave_ejes: layout (traza.perfil), clase_documento, marca_en y hojas sin los que valen otro ni los NULL. La lee solo service_role (detector de la tarea 3.9b, filtra por drogueria_id). Agregada en 0055.';
+COMMENT ON VIEW public.v_formatos_sin_clasificar IS 'Sesiones de extracción con algún eje de la traza en otro (clase_documento o marca_en; un eje NULL no cuenta), una fila por sesión. ejes_en_otro: los ejes que valen otro, en orden fijo. clave_ejes: layout (traza.perfil), clase_documento, marca_en y hojas sin los que valen otro ni los NULL; NULL cuando no queda ningún eje, para no agrupar sesiones sin relación por una clave vacía. La lee solo service_role (detector de la tarea 3.9b, filtra por drogueria_id). Agregada en 0055; clave_ejes NULL en vez de {} desde 0056.';
 
 REVOKE ALL ON public.v_formatos_sin_clasificar FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.v_formatos_sin_clasificar TO service_role;

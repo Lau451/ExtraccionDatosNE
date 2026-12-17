@@ -62,6 +62,7 @@ def sesiones(service_client, seed_drogueria):
             "sin_layout_ni_hojas": crear("sin-layout.xlsx", {
                 "huella": "vista-otro-sin-layout", "clase_documento": "otro", "marca_en": "columna_propia",
             }),
+            "solo_clase": crear("solo-clase.xlsx", {"huella": "vista-otro-solo", "clase_documento": "otro"}),
             "sin_marca": crear("sin-marca.xlsx", {
                 "huella": "vista-otro-sin-marca", "clase_documento": "otro", "hojas": "una",
                 "perfil": {"layout": "mixto"},
@@ -85,7 +86,17 @@ def test_una_fila_por_sesion_con_algun_eje_en_otro(service_client, sesiones):
     filas = _filas(service_client, sesiones["a"])
 
     assert set(filas) == {ids["clase_otro"], ids["clase_otro_gemela"], ids["ambos_otro"], ids["marca_otro"],
-                          ids["sin_layout_ni_hojas"], ids["sin_marca"]}
+                          ids["sin_layout_ni_hojas"], ids["sin_marca"], ids["solo_clase"]}
+
+
+def test_sin_ejes_que_encajaron_la_clave_es_null(service_client, sesiones):
+    # S6 (0056, verifier advisory A1): no fitting axis left gives clave_ejes NULL, never {}, so 3.9b does not
+    # group unrelated sessions by an empty key; the huella still groups them.
+    fila = _filas(service_client, sesiones["a"])[sesiones["ids"]["solo_clase"]]
+
+    assert fila["ejes_en_otro"] == ["clase_documento"]
+    assert fila["huella"] == "vista-otro-solo"
+    assert fila["clave_ejes"] is None
 
 
 def test_los_ejes_nulos_no_entran_en_la_clave(service_client, sesiones):
