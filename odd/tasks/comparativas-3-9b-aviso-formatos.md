@@ -1,0 +1,70 @@
+# comparativas 3.9b: notice `formato_sin_clasificar` when a pattern keeps falling in `otro`
+
+Task 3.9b of openspec/changes/comparativas-agente-formatos (design 3.9, DEC-10): presupuestacion detects, from the
+view v_formatos_sin_clasificar (0055/0056), patterns of 3 documents in `otro` within 90 days, keeps one open notice
+per pattern with a counter and notifies the droguería's admins. The superadmin screen is task 3.9c.
+
+## Specs
+
+- S1. tasks.md 3.9b: "Test + aviso `formato_sin_clasificar` en `presupuestacion/notificaciones`: 3 documentos del
+  mismo patrón en 90 días, un aviso abierto por patrón con contador, al admin de la droguería y al equipo de
+  desarrollo (canal en PA-9: vista de administración, decidido 2026-12-16). No bloquea la extracción."
+- S2. design.md 3.9: "**Patrón**: dos sesiones de la misma droguería son el mismo patrón si tienen la misma huella, o
+  los mismos valores en los ejes que sí encajaron." / "**Regla**: 3 documentos del mismo patrón con algún eje en
+  `otro` en 90 días, dentro de la droguería. Valores iniciales, a ajustar con datos reales." / "**Un aviso por
+  patrón**, no por documento: si siguen llegando documentos, se actualiza el contador del aviso abierto."
+- S3. 3.9 S3 (user 2026-12-16): "Cada fila trae la huella y una clave de ejes (los ejes que no están en otro); 3.9b
+  agrupa por una y por otra y une los avisos." 0056 (S6 of 3.9): clave_ejes NULL "esas sesiones solo se agrupan por
+  huella".
+- S4. User decision 2026-12-16: "Al validar una extracción (Rec.)" — option text: "Junto a la notificación de
+  comparativa disponible, con try/except. Mira los últimos 90 días de la droguería, así que cuenta también sesiones
+  nunca validadas".
+- S5. User decision 2026-12-16: "Partir: 3.9b backend, 3.9c pantalla (Rec.)" — option text: "3.9b: migración,
+  detector, avisos y notificación al admin. 3.9c: listado en /superadmin con contador y acción de cerrar el aviso".
+- S6. design.md 3.9: "El aviso no bloquea la extracción." design.md 4: "Todas las tablas llevan `drogueria_id NOT
+  NULL`, RLS por droguería y `.down.sql` (DEC-1)."
+
+## Tasks
+
+- T1 [S1-S3, S6] Migration 0057: table formatos_sin_clasificar_avisos + RLS + grants, function
+  registrar_aviso_formato (advisory lock per droguería), ck_notif_tipo widened with formato_sin_clasificar; down;
+  structural test; snapshot. Route: inline, test-first. Risk: items 2 (RLS/grants) and 4 (concurrent detections).
+  Commit: own.
+- T2 [S1-S3] User applies 0057 on test; read-only check; integration test of registrar_aviso_formato.
+- T3 [S1-S4, S6] Detector + notification to the droguería's active admins + TipoNotificacion literal + hook in
+  validar_extraccion (try/except, service client); unit tests of the grouping; integration test end to end.
+  Route: inline, test-first. Risk: item 4 (via T1's function). Commit: own.
+- T4 [S1, S5] tasks.md 3.9b checked, 3.9c line added; design.md 3.9 describes the notice table and rule.
+
+## Log
+
+- L1. User: "dale si" (start 3.9b after closing 3.9).
+- L2. Exploration (gentle-ai-explore): notificaciones has no dedup key, open state or counter; one row per
+  recipient; ck_notif_tipo in the base schema, widened before by 0013 (DROP + ADD) and mirrored in the
+  TipoNotificacion Literal (models.py:6-16). Producers run inline; _notificar_reemplazo_comparativa
+  (presupuestacion/extraccion/service.py:1340, called after validation at :1757 in try/except) is the
+  non-blocking precedent; recipients via repo.listar_usuarios_por_rol (active users by role). The extraction
+  service closes sessions (persistent_chunking.cerrar_sesion) and cannot call presupuestacion (design 2).
+  "Equipo de desarrollo" = superadmin; the only cross-droguería screen is /superadmin/empresas.
+- L3. Parent design (agent-owned technical choices, within S1-S6):
+  - Table formatos_sin_clasificar_avisos: id, drogueria_id NOT NULL, estado abierto|cerrado, huellas text[],
+    claves_ejes text[] (canonical JSON text of clave_ejes), sesiones uuid[], contador int, primera_sesion_at,
+    ultima_sesion_at, created_at, updated_at, cerrado_at, cerrado_por (3.9c). RLS: SELECT for admin and
+    superadmin of the same droguería (0051 pattern); writes only service_role.
+  - Function registrar_aviso_formato(drogueria, huellas, claves, sesiones, primera, ultima): takes
+    pg_advisory_xact_lock per droguería; the oldest open notice of the droguería sharing a huella or a clave
+    absorbs the pattern (union of sessions/huellas/claves, contador = distinct sessions, ultima = greatest),
+    else inserts one; returns the notice id and whether it was created. EXECUTE service_role only.
+  - Detector: view rows of the droguería within 90 days, minus sessions already in a closed notice; sessions
+    linked by equal huella or equal non-null clave_ejes are one pattern (connected groups, "une los avisos");
+    a pattern with >= 3 sessions is registered; a created notice notifies each active admin once; a growing
+    counter does not notify again. The counter is cumulative (distinct sessions ever absorbed); the 90 days
+    only gate opening.
+- L4. T1 (test-first: RED 8 failed, GREEN 8 passed; 31 with the 0053-0056 structural tests): 0057 creates
+  formatos_sin_clasificar_avisos (CHECKs: estado, contador = cardinality(sesiones) > 0, cerrado iff cerrado_at;
+  partial index of open notices), RLS SELECT for admin/superadmin of the same droguería, REVOKE ALL from PUBLIC,
+  anon and authenticated before the grants; registrar_aviso_formato (plpgsql, SECURITY INVOKER, search_path '',
+  advisory xact lock per droguería, oldest open notice sharing huella/clave/session absorbs, else insert; returns
+  aviso_id, creado, contador); ck_notif_tipo and TipoNotificacion gain formato_sin_clasificar (moved here from T3
+  so the CHECK and the Literal are pinned together). The down drops both and restores the CHECK without deleting
+  rows (fails if such notifications exist). Snapshot updated.

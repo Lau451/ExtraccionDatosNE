@@ -13,6 +13,9 @@ TipoNotificacion = Literal[
     # solicitante que el PCP está listo (services/pcp/negociacion/service.py::
     # _notificar_y_repricing_si_corresponde).
     "pcp_cerrada",
+    # comparativas 3.9b (migration 0057): a pattern of documents keeps falling in `otro`; the droguería's
+    # admins are told once per notice (services/presupuestacion/notificaciones/formatos_sin_clasificar.py).
+    "formato_sin_clasificar",
 ]
 Prioridad = Literal["baja", "media", "alta", "urgente"]
 OrigenNotificacion = Literal["usuario", "ia", "automatizacion", "webhook", "api", "sistema"]
