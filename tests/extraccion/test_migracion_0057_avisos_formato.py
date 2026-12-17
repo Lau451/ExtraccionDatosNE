@@ -61,11 +61,17 @@ def test_the_table_has_drogueria_state_keys_sessions_and_counter():
         "ultima_sesion_at TIMESTAMPTZ NOT NULL",
         "cerrado_at TIMESTAMPTZ NULL",
         "cerrado_por UUID NULL",
+        "notificado_at TIMESTAMPTZ NULL",
+        "fusionado_en UUID NULL REFERENCES public.formatos_sin_clasificar_avisos (id)",
     ):
         assert columna in tabla, columna
-    assert "CHECK (estado IN ('abierto', 'cerrado'))" in tabla
+    assert "CHECK (estado IN ('abierto', 'cerrado', 'fusionado'))" in tabla
     assert "CHECK (contador = cardinality(sesiones) AND contador > 0)" in tabla
     assert "CHECK ((estado = 'cerrado') = (cerrado_at IS NOT NULL))" in tabla
+    assert "CHECK ((estado = 'fusionado') = (fusionado_en IS NOT NULL))" in tabla
+    # Review R3-002 of 0057: no NULL key or session is ever stored (a NULL session would inflate contador).
+    assert ("CHECK (array_position(huellas, NULL) IS NULL AND array_position(claves_ejes, NULL) IS NULL "
+            "AND array_position(sesiones, NULL) IS NULL)") in tabla
 
 
 def test_rls_reads_by_drogueria_and_only_service_role_writes():
@@ -94,11 +100,32 @@ def test_the_function_is_serialized_per_drogueria_and_absorbs_into_an_open_notic
     bloqueo = funcion.index("pg_catalog.pg_advisory_xact_lock(")
     assert "p_drogueria_id" in funcion[bloqueo:bloqueo + 140]
     assert bloqueo < funcion.index("FROM public.formatos_sin_clasificar_avisos")
-    busqueda = funcion.split("FROM public.formatos_sin_clasificar_avisos a", 1)[1].split("FOR UPDATE;", 1)[0]
+    busqueda = funcion.split("FROM public.formatos_sin_clasificar_avisos a", 1)[1].split("FOR UPDATE", 1)[0]
     assert "a.drogueria_id = p_drogueria_id" in busqueda
     assert "a.estado = 'abierto'" in busqueda
-    assert "a.huellas && p_huellas OR a.claves_ejes && p_claves_ejes OR a.sesiones && p_sesiones" in busqueda
-    assert "ORDER BY a.created_at, a.id LIMIT 1" in busqueda
+    assert "a.huellas && v_huellas OR a.claves_ejes && v_claves OR a.sesiones && v_sesiones" in busqueda
+    assert "ORDER BY a.created_at, a.id" in busqueda
+
+
+def test_the_function_drops_null_entries_and_merges_every_open_notice_it_bridges():
+    # Review R3-002 and R3-001 of 0057: NULL entries are filtered before matching; a pattern that bridges two open
+    # notices folds the newer ones into the oldest, which keeps every key and session.
+    funcion = _funcion(_leer(MIGRACION))
+    for parametro in ("p_huellas", "p_claves_ejes", "p_sesiones"):
+        assert f"FROM pg_catalog.unnest({parametro}) x WHERE x IS NOT NULL" in funcion, parametro
+    assert "RAISE EXCEPTION" in funcion.split("v_sesiones IS NULL", 1)[1][:80]
+    assert "SET estado = 'fusionado', fusionado_en = v_id" in funcion
+    assert "WHERE a.id = ANY (v_ids[2:])" in funcion
+
+
+def test_the_function_reports_whether_the_notice_still_needs_notifying():
+    # Review R4-002 of 0057: creado is one-shot; notificado lets the detector retry a notice never delivered.
+    funcion = _funcion(_leer(MIGRACION))
+    assert funcion.lstrip().startswith(
+        "p_drogueria_id UUID, p_huellas TEXT[], p_claves_ejes TEXT[], p_sesiones UUID[], "
+        "p_primera_sesion_at TIMESTAMPTZ, p_ultima_sesion_at TIMESTAMPTZ ) "
+        "RETURNS TABLE (aviso_id UUID, creado BOOLEAN, contador INTEGER, notificado BOOLEAN)"
+    )
 
 
 def test_execute_only_for_service_role():
@@ -132,6 +159,13 @@ def test_the_down_drops_both_and_restores_the_previous_check():
     assert f"DROP TABLE IF EXISTS {TABLA};" in down
     assert _tipos_del_check(down) == TIPOS_PREVIOS
     assert "DELETE" not in down.upper()
+
+
+def test_the_down_restores_the_check_before_dropping_anything():
+    # Review R4-001 of 0057: the step that fails while formato_sin_clasificar notifications exist runs first, so a
+    # statement-by-statement run cannot leave the notices dropped and notificaciones without its CHECK.
+    down = _leer(DOWN)
+    assert down.index("ADD CONSTRAINT ck_notif_tipo") < down.index("DROP FUNCTION") < down.index("DROP TABLE")
 
 
 def test_the_schema_snapshot_shows_the_table_the_function_and_the_type():

@@ -68,3 +68,11 @@ per pattern with a counter and notifies the droguería's admins. The superadmin 
   aviso_id, creado, contador); ck_notif_tipo and TipoNotificacion gain formato_sin_clasificar (moved here from T3
   so the CHECK and the Literal are pinned together). The down drops both and restores the CHECK without deleting
   rows (fails if such notifications exist). Snapshot updated.
+- L5. Native review of 0e7bb64 (escalated item 2, item 4 named; lenses risk, resilience, reliability): approved,
+  lineage review-a44b1a6c63f20a39, 5 warnings, all fixed before 0057 is applied anywhere (test-first: RED 5,
+  GREEN 34 with 0053-0056): R3-001 a pattern bridging two open notices left two open -> the oldest absorbs every
+  overlapped open notice, the others become estado 'fusionado' with fusionado_en; R3-002 NULL entries are
+  filtered (and ck_fsca_sin_nulos forbids them), no session -> RAISE; R4-001 the down restores the CHECK before
+  dropping anything; R4-002 creado is one-shot -> column notificado_at and the function returns notificado, so
+  the detector (T3) claims the notification (conditional UPDATE where notificado_at IS NULL), sends it and
+  clears the claim on failure. R3-003 (no behavioral test of the function) is T2.
