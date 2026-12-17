@@ -283,7 +283,7 @@ acumulan sin que nadie decida si hace falta un valor nuevo en un eje.
   del aviso abierto.
 - **Destinatarios**: el admin de la droguería, por el módulo de notificaciones existente
   (`services/presupuestacion/notificaciones/`, tipo nuevo `formato_sin_clasificar`), y el equipo de
-  desarrollo, que decide si se agrega un valor (canal en PA-9).
+  desarrollo, que decide si se agrega un valor (canal en PA-9: una vista de administración).
 - **Dónde corre**: `extraccion_ia` expone una vista sobre `processing_sessions.traza`; la detección y
   la notificación corren en `presupuestacion`, dueño de las notificaciones. Respeta la regla de
   dependencias de la sección 2.
@@ -515,4 +515,4 @@ Se mantiene `_MAX_PARALLEL_CHUNKS = 3` y el semáforo global de `main.py`.
 | PA-6 | El mapa de errores de tipeo de marca es global o por droguería | Arranca como archivo versionado en el repo; pasarlo a la memoria por droguería en la etapa 3 si crece |
 | PA-7 | Los ejemplos reales viven bajo OneDrive y se sincronizan a la nube de Microsoft | Elegir otra ruta para `COMPARATIVAS_REFERENCIA_DIR` antes de pasar al servidor de la empresa |
 | PA-8 | La memoria de la etapa 3 guarda formatos y lecciones por cliente y huella, pero el cliente no define la estructura (un cliente cambia de planilla y muchos clientes comparten la que genera un mismo sistema, como las IPre de Santa Fe) | **Resuelto (2026-11-30):** nivel 1 en la sección 7; nivel 2 como ejes cerrados (sección 3.2, DEC-9); nivel 3 por huella (sección 3.3). Nada se comparte entre droguerías por ahora (DEC-1). Propuesta original (2026-11-21): tres niveles. (1) Clases de defecto del parser: código con tests, no memoria (1.33). (2) Tipos de estructura: catálogo chico y cerrado (5 a 8, por ejemplo matriz con proveedores en columnas, una oferta por fila, acta de preadjudicación, columna por oferente con marca, varias hojas con una válida); el analizador clasifica cada documento y las reglas, validadores y lecciones cuelgan del tipo; una lección de tipo se aprueba solo si no empeora los documentos de control de ese tipo; lo que no encaja no crea un tipo nuevo. (3) Particularidades de una plantilla (hoja a ignorar, columnas que no son ofertas): por huella, el cliente solo como pista, aisladas por droguería. Las reglas estructurales sin precios, nombres ni datos de una droguería pueden compartirse (filtro de 4.5). Afecta 3.1-3.8 y la sección 7 |
-| PA-9 | Por qué canal le llega al equipo de desarrollo el aviso de formatos sin clasificar (sección 3.9) | A definir antes de la tarea 3.9b. Opciones: correo a una dirección configurada, log estructurado con reporte, o una vista de administración |
+| PA-9 | Por qué canal le llega al equipo de desarrollo el aviso de formatos sin clasificar (sección 3.9) | Decidido 2026-12-16 por el usuario: una vista de administración con los avisos abiertos y su contador (descartados el correo a una dirección configurada y el log estructurado con reporte) |

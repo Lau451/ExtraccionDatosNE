@@ -1817,7 +1817,7 @@
       sesiones sembradas.
 - [ ] 3.9b Test + aviso `formato_sin_clasificar` en `presupuestacion/notificaciones`: 3 documentos del
       mismo patrón en 90 días, un aviso abierto por patrón con contador, al admin de la droguería y al
-      equipo de desarrollo (canal en PA-9, a definir antes). No bloquea la extracción.
+      equipo de desarrollo (canal en PA-9: vista de administración, decidido 2026-12-16). No bloquea la extracción.
 
 ## Etapa 4 — Aprendizaje
 
