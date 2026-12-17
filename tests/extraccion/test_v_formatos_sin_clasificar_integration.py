@@ -12,6 +12,9 @@ import uuid
 
 import pytest
 from postgrest.exceptions import APIError
+from supabase import create_client
+
+from services.presupuestacion.core.config import get_settings
 
 pytestmark = pytest.mark.integration
 
@@ -56,6 +59,13 @@ def sesiones(service_client, seed_drogueria):
             "encaja": crear("encaja.xlsx", _traza("comparativa", "columna_propia")),
             "ejes_nulos": crear("vieja.xlsx", {"huella": "vista-otro-vieja", "perfil": {"layout": "x"}}),
             "sin_traza": crear("sin-traza.xlsx", None),
+            "sin_layout_ni_hojas": crear("sin-layout.xlsx", {
+                "huella": "vista-otro-sin-layout", "clase_documento": "otro", "marca_en": "columna_propia",
+            }),
+            "sin_marca": crear("sin-marca.xlsx", {
+                "huella": "vista-otro-sin-marca", "clase_documento": "otro", "hojas": "una",
+                "perfil": {"layout": "mixto"},
+            }),
         }
         yield {"a": a, "ids": ids}
     finally:
@@ -74,7 +84,21 @@ def test_una_fila_por_sesion_con_algun_eje_en_otro(service_client, sesiones):
 
     filas = _filas(service_client, sesiones["a"])
 
-    assert set(filas) == {ids["clase_otro"], ids["clase_otro_gemela"], ids["ambos_otro"], ids["marca_otro"]}
+    assert set(filas) == {ids["clase_otro"], ids["clase_otro_gemela"], ids["ambos_otro"], ids["marca_otro"],
+                          ids["sin_layout_ni_hojas"], ids["sin_marca"]}
+
+
+def test_los_ejes_nulos_no_entran_en_la_clave(service_client, sesiones):
+    # S4, review advisory R3-001: an absent axis is neither otro nor a key of clave_ejes (no JSON null).
+    filas = _filas(service_client, sesiones["a"])
+    sin_layout = filas[sesiones["ids"]["sin_layout_ni_hojas"]]
+    sin_marca = filas[sesiones["ids"]["sin_marca"]]
+
+    assert (sin_layout["layout"], sin_layout["hojas"]) == (None, None)
+    assert sin_layout["clave_ejes"] == {"marca_en": "columna_propia"}
+    assert sin_marca["marca_en"] is None
+    assert sin_marca["ejes_en_otro"] == ["clase_documento"]
+    assert sin_marca["clave_ejes"] == {"layout": "mixto", "hojas": "una"}
 
 
 def test_columnas_de_la_fila(service_client, sesiones):
@@ -122,6 +146,27 @@ def test_un_usuario_autenticado_no_puede_leerla(sesiones, crear_usuario_autentic
     with pytest.raises(APIError) as error:
         admin_a.table(VISTA).select("session_id").eq("drogueria_id", sesiones["a"]).execute()
     assert error.value.code == "42501", error.value
+
+
+def test_anon_no_puede_leerla(sesiones):
+    # S5, risk item 2: no SELECT for anon either.
+    settings = get_settings()
+    anon = create_client(settings.supabase_url, settings.supabase_anon_key)
+
+    with pytest.raises(APIError) as error:
+        anon.table(VISTA).select("session_id").limit(1).execute()
+    assert error.value.code == "42501", error.value
+
+
+def test_service_role_no_inserta_a_traves_de_la_vista(service_client, sesiones):
+    # S5, risk item 2: an auto-updatable view also exposes INSERT; only SELECT is granted.
+    with pytest.raises(APIError) as error:
+        service_client.table(VISTA).insert({
+            "drogueria_id": sesiones["a"], "doc_name": "colada.xlsx", "doc_type": "comparativa",
+        }).execute()
+    assert error.value.code == "42501", error.value
+    assert not service_client.table("processing_sessions").select("id").eq("doc_name", "colada.xlsx").eq(
+        "drogueria_id", sesiones["a"]).execute().data
 
 
 def test_service_role_no_escribe_a_traves_de_la_vista(service_client, sesiones):

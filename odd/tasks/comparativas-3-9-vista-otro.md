@@ -61,3 +61,9 @@ and notification are 3.9b (presupuestacion).
   without the otro axes; equal clave_ejes for different huellas; authenticated admin gets 42501; service_role
   update/delete through the view get 42501 and the row stays. 12 passed with the structural test; no seeded rows
   left. tasks.md 3.9 checked and design.md 3.9 describes the view. 3.9 closed; next is 3.9b (PA-9 first).
+- L7. PA-9 decided by the user: "Vista de administración (Rec.)" (bd25b33). Native review over
+  519d0899..bd25b33 (escalated item 2, lenses risk + reliability): approved, lineage review-c3015efc5c2c299c;
+  advisory R3-001 (clave_ejes null stripping not proved against the database). gentle-ai-verify: S1-S5 pass,
+  12 passed; advisories A1 (a trace with only clase_documento otro gives clave_ejes {} and would group unrelated
+  sessions: a 3.9b grouping-rule concern), A2 (no INSERT / anon test). Pinning tests added for R3-001 and A2
+  (behavior already in place, so no RED): 15 passed.
