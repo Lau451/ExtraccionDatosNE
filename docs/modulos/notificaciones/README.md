@@ -57,8 +57,9 @@ efecto observable fuera de la base de datos. Ver [`estados.md`](./estados.md) y
 | Archivo | Qué hace |
 |---|---|
 | `notificaciones/__init__.py` | Vacío. |
-| `notificaciones/models.py` | 4 `Literal` (`TipoNotificacion` 13 valores, `Prioridad` 4, `OrigenNotificacion` 6, `Canal` 6) + `CANALES_DEFAULT` + 4 modelos Pydantic. |
-| `notificaciones/repository.py` | Acceso a datos puro sobre `notificaciones`, `notificacion_entregas` y `notificacion_preferencias`. |
+| `notificaciones/models.py` | 4 `Literal` (`TipoNotificacion` 15 valores, `Prioridad` 4, `OrigenNotificacion` 6, `Canal` 6) + `CANALES_DEFAULT` + 4 modelos Pydantic. `TipoNotificacion` y el CHECK `ck_notif_tipo` llevan los mismos valores (`pcp_cerrada` en 0013, `formato_sin_clasificar` en 0057). |
+| `notificaciones/repository.py` | Acceso a datos puro sobre `notificaciones`, `notificacion_entregas` y `notificacion_preferencias`; y, para el aviso de formatos sin clasificar, la vista `v_formatos_sin_clasificar` (0055/0056), `formatos_sin_clasificar_avisos` y la función `registrar_aviso_formato` (0057). |
+| `notificaciones/formatos_sin_clasificar.py` | Detector del aviso `formato_sin_clasificar` (comparativas 3.9b): al validar una extracción agrupa las sesiones con algún eje en `otro` de los últimos 90 días (misma huella o misma `clave_ejes`), registra cada patrón de 3 sesiones como un aviso abierto con contador y avisa una vez a los admins activos de la droguería. Nunca bloquea la validación. |
 | `notificaciones/service.py` | `crear_notificacion` (uso interno, con resolución de canales), lectura/marcado de notificaciones, CRUD de preferencias, wrappers `_para_endpoint`. |
 | `notificaciones/router.py` | 5 endpoints HTTP, todos scopeados al usuario autenticado. |
 
@@ -72,6 +73,10 @@ no al revés.
 
 ## Quién lo consume
 
+- **`extraccion/service.py`** (`validar_extraccion`, comparativas 3.9b) llama a
+  `formatos_sin_clasificar.detectar_formatos_sin_clasificar` después de validar, envuelto en
+  try/except: un fallo se loguea y la validación no cambia. La validación de órdenes de compra
+  sale antes por su propio camino y no lo dispara.
 - **`automatizaciones/service.py:16`** importa `notificaciones.service.crear_notificacion`
   y lo usa en `_ejecutar_accion` cuando `regla["tipo_accion"] == "enviar_notificacion"`
   (`automatizaciones/service.py:112-129`). Es el **único** consumidor Python confirmado

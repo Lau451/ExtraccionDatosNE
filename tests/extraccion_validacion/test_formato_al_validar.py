@@ -175,6 +175,9 @@ class _Entorno:
         monkeypatch.setattr(service, "_materializar_licitacion", lambda *a, **k: 2)
         monkeypatch.setattr(repo, "actualizar_extraction_result", self._actualizar)
         monkeypatch.setattr(repo, "insertar_extraccion_correccion", self._insertar_correccion)
+        # The unclassified-format detector (comparativas 3.9b) also runs on validation; its queries are not
+        # part of what this file pins (tests/extraccion/test_formatos_sin_clasificar_al_validar.py covers it).
+        monkeypatch.setattr(service, "detectar_formatos_sin_clasificar", lambda *a, **k: [])
 
     def _actualizar(self, _client, *, extraction_id, campos):
         self.actualizaciones.append({"extraction_id": extraction_id, **campos})

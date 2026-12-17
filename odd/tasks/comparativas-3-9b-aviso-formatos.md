@@ -76,3 +76,18 @@ per pattern with a counter and notifies the droguería's admins. The superadmin 
   dropping anything; R4-002 creado is one-shot -> column notificado_at and the function returns notificado, so
   the detector (T3) claims the notification (conditional UPDATE where notificado_at IS NULL), sends it and
   clears the claim on failure. R3-003 (no behavioral test of the function) is T2.
+- L6. T2 test written ahead (tests/notificaciones/test_registrar_aviso_formato_integration.py, 9 tests: create,
+  absorb by huella/clave/session, bridge merge, NULLs, closed notice, notificado, other droguería, 4 concurrent
+  calls -> one notice, admin RLS read / comercial nothing / no execute, insert or update): RED against test (no
+  table/function yet); waits for the user to apply 0057.
+- L7. T3 (test-first: RED import error and 2 hook failures; GREEN): notificaciones/formatos_sin_clasificar.py
+  (agrupar_patrones union-find over huella and canonical clave_ejes, clave_canonica, detectar_formatos_sin_clasificar:
+  paginated view read of the last 90 days, minus sessions of closed notices, registrar_aviso_formato per pattern,
+  claim -> notify each active admin -> release on failure; no admins leaves it pending); repository functions;
+  hook in validar_extraccion after the comparativa notice, try/except, same service client. The OC validation
+  returns early (_validar_y_materializar_orden_compra) and does not trigger it: formats come from comparativas.
+  test_formato_al_validar.py's fake client records every query, so its fixture stubs the detector. Unit suites
+  (extraccion, notificaciones, arquitectura, extraccion_validacion, extraccion_agente): 1693 passed; 4 failures in
+  test_comparativas_agente_fachada.py exist without these changes too (expected trace lacks the embedding keys of
+  3.7 T3b), out of scope. End-to-end test tests/notificaciones/test_formatos_sin_clasificar_integration.py (5
+  tests) waits for 0057 on test. docs/modulos/notificaciones/README.md updated.

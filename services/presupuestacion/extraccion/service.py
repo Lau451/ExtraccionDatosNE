@@ -41,6 +41,7 @@ from services.presupuestacion.extraccion.models import (
 from services.presupuestacion.matching.service import registrar_matching, resolver_matching
 from services.presupuestacion.procesos_comerciales.models import ProcesoComercialCreate
 from services.presupuestacion.procesos_comerciales.service import crear_proceso_comercial
+from services.presupuestacion.notificaciones.formatos_sin_clasificar import detectar_formatos_sin_clasificar
 from services.presupuestacion.notificaciones.service import crear_notificacion
 
 logger = logging.getLogger(__name__)
@@ -1769,6 +1770,15 @@ def validar_extraccion(
                 extraction_id,
                 comparativa_id,
             )
+
+    # Fire-and-forget too (comparativas 3.9b, design 3.9): the unclassified-format notice never blocks a
+    # validation. `client` is the service client (validar_extraccion_para_endpoint), which the view needs.
+    try:
+        detectar_formatos_sin_clasificar(client, drogueria_id=extraction["drogueria_id"])
+    except Exception:  # noqa: BLE001 — deliberado, ver comentario de arriba
+        logger.exception(
+            "No se pudo detectar formatos sin clasificar (drogueria_id=%s)", extraction["drogueria_id"]
+        )
 
     return ResultadoValidarExtraccion(
         extraction_id=extraction_id,
