@@ -1807,8 +1807,14 @@
       ~US$0,57: la huella no cambió entre pasadas y sus aciertos son correctos (2 "errores" son F5/F10); la
       similitud de `describir_perfil` no separa plantillas (distintas familias hasta 0,990, misma familia desde
       0,959; con 0,85 erra 27 de 29). Decisión del usuario: apagar la similitud y rehacer el texto (3.7b).
-- [ ] 3.9 Vista en `extraccion_ia` sobre `processing_sessions.traza` con los patrones que caen en `otro`
+- [x] 3.9 Vista en `extraccion_ia` sobre `processing_sessions.traza` con los patrones que caen en `otro`
       (misma huella, o mismos valores en los ejes que sí encajaron), por droguería (design 3.9).
+      Hecho 2026-12-16 (odd/tasks/comparativas-3-9-vista-otro.md): 475aa7d (migración 0055
+      `public.v_formatos_sin_clasificar`, aplicada en test). Vista cruda, una fila por sesión con
+      `clase_documento` o `marca_en` en `otro` (un eje NULL no cuenta); trae `huella`, los ejes, `ejes_en_otro`
+      y `clave_ejes` (los cuatro ejes sin los que valen `otro` ni los NULL); 3.9b agrupa por una y por otra.
+      Solo `service_role` la lee (sin escritura a través de la vista). Test de integración contra test con
+      sesiones sembradas.
 - [ ] 3.9b Test + aviso `formato_sin_clasificar` en `presupuestacion/notificaciones`: 3 documentos del
       mismo patrón en 90 días, un aviso abierto por patrón con contador, al admin de la droguería y al
       equipo de desarrollo (canal en PA-9, a definir antes). No bloquea la extracción.

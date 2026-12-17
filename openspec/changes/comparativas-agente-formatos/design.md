@@ -287,6 +287,13 @@ acumulan sin que nadie decida si hace falta un valor nuevo en un eje.
 - **Dónde corre**: `extraccion_ia` expone una vista sobre `processing_sessions.traza`; la detección y
   la notificación corren en `presupuestacion`, dueño de las notificaciones. Respeta la regla de
   dependencias de la sección 2.
+- **Vista** (`public.v_formatos_sin_clasificar`, migración 0055): cruda, una fila por sesión con
+  `clase_documento` o `marca_en` en `otro` (un eje NULL no cuenta, así que las trazas anteriores a
+  2.5/3.0 quedan afuera). Columnas: `session_id`, `drogueria_id`, `created_at`, `doc_type`, `doc_name`,
+  `huella`, `layout` (de `traza.perfil`), los tres ejes, `ejes_en_otro` (en orden fijo), `clave_ejes`
+  (los cuatro ejes sin los que valen `otro` ni los NULL) y `formato_documento_id`. La regla (90 días,
+  3 documentos) vive en el detector de 3.9b, que agrupa por `huella` y por `clave_ejes` y une los
+  avisos; se ajusta sin migración. Solo la lee `service_role`, filtrando por droguería.
 - El aviso no bloquea la extracción. La confianza que declara el modelo no dispara avisos: no está
   calibrada (sección 3.8).
 - Al revisar el aviso: si era un tipo existente mal clasificado, se corrige el analizador con un test;

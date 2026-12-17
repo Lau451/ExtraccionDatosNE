@@ -22,8 +22,9 @@ and notification are 3.9b (presupuestacion).
 ## Tasks
 
 - T1 [S1-S5] Migration 0055 view + down + structural test + schema snapshot. Route: worker, test-first. Risk: item
-  2 (grants on a service_role-only view). Commit: own.
+  2 (grants on a service_role-only view). Commit: own. DONE 475aa7d.
 - T2 [S1-S5] User applies 0055 on test; read-only check; integration test with seeded sessions; tasks.md/design.md.
+  DONE (see L5-L6).
 
 ## Log
 
@@ -52,3 +53,11 @@ and notification are 3.9b (presupuestacion).
 - L4. Parent (test-first: RED 2 failed, GREEN 16 passed with 0049/0054): the REVOKE also covers service_role
   before GRANT SELECT, because a simple view is auto-updatable and Supabase's default privileges would let
   service_role write through it.
+- L5. User: "aplicada" (0055 on test). Read-only MCP check: the view exists, reloptions security_invoker=true,
+  relacl {postgres=arwdDxtm, service_role=r}; has_table_privilege: anon and authenticated nothing, service_role
+  SELECT only.
+- L6. T2: tests/extraccion/test_v_formatos_sin_clasificar_integration.py (6 tests, seeded sessions on the test
+  project): otro rows in, fitting / null-axis / null-trace rows out; columns; ejes_en_otro order and clave_ejes
+  without the otro axes; equal clave_ejes for different huellas; authenticated admin gets 42501; service_role
+  update/delete through the view get 42501 and the row stays. 12 passed with the structural test; no seeded rows
+  left. tasks.md 3.9 checked and design.md 3.9 describes the view. 3.9 closed; next is 3.9b (PA-9 first).
