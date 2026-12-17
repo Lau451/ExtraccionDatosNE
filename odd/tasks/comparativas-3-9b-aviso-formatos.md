@@ -91,3 +91,21 @@ per pattern with a counter and notifies the droguería's admins. The superadmin 
   test_comparativas_agente_fachada.py exist without these changes too (expected trace lacks the embedding keys of
   3.7 T3b), out of scope. End-to-end test tests/notificaciones/test_formatos_sin_clasificar_integration.py (5
   tests) waits for 0057 on test. docs/modulos/notificaciones/README.md updated.
+- L8. Native review of fa06587 (escalated item 4; lenses resilience, reliability): approved, lineage
+  review-26e253ccb7b7e8ce, 10 findings (6 warnings, 4 suggestions). User standing instruction (3.9): "arregla los
+  hallazgos". Fixed by a small redesign while 0057 is still unapplied (test-first: RED 8 structural + import
+  error; GREEN):
+  - R3-002 (window gated the counter), R4-003 (every pattern re-registered on every validation), R4-005 (unbounded
+    read of closed notices): new sesiones_sin_aviso(drogueria, desde) returns the view's rows in no notice (any
+    state), GIN index ix_fsca_sesiones; registrar_aviso_formato gains p_minimo: an overlapping open notice absorbs
+    any size, otherwise p_minimo sessions open one, else no row. The detector registers only components of new
+    sessions that reach 3 or share a key with an open notice; nothing new -> no RPC.
+  - R3-001/R4-001 (partial delivery duplicated), R4-002 (claim stuck forever): notificando_desde is a 10-minute
+    lease (LEASE_NOTIFICACION) taken with a conditional UPDATE; each admin is skipped when a notification with
+    metadata->>aviso_id already exists; notificado_at is set after every admin got it; a failure releases the lease
+    and a failed release is logged without hiding the delivery error. Every open notice not notified is retried
+    on each validation (avisos_pendientes_de_notificar).
+  - R4-004: a registration failure is logged per pattern and the others go on. R3-005: pagination until an empty
+    page (500 per page). R3-003: tests/notificaciones/test_formatos_sin_clasificar_detector.py (13 tests, mocked
+    repo) pins the orchestration. R3-004: the end-to-end fixture uses a per-test huella and layout.
+  Unit suites: 1708 passed; the same 4 pre-existing failures of test_comparativas_agente_fachada.py.

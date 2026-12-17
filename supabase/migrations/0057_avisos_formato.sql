@@ -6,8 +6,9 @@
 -- v_formatos_sin_clasificar (0055/0056) by huella and by clave_ejes and registers each pattern of 3 sessions in 90
 -- days through registrar_aviso_formato. claves_ejes holds clave_ejes as canonical JSON text (sorted keys).
 -- contador = distinct sessions ever absorbed; estado 'cerrado' and cerrado_at/cerrado_por are set by the
--- superadmin screen (task 3.9c). notificado_at is set by the detector when it claims the admins' notification and
--- cleared if delivery fails, so a notice never delivered is retried on the next detection (review R4-002).
+-- superadmin screen (task 3.9c). notificado_at is set once every active admin of the droguería has the notice's
+-- notification; notificando_desde is a 10-minute lease the detector takes while it delivers, so two detections do not
+-- send twice and a lease left by a dead request expires (reviews R4-002 of T1 and R3-001/R4-001/R4-002 of T3).
 -- estado 'fusionado' + fusionado_en: a pattern that bridges two open notices folds the newer into the oldest
 -- (review R3-001), so one connected pattern keeps one open notice.
 -- RLS: admin and superadmin of the same droguería read (0051 pattern); no write policy (deny by default), only the
@@ -16,8 +17,13 @@
 -- registrar_aviso_formato takes a transaction advisory lock per droguería, so two validations of one droguería
 -- cannot open two notices for one pattern. NULL entries of the parameters are dropped (review R3-002). The oldest
 -- open notice of the droguería sharing a huella, a clave_ejes or a session absorbs the pattern and every other open
--- notice it overlaps (union of keys and sessions; the others become 'fusionado'), else a notice is inserted. It
--- returns the notice, whether it was created, its counter and whether its admins were already notified.
+-- notice it overlaps (union of keys and sessions; the others become 'fusionado'), whatever its size; with no such
+-- notice, a pattern of at least p_minimo sessions opens one and a smaller one returns no row (review R3-002 of T3:
+-- the 90 days only gate opening). It returns the notice, whether it was created, its counter and whether its
+-- admins were already notified.
+-- sesiones_sin_aviso returns the view's rows of one droguería since p_desde whose session is in no notice of the
+-- droguería (any state), so a validation reads only new sessions and never the history of closed notices (reviews
+-- R4-003/R4-005 of T3); ix_fsca_sesiones (GIN) serves the containment.
 -- SECURITY INVOKER with search_path '' (0054); EXECUTE only for service_role.
 -- ck_notif_tipo gains 'formato_sin_clasificar' (DROP + ADD as 0013; additive, no existing row changes); the
 -- TipoNotificacion Literal in services/presupuestacion/notificaciones/models.py carries the same values.
@@ -38,6 +44,7 @@ CREATE TABLE IF NOT EXISTS public.formatos_sin_clasificar_avisos (
   cerrado_at TIMESTAMPTZ NULL,
   cerrado_por UUID NULL, -- usuario superadmin (task 3.9c); no foreign key, as aprobada_por in 0051
   notificado_at TIMESTAMPTZ NULL,
+  notificando_desde TIMESTAMPTZ NULL,
   fusionado_en UUID NULL REFERENCES public.formatos_sin_clasificar_avisos (id),
   CONSTRAINT ck_fsca_estado CHECK (estado IN ('abierto', 'cerrado', 'fusionado')),
   CONSTRAINT ck_fsca_contador CHECK (contador = cardinality(sesiones) AND contador > 0),
@@ -48,6 +55,7 @@ CREATE TABLE IF NOT EXISTS public.formatos_sin_clasificar_avisos (
 
 CREATE INDEX IF NOT EXISTS ix_fsca_drogueria_abiertos
   ON public.formatos_sin_clasificar_avisos (drogueria_id, created_at) WHERE estado = 'abierto';
+CREATE INDEX IF NOT EXISTS ix_fsca_sesiones ON public.formatos_sin_clasificar_avisos USING gin (sesiones);
 
 COMMENT ON TABLE public.formatos_sin_clasificar_avisos IS 'Avisos de formatos sin clasificar (tarea 3.9b): un aviso abierto por patrón de documentos con algún eje en otro (misma huella o misma clave_ejes), con su contador de sesiones. Lo escribe el detector de presupuestación con service_role (registrar_aviso_formato); lo cierra la pantalla de superadmin (3.9c). Agregada en 0057.';
 
@@ -67,7 +75,8 @@ CREATE OR REPLACE FUNCTION public.registrar_aviso_formato(
     p_claves_ejes       TEXT[],
     p_sesiones          UUID[],
     p_primera_sesion_at TIMESTAMPTZ,
-    p_ultima_sesion_at  TIMESTAMPTZ
+    p_ultima_sesion_at  TIMESTAMPTZ,
+    p_minimo            INTEGER
 )
 RETURNS TABLE (aviso_id UUID, creado BOOLEAN, contador INTEGER, notificado BOOLEAN)
 LANGUAGE plpgsql
@@ -112,6 +121,10 @@ BEGIN
                FOR UPDATE) t;
 
     IF v_ids IS NULL THEN
+        -- No open notice of this pattern: only p_minimo sessions open one (S2: 3 documents in 90 days).
+        IF pg_catalog.cardinality(v_sesiones) < p_minimo THEN
+            RETURN;
+        END IF;
         INSERT INTO public.formatos_sin_clasificar_avisos
                (drogueria_id, huellas, claves_ejes, sesiones, contador, primera_sesion_at, ultima_sesion_at)
         VALUES (p_drogueria_id, v_huellas, v_claves, v_sesiones, pg_catalog.cardinality(v_sesiones),
@@ -157,8 +170,32 @@ BEGIN
 END;
 $$;
 
-REVOKE EXECUTE ON FUNCTION public.registrar_aviso_formato(UUID, TEXT[], TEXT[], UUID[], TIMESTAMPTZ, TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.registrar_aviso_formato(UUID, TEXT[], TEXT[], UUID[], TIMESTAMPTZ, TIMESTAMPTZ) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.registrar_aviso_formato(UUID, TEXT[], TEXT[], UUID[], TIMESTAMPTZ, TIMESTAMPTZ, INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.registrar_aviso_formato(UUID, TEXT[], TEXT[], UUID[], TIMESTAMPTZ, TIMESTAMPTZ, INTEGER) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.sesiones_sin_aviso(
+    p_drogueria_id UUID,
+    p_desde        TIMESTAMPTZ
+)
+RETURNS TABLE (session_id UUID, created_at TIMESTAMPTZ, huella TEXT, clave_ejes JSONB)
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = ''
+AS $
+    SELECT v.session_id, v.created_at, v.huella, v.clave_ejes
+      FROM public.v_formatos_sin_clasificar v
+     WHERE v.drogueria_id = p_drogueria_id AND v.created_at >= p_desde
+       AND NOT EXISTS (
+           SELECT 1
+             FROM public.formatos_sin_clasificar_avisos a
+            WHERE a.drogueria_id = p_drogueria_id AND a.sesiones @> ARRAY[v.session_id]
+       )
+     ORDER BY v.created_at, v.session_id;
+$;
+
+REVOKE EXECUTE ON FUNCTION public.sesiones_sin_aviso(UUID, TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.sesiones_sin_aviso(UUID, TIMESTAMPTZ) TO service_role;
 
 ALTER TABLE public.notificaciones DROP CONSTRAINT IF EXISTS ck_notif_tipo;
 ALTER TABLE public.notificaciones ADD CONSTRAINT ck_notif_tipo CHECK (tipo IN (

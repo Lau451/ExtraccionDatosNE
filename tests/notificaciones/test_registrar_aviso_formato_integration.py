@@ -28,15 +28,21 @@ def _sesiones(n: int) -> list[str]:
     return sorted(str(uuid.uuid4()) for _ in range(n))
 
 
-def _registrar(client, drogueria_id, *, huellas=(), claves=(), sesiones=(), primera=FEBRERO, ultima=FEBRERO):
-    [fila] = client.rpc("registrar_aviso_formato", {
+def _filas_registro(client, drogueria_id, *, huellas=(), claves=(), sesiones=(), primera=FEBRERO, ultima=FEBRERO,
+                    minimo=3) -> list[dict]:
+    return client.rpc("registrar_aviso_formato", {
         "p_drogueria_id": drogueria_id,
         "p_huellas": list(huellas),
         "p_claves_ejes": list(claves),
         "p_sesiones": list(sesiones),
         "p_primera_sesion_at": primera,
         "p_ultima_sesion_at": ultima,
+        "p_minimo": minimo,
     }).execute().data
+
+
+def _registrar(client, drogueria_id, **kwargs) -> dict:
+    [fila] = _filas_registro(client, drogueria_id, **kwargs)
     return fila
 
 
@@ -103,6 +109,19 @@ def test_el_mismo_patron_suma_al_aviso_abierto(service_client, droguerias):
     assert aviso["primera_sesion_at"].startswith("2026-01-10")
     assert aviso["ultima_sesion_at"].startswith("2026-03-10")
     assert service_client.table(TABLA).select("id").eq("drogueria_id", a).execute().data == [{"id": creado["aviso_id"]}]
+
+
+def test_debajo_del_minimo_solo_se_suma_a_un_aviso_abierto(service_client, droguerias):
+    # S2 and review R3-002 of T3: 2 sessions open nothing; 1 session sharing the huella of an open notice joins it.
+    a = droguerias["a"]
+
+    assert _filas_registro(service_client, a, huellas=["h1"], sesiones=_sesiones(2)) == []
+    assert service_client.table(TABLA).select("id").eq("drogueria_id", a).execute().data == []
+
+    abierto = _registrar(service_client, a, huellas=["h1"], sesiones=_sesiones(3))
+    sumado = _registrar(service_client, a, huellas=["h1"], sesiones=_sesiones(1))
+
+    assert (sumado["aviso_id"], sumado["creado"], sumado["contador"]) == (abierto["aviso_id"], False, 4)
 
 
 def test_un_patron_que_une_dos_avisos_los_fusiona_en_el_mas_viejo(service_client, droguerias):

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from supabase import Client
@@ -84,41 +84,38 @@ def listar_preferencias(client: Client, *, usuario_id: str) -> list[dict[str, An
 
 # ---------- formatos sin clasificar (comparativas 3.9b, migrations 0055-0057) ----------
 
-_PAGINA_SIN_CLASIFICAR = 1000  # PostgREST's default max rows; read page by page so nothing is cut off
+_PAGINA_SIN_AVISO = 500
 
 
-def listar_sesiones_sin_clasificar(
-    client: Client, *, drogueria_id: str, desde: datetime
-) -> list[dict[str, Any]]:
-    """Rows of v_formatos_sin_clasificar (service_role only) of one droguería created at or after `desde`."""
+def _iso_utc(momento: datetime) -> str:
+    return momento.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def listar_sesiones_sin_aviso(client: Client, *, drogueria_id: str, desde: datetime) -> list[dict[str, Any]]:
+    """sesiones_sin_aviso (0057): rows of v_formatos_sin_clasificar of one droguería since `desde` whose session is in
+    no notice yet. Read page by page until an empty page, whatever PostgREST's max-rows is (review R3-005)."""
     filas: list[dict[str, Any]] = []
     while True:
         pagina = (
-            client.table("v_formatos_sin_clasificar")
-            .select("session_id,created_at,huella,clave_ejes")
-            .eq("drogueria_id", drogueria_id)
-            .gte("created_at", desde.isoformat())
-            .order("created_at")
-            .order("session_id")
-            .range(len(filas), len(filas) + _PAGINA_SIN_CLASIFICAR - 1)
+            client.rpc("sesiones_sin_aviso", {"p_drogueria_id": drogueria_id, "p_desde": _iso_utc(desde)})
+            .range(len(filas), len(filas) + _PAGINA_SIN_AVISO - 1)
             .execute()
             .data
         )
-        filas.extend(pagina)
-        if len(pagina) < _PAGINA_SIN_CLASIFICAR:
+        if not pagina:
             return filas
+        filas.extend(pagina)
 
 
-def sesiones_en_avisos_cerrados(client: Client, *, drogueria_id: str) -> set[str]:
-    filas = (
+def claves_de_avisos_abiertos(client: Client, *, drogueria_id: str) -> list[dict[str, Any]]:
+    return (
         client.table("formatos_sin_clasificar_avisos")
-        .select("sesiones")
+        .select("huellas,claves_ejes")
         .eq("drogueria_id", drogueria_id)
-        .eq("estado", "cerrado")
+        .eq("estado", "abierto")
         .execute()
         .data
     )
-    return {sesion for fila in filas for sesion in fila["sesiones"]}
 
 
 def registrar_aviso_formato(
@@ -130,36 +127,75 @@ def registrar_aviso_formato(
     sesiones: list[str],
     primera_sesion_at: datetime,
     ultima_sesion_at: datetime,
-) -> dict[str, Any]:
-    """registrar_aviso_formato (0057): {aviso_id, creado, contador, notificado}."""
-    return client.rpc(
+    minimo: int,
+) -> dict[str, Any] | None:
+    """registrar_aviso_formato (0057): {aviso_id, creado, contador, notificado}, or None when the pattern is below
+    `minimo` and no open notice shares a key with it."""
+    filas = client.rpc(
         "registrar_aviso_formato",
         {
             "p_drogueria_id": drogueria_id,
             "p_huellas": huellas,
             "p_claves_ejes": claves_ejes,
             "p_sesiones": sesiones,
-            "p_primera_sesion_at": primera_sesion_at.isoformat(),
-            "p_ultima_sesion_at": ultima_sesion_at.isoformat(),
+            "p_primera_sesion_at": _iso_utc(primera_sesion_at),
+            "p_ultima_sesion_at": _iso_utc(ultima_sesion_at),
+            "p_minimo": minimo,
         },
-    ).execute().data[0]
+    ).execute().data
+    return filas[0] if filas else None
 
 
-def reclamar_notificacion_aviso(client: Client, *, aviso_id: str) -> bool:
-    """Sets notificado_at only while it is NULL: of two concurrent detections, only one notifies."""
-    return bool(
+def avisos_pendientes_de_notificar(client: Client, *, drogueria_id: str) -> list[dict[str, Any]]:
+    return (
         client.table("formatos_sin_clasificar_avisos")
-        .update({"notificado_at": datetime.now(timezone.utc).isoformat()})
-        .eq("id", aviso_id)
+        .select("id,contador,huellas")
+        .eq("drogueria_id", drogueria_id)
+        .eq("estado", "abierto")
         .is_("notificado_at", "null")
+        .order("created_at")
         .execute()
         .data
     )
 
 
-def liberar_notificacion_aviso(client: Client, *, aviso_id: str) -> None:
-    """Clears the claim after a failed delivery, so the next detection notifies again (review R4-002 of 0057)."""
-    client.table("formatos_sin_clasificar_avisos").update({"notificado_at": None}).eq("id", aviso_id).execute()
+def tomar_turno_notificacion(client: Client, *, aviso_id: str, ahora: datetime, plazo: timedelta) -> bool:
+    """Takes the notice's delivery lease (notificando_desde) while it is not notified and nobody holds a live lease:
+    of two concurrent detections only one delivers; a lease older than `plazo` (a dead request) is taken over."""
+    return bool(
+        client.table("formatos_sin_clasificar_avisos")
+        .update({"notificando_desde": _iso_utc(ahora)})
+        .eq("id", aviso_id)
+        .is_("notificado_at", "null")
+        .or_(f"notificando_desde.is.null,notificando_desde.lt.{_iso_utc(ahora - plazo)}")
+        .execute()
+        .data
+    )
+
+
+def marcar_aviso_notificado(client: Client, *, aviso_id: str, ahora: datetime) -> None:
+    client.table("formatos_sin_clasificar_avisos").update(
+        {"notificado_at": _iso_utc(ahora), "notificando_desde": None}
+    ).eq("id", aviso_id).execute()
+
+
+def soltar_turno_notificacion(client: Client, *, aviso_id: str) -> None:
+    client.table("formatos_sin_clasificar_avisos").update({"notificando_desde": None}).eq("id", aviso_id).execute()
+
+
+def admin_ya_notificado(client: Client, *, drogueria_id: str, destinatario_id: str, aviso_id: str) -> bool:
+    """Whether this admin already has the notice's notification: a retry after a partial delivery skips them."""
+    return bool(
+        client.table("notificaciones")
+        .select("id")
+        .eq("drogueria_id", drogueria_id)
+        .eq("destinatario_id", destinatario_id)
+        .eq("tipo", "formato_sin_clasificar")
+        .eq("metadata->>aviso_id", aviso_id)
+        .limit(1)
+        .execute()
+        .data
+    )
 
 
 def listar_admins_activos(client: Client, *, drogueria_id: str) -> list[dict[str, Any]]:

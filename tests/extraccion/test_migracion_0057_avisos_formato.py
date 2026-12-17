@@ -17,7 +17,8 @@ DOWN = MIGRACIONES / "0057_avisos_formato.down.sql"
 SNAPSHOT = REPO_ROOT / "docs" / "schema" / "extractor_final.sql"
 
 TABLA = "public.formatos_sin_clasificar_avisos"
-FIRMA = "public.registrar_aviso_formato(UUID, TEXT[], TEXT[], UUID[], TIMESTAMPTZ, TIMESTAMPTZ)"
+FIRMA = "public.registrar_aviso_formato(UUID, TEXT[], TEXT[], UUID[], TIMESTAMPTZ, TIMESTAMPTZ, INTEGER)"
+FIRMA_SIN_AVISO = "public.sesiones_sin_aviso(UUID, TIMESTAMPTZ)"
 TIPOS_PREVIOS = [
     "oc_creada", "evento_vencido", "evento_asignado", "ia_completada", "error_automatizacion",
     "comparativa_disponible", "presupuesto_aprobado", "presupuesto_pendiente", "proceso_por_vencer",
@@ -39,8 +40,8 @@ def _tabla(sql: str) -> str:
     return sql.split(f"CREATE TABLE IF NOT EXISTS {TABLA} (", 1)[1].split(");", 1)[0]
 
 
-def _funcion(sql: str) -> str:
-    return sql.split("CREATE OR REPLACE FUNCTION public.registrar_aviso_formato(", 1)[1].split("$$;", 1)[0]
+def _funcion(sql: str, nombre: str = "registrar_aviso_formato") -> str:
+    return sql.split(f"CREATE OR REPLACE FUNCTION public.{nombre}(", 1)[1].split("$;", 1)[0]
 
 
 def _tipos_del_check(sql: str) -> list[str]:
@@ -62,6 +63,7 @@ def test_the_table_has_drogueria_state_keys_sessions_and_counter():
         "cerrado_at TIMESTAMPTZ NULL",
         "cerrado_por UUID NULL",
         "notificado_at TIMESTAMPTZ NULL",
+        "notificando_desde TIMESTAMPTZ NULL",
         "fusionado_en UUID NULL REFERENCES public.formatos_sin_clasificar_avisos (id)",
     ):
         assert columna in tabla, columna
@@ -123,9 +125,35 @@ def test_the_function_reports_whether_the_notice_still_needs_notifying():
     funcion = _funcion(_leer(MIGRACION))
     assert funcion.lstrip().startswith(
         "p_drogueria_id UUID, p_huellas TEXT[], p_claves_ejes TEXT[], p_sesiones UUID[], "
-        "p_primera_sesion_at TIMESTAMPTZ, p_ultima_sesion_at TIMESTAMPTZ ) "
+        "p_primera_sesion_at TIMESTAMPTZ, p_ultima_sesion_at TIMESTAMPTZ, p_minimo INTEGER ) "
         "RETURNS TABLE (aviso_id UUID, creado BOOLEAN, contador INTEGER, notificado BOOLEAN)"
     )
+
+
+def test_a_pattern_below_the_minimum_only_joins_an_open_notice():
+    # Review R3-002 of the detector: a new session of an open notice's pattern is absorbed even when the window
+    # holds fewer than p_minimo of its sessions; a new notice still needs p_minimo sessions. Decided under the lock.
+    funcion = _funcion(_leer(MIGRACION))
+    condicion = funcion.split("IF v_ids IS NULL THEN", 1)[1]
+    assert condicion.lstrip().startswith(
+        "IF pg_catalog.cardinality(v_sesiones) < p_minimo THEN RETURN; END IF; INSERT INTO"
+    )
+
+
+def test_sesiones_sin_aviso_reads_only_sessions_outside_every_notice():
+    # Review R4-003 / R4-005 of the detector: the database filters the sessions already in a notice of the
+    # droguería (any state), so a validation transfers only new sessions; a GIN index serves the containment.
+    sql = _leer(MIGRACION)
+    funcion = _funcion(sql, "sesiones_sin_aviso")
+    assert "RETURNS TABLE (session_id UUID, created_at TIMESTAMPTZ, huella TEXT, clave_ejes JSONB)" in funcion
+    assert "LANGUAGE sql STABLE SECURITY INVOKER SET search_path = ''" in funcion
+    assert "FROM public.v_formatos_sin_clasificar v" in funcion
+    assert "v.drogueria_id = p_drogueria_id AND v.created_at >= p_desde" in funcion
+    assert ("NOT EXISTS ( SELECT 1 FROM public.formatos_sin_clasificar_avisos a "
+            "WHERE a.drogueria_id = p_drogueria_id AND a.sesiones @> ARRAY[v.session_id] )") in funcion
+    assert "ORDER BY v.created_at, v.session_id" in funcion
+    assert ("CREATE INDEX IF NOT EXISTS ix_fsca_sesiones ON public.formatos_sin_clasificar_avisos "
+            "USING gin (sesiones);") in sql
 
 
 def test_execute_only_for_service_role():
@@ -133,6 +161,8 @@ def test_execute_only_for_service_role():
     assert re.findall(r"\b(?:GRANT|REVOKE) EXECUTE[^;]*;", sql) == [
         f"REVOKE EXECUTE ON FUNCTION {FIRMA} FROM PUBLIC, anon, authenticated;",
         f"GRANT EXECUTE ON FUNCTION {FIRMA} TO service_role;",
+        f"REVOKE EXECUTE ON FUNCTION {FIRMA_SIN_AVISO} FROM PUBLIC, anon, authenticated;",
+        f"GRANT EXECUTE ON FUNCTION {FIRMA_SIN_AVISO} TO service_role;",
     ]
 
 
@@ -150,12 +180,14 @@ def test_rerunnable():
     assert "CREATE INDEX IF NOT EXISTS" in sql
     assert f"DROP POLICY IF EXISTS fsca_sel ON {TABLA};" in sql
     assert "CREATE OR REPLACE FUNCTION public.registrar_aviso_formato(" in sql
+    assert "CREATE OR REPLACE FUNCTION public.sesiones_sin_aviso(" in sql
     assert sql.endswith("NOTIFY pgrst, 'reload schema';")
 
 
 def test_the_down_drops_both_and_restores_the_previous_check():
     down = _leer(DOWN)
     assert f"DROP FUNCTION IF EXISTS {FIRMA};" in down
+    assert f"DROP FUNCTION IF EXISTS {FIRMA_SIN_AVISO};" in down
     assert f"DROP TABLE IF EXISTS {TABLA};" in down
     assert _tipos_del_check(down) == TIPOS_PREVIOS
     assert "DELETE" not in down.upper()
@@ -172,6 +204,7 @@ def test_the_schema_snapshot_shows_the_table_the_function_and_the_type():
     snapshot, sql = _sentencias(SNAPSHOT.read_text(encoding="utf-8")), _leer(MIGRACION)
     assert _tabla(sql) in snapshot
     assert _funcion(sql) in snapshot
+    assert _funcion(sql, "sesiones_sin_aviso") in snapshot
     assert f"GRANT EXECUTE ON FUNCTION {FIRMA} TO service_role;" in snapshot
     notificaciones = snapshot.split("CREATE TABLE notificaciones (", 1)[1].split(");", 1)[0]
     assert re.findall(r"'([a-z_]+)'", notificaciones.split("ck_notif_tipo", 1)[1].split("))", 1)[0]) == (

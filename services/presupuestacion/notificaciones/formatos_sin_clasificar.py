@@ -1,13 +1,14 @@
 """Notice of formats that keep falling in `otro` (comparativas-agente-formatos task 3.9b, design.md 3.9 / DEC-10;
 odd/tasks/comparativas-3-9b-aviso-formatos.md).
 
-When an extraction is validated, presupuestacion reads v_formatos_sin_clasificar (owned by extraccion_ia, through the
-database: design.md section 2) for the droguería, groups its sessions of the last 90 days into patterns (same huella
-or same non-null clave_ejes, transitively) and registers every pattern of 3 sessions with registrar_aviso_formato
-(migration 0057), which keeps one open notice per pattern with its counter. A notice whose admins were not notified
-yet is claimed (notificado_at), each active admin of the droguería gets one `formato_sin_clasificar` notification,
-and a failed delivery releases the claim so the next detection retries. A growing counter does not notify again.
-The development team sees the open notices in the superadmin screen (task 3.9c, PA-9).
+When an extraction is validated, presupuestacion reads, through the database (design.md section 2), the sessions of
+v_formatos_sin_clasificar (owned by extraccion_ia) of the last 90 days that are in no notice yet (sesiones_sin_aviso,
+migration 0057), groups them into patterns (same huella or same non-null clave_ejes, transitively) and registers with
+registrar_aviso_formato every pattern of 3 sessions, or of any size when it shares a key with an open notice (the
+counter keeps growing after the window moved on). Then every open notice not notified yet is delivered to each
+active admin of the droguería once, under a 10-minute lease (notificando_desde), skipping admins who already have it,
+and marked notificado_at; a failed delivery releases the lease so the next validation retries. A growing counter
+does not notify again. The development team sees the open notices in the superadmin screen (task 3.9c, PA-9).
 
 The rule (90 days, 3 sessions) are initial values, to adjust with real data (design 3.9)."""
 
@@ -29,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 VENTANA = timedelta(days=90)
 MINIMO_SESIONES = 3
+LEASE_NOTIFICACION = timedelta(minutes=10)
 TIPO = "formato_sin_clasificar"
 
 
@@ -98,14 +100,19 @@ def agrupar_patrones(filas: Iterable[dict[str, Any]], *, minimo: int = MINIMO_SE
     return sorted(patrones, key=lambda p: (p.primera_sesion_at, p.sesiones))
 
 
-def _notificar_admins(client: Client, *, drogueria_id: str, aviso: dict[str, Any], patron: Patron) -> None:
+def _entregar(client: Client, *, drogueria_id: str, aviso: dict[str, Any], ahora: datetime) -> None:
+    """Delivers one pending notice to every active admin, once each, and marks it notified."""
     admins = repo.listar_admins_activos(client, drogueria_id=drogueria_id)
     if not admins:  # nobody to tell yet: the notice stays pending and is retried on the next detection
         return
-    if not repo.reclamar_notificacion_aviso(client, aviso_id=aviso["aviso_id"]):
-        return  # another detection already claimed it
+    if not repo.tomar_turno_notificacion(client, aviso_id=aviso["id"], ahora=ahora, plazo=LEASE_NOTIFICACION):
+        return  # another detection is delivering it
     try:
         for admin in admins:
+            if repo.admin_ya_notificado(
+                client, drogueria_id=drogueria_id, destinatario_id=admin["id"], aviso_id=aviso["id"]
+            ):
+                continue  # a previous partial delivery reached this admin
             crear_notificacion(
                 client,
                 drogueria_id=drogueria_id,
@@ -118,50 +125,66 @@ def _notificar_admins(client: Client, *, drogueria_id: str, aviso: dict[str, Any
                 ),
                 prioridad="media",
                 origen="sistema",
-                metadata={
-                    "aviso_id": aviso["aviso_id"],
-                    "contador": aviso["contador"],
-                    "huellas": list(patron.huellas),
-                },
+                metadata={"aviso_id": aviso["id"], "contador": aviso["contador"], "huellas": aviso["huellas"]},
             )
+        repo.marcar_aviso_notificado(client, aviso_id=aviso["id"], ahora=ahora)
     except Exception:
-        repo.liberar_notificacion_aviso(client, aviso_id=aviso["aviso_id"])
+        try:
+            repo.soltar_turno_notificacion(client, aviso_id=aviso["id"])
+        except Exception:  # noqa: BLE001 - the delivery error below is the one that matters; the lease expires
+            logger.exception(
+                "No se pudo soltar el turno del aviso de formatos sin clasificar (aviso_id=%s); vence en %s",
+                aviso["id"],
+                LEASE_NOTIFICACION,
+            )
         raise
 
 
 def detectar_formatos_sin_clasificar(
     client: Client, *, drogueria_id: str, ahora: datetime | None = None
 ) -> list[dict[str, Any]]:
-    """Registers every pattern of the droguería's last 90 days and notifies its admins of the notices not yet
-    notified. Returns the registered notices ({aviso_id, creado, contador, notificado}). Sessions of a closed notice
-    do not count again. A failure of one notice's notification is logged and the others go on."""
+    """Registers the patterns of the droguería's new sessions (last 90 days, in no notice yet) and delivers every open
+    notice not notified yet. Returns the notices registered now ({aviso_id, creado, contador, notificado}). A failure
+    registering one pattern or delivering one notice is logged and the others go on."""
     ahora = ahora or datetime.now(timezone.utc)
-    cerradas = repo.sesiones_en_avisos_cerrados(client, drogueria_id=drogueria_id)
-    filas = [
-        fila
-        for fila in repo.listar_sesiones_sin_clasificar(client, drogueria_id=drogueria_id, desde=ahora - VENTANA)
-        if fila["session_id"] not in cerradas
-    ]
-    avisos = []
-    for patron in agrupar_patrones(filas):
-        aviso = repo.registrar_aviso_formato(
-            client,
-            drogueria_id=drogueria_id,
-            huellas=list(patron.huellas),
-            claves_ejes=list(patron.claves_ejes),
-            sesiones=list(patron.sesiones),
-            primera_sesion_at=patron.primera_sesion_at,
-            ultima_sesion_at=patron.ultima_sesion_at,
-        )
-        avisos.append(aviso)
-        if aviso["notificado"]:
-            continue
+    filas = repo.listar_sesiones_sin_aviso(client, drogueria_id=drogueria_id, desde=ahora - VENTANA)
+    registrados: list[dict[str, Any]] = []
+    if filas:
+        abiertos = repo.claves_de_avisos_abiertos(client, drogueria_id=drogueria_id)
+        huellas_abiertas = {h for aviso in abiertos for h in aviso["huellas"]}
+        claves_abiertas = {c for aviso in abiertos for c in aviso["claves_ejes"]}
+        for patron in agrupar_patrones(filas, minimo=1):
+            comparte = huellas_abiertas.intersection(patron.huellas) or claves_abiertas.intersection(patron.claves_ejes)
+            if len(patron.sesiones) < MINIMO_SESIONES and not comparte:
+                continue
+            try:
+                aviso = repo.registrar_aviso_formato(
+                    client,
+                    drogueria_id=drogueria_id,
+                    huellas=list(patron.huellas),
+                    claves_ejes=list(patron.claves_ejes),
+                    sesiones=list(patron.sesiones),
+                    primera_sesion_at=patron.primera_sesion_at,
+                    ultima_sesion_at=patron.ultima_sesion_at,
+                    minimo=MINIMO_SESIONES,
+                )
+            except Exception:  # noqa: BLE001 - one pattern must not stop the others (review R4-004)
+                logger.exception(
+                    "No se pudo registrar un patrón de formatos sin clasificar (drogueria_id=%s, huellas=%s)",
+                    drogueria_id,
+                    list(patron.huellas),
+                )
+                continue
+            if aviso is not None:
+                registrados.append(aviso)
+
+    for aviso in repo.avisos_pendientes_de_notificar(client, drogueria_id=drogueria_id):
         try:
-            _notificar_admins(client, drogueria_id=drogueria_id, aviso=aviso, patron=patron)
+            _entregar(client, drogueria_id=drogueria_id, aviso=aviso, ahora=ahora)
         except Exception:  # noqa: BLE001 - one notice's delivery must not stop the others
             logger.exception(
                 "No se pudo notificar el aviso de formatos sin clasificar (drogueria_id=%s, aviso_id=%s)",
                 drogueria_id,
-                aviso["aviso_id"],
+                aviso["id"],
             )
-    return avisos
+    return registrados

@@ -1771,8 +1771,9 @@ def validar_extraccion(
                 comparativa_id,
             )
 
-    # Fire-and-forget too (comparativas 3.9b, design 3.9): the unclassified-format notice never blocks a
-    # validation. `client` is the service client (validar_extraccion_para_endpoint), which the view needs.
+    # Comparativas 3.9b (design 3.9): the unclassified-format notice never blocks a validation; a failure is only
+    # logged. It runs inline, and its work is bounded to the droguería's sessions in no notice yet plus the open
+    # notices not notified. `client` is the service client (validar_extraccion_para_endpoint), which the view needs.
     try:
         detectar_formatos_sin_clasificar(client, drogueria_id=extraction["drogueria_id"])
     except Exception:  # noqa: BLE001 — deliberado, ver comentario de arriba
