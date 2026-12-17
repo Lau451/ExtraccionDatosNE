@@ -85,3 +85,7 @@ and notification are 3.9b (presupuestacion).
   snapshot, whose view is 0056's. Structural GREEN 21 passed with 0053/0054/0055; integration waits for 0056 on
   test. Check script for T4 written to the OS temp dir (verif-0056/verificar_0055_0056_test.sql): one
   transaction, a RAISE EXCEPTION per step on view presence, clave_ejes form and ACL; ends with 0056 applied.
+- L10. Native review of d5bf19c (escalated item 2, lenses risk + reliability): approved, lineage
+  review-6e080dad46c2d6fb; advisory R3-001: the check script lives only in the temp dir, so the round-trip proof
+  is not reproducible. Fixed: moved to supabase/checks/verificar_0055_0056_test.sql (temp copy removed) with a
+  structural test that it contains the committed migrations verbatim in order and six step checks.

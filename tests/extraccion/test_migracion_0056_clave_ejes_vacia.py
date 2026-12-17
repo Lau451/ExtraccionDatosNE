@@ -89,6 +89,24 @@ def test_changes_no_table_and_no_data():
             assert prohibido not in sql, (path.name, prohibido)
 
 
+CHEQUEO = REPO_ROOT / "supabase" / "checks" / "verificar_0055_0056_test.sql"
+
+
+def test_the_check_script_runs_the_committed_migrations_in_order():
+    # Review advisory R3-001 of 0056: the rerun/down round trip run on the test project is versioned and cannot
+    # drift from the migrations it proves (0055 twice, its down, 0055, 0056 twice, its down, 0056).
+    chequeo = _leer(CHEQUEO)
+    u55, d55 = _leer(MIGRACION_0055), _leer(MIGRACIONES / "0055_v_formatos_sin_clasificar.down.sql")
+    u56, d56 = _leer(MIGRACION), _leer(DOWN)
+    posiciones, desde = [], 0
+    for paso in (u55, d55, u55, u56, u56, d56, u56):
+        desde = chequeo.index(paso, desde) + len(paso)
+        posiciones.append(desde)
+    assert posiciones == sorted(posiciones)
+    assert chequeo.count("RAISE EXCEPTION") == 6
+    assert "grnamollopxdlstcpxhc" in CHEQUEO.read_text(encoding="utf-8")
+
+
 def test_the_schema_snapshot_shows_the_0056_view():
     snapshot, sql = _sentencias(SNAPSHOT.read_text(encoding="utf-8")), _leer(MIGRACION)
     assert _vista(sql) in snapshot
