@@ -32,8 +32,9 @@ and notification are 3.9b (presupuestacion).
   DONE (see L5-L6).
 - T3 [S6] Migration 0056 (clave_ejes NULL instead of {}) + down restoring 0055 + structural test + snapshot +
   integration test. Route: inline, test-first. Risk: item 2 (re-creates the service_role-only view). Commit: own.
+  DONE d5bf19c, 17f36c6.
 - T4 [S6-S7] User runs the one-pass check script on test (0055 twice, its down, 0055, 0056 twice, its down, 0056);
-  read-only check; integration test green.
+  read-only check; integration test green. DONE (L11).
 
 ## Log
 
@@ -89,3 +90,7 @@ and notification are 3.9b (presupuestacion).
   review-6e080dad46c2d6fb; advisory R3-001: the check script lives only in the temp dir, so the round-trip proof
   is not reproducible. Fixed: moved to supabase/checks/verificar_0055_0056_test.sql (temp copy removed) with a
   structural test that it contains the committed migrations verbatim in order and six step checks.
+- L11. User: "aplicada" (check script run on test; it is one transaction, so finishing means every step check
+  passed). Read-only MCP: the view has the 0056 clave_ejes and comment, security_invoker=true, relacl
+  {postgres=arwdDxtm, service_role=r}; anon/authenticated no SELECT, service_role SELECT only. Integration +
+  structural: 23 passed; no seeded rows left. T3 and T4 DONE. Production: 0055 and 0056 pending (user).

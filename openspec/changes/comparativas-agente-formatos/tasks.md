@@ -1814,7 +1814,9 @@
       `clase_documento` o `marca_en` en `otro` (un eje NULL no cuenta); trae `huella`, los ejes, `ejes_en_otro`
       y `clave_ejes` (los cuatro ejes sin los que valen `otro` ni los NULL); 3.9b agrupa por una y por otra.
       Solo `service_role` la lee (sin escritura a través de la vista). Test de integración contra test con
-      sesiones sembradas.
+      sesiones sembradas. Migración 0056 (d5bf19c): `clave_ejes` NULL en vez de `{}` cuando no queda ningún
+      eje (hallazgo del verificador). Reaplicar y downs de 0055/0056 probados en test con
+      `supabase/checks/verificar_0055_0056_test.sql`.
 - [ ] 3.9b Test + aviso `formato_sin_clasificar` en `presupuestacion/notificaciones`: 3 documentos del
       mismo patrón en 90 días, un aviso abierto por patrón con contador, al admin de la droguería y al
       equipo de desarrollo (canal en PA-9: vista de administración, decidido 2026-12-16). No bloquea la extracción.
