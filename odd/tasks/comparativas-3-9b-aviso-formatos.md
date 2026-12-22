@@ -122,3 +122,5 @@ per pattern with a counter and notifies the droguería's admins. The superadmin 
   keyset pagination on (created_at, session_id) in listar_sesiones_sin_aviso; R4-002 fixed: reading the new
   sessions is wrapped on its own, so the delivery of pending notices always runs. Test-first (RED 3, GREEN 27).
   tasks.md 3.9b checked and 3.9c added; design.md 3.9 describes the notice table, detector and delivery.
+- L12. User 2026-12-22: "bien pushea, las migraciones ya estan en produccion" (0055, 0056 and 0057 applied in
+  production by the user).
