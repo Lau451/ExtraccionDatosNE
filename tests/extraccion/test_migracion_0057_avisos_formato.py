@@ -41,7 +41,7 @@ def _tabla(sql: str) -> str:
 
 
 def _funcion(sql: str, nombre: str = "registrar_aviso_formato") -> str:
-    return sql.split(f"CREATE OR REPLACE FUNCTION public.{nombre}(", 1)[1].split("$;", 1)[0]
+    return sql.split(f"CREATE OR REPLACE FUNCTION public.{nombre}(", 1)[1].split("$$;", 1)[0]
 
 
 def _tipos_del_check(sql: str) -> list[str]:
@@ -172,6 +172,13 @@ def test_the_notification_type_is_added_in_the_check_and_in_the_literal():
     assert "ALTER TABLE public.notificaciones DROP CONSTRAINT IF EXISTS ck_notif_tipo;" in sql
     assert _tipos_del_check(sql) == TIPOS_PREVIOS + [TIPO]
     assert list(typing.get_args(TipoNotificacion)) == TIPOS_PREVIOS + [TIPO]
+
+
+def test_every_function_body_is_dollar_quoted_with_two_dollars():
+    # Review R3-001/R4-001 of 6623b7c: a lone `$` is a syntax error (42601 applying 0057 on test).
+    for texto in (_leer(MIGRACION), _sentencias(SNAPSHOT.read_text(encoding="utf-8"))):
+        assert not re.search(r"AS \$(?!\$)|(?<!\$)\$;", texto)
+    assert _leer(MIGRACION).count("AS $$") == _leer(MIGRACION).count("$$;") == 2
 
 
 def test_rerunnable():

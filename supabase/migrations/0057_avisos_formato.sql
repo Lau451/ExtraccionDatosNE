@@ -182,7 +182,7 @@ LANGUAGE sql
 STABLE
 SECURITY INVOKER
 SET search_path = ''
-AS $
+AS $$
     SELECT v.session_id, v.created_at, v.huella, v.clave_ejes
       FROM public.v_formatos_sin_clasificar v
      WHERE v.drogueria_id = p_drogueria_id AND v.created_at >= p_desde
@@ -192,7 +192,7 @@ AS $
             WHERE a.drogueria_id = p_drogueria_id AND a.sesiones @> ARRAY[v.session_id]
        )
      ORDER BY v.created_at, v.session_id;
-$;
+$$;
 
 REVOKE EXECUTE ON FUNCTION public.sesiones_sin_aviso(UUID, TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.sesiones_sin_aviso(UUID, TIMESTAMPTZ) TO service_role;
