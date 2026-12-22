@@ -263,21 +263,20 @@ def test_un_admin_que_recibio_un_aviso_fusionado_no_recibe_otro(service_client, 
 
 
 def test_el_turno_usa_el_reloj_de_la_base(service_client, entorno):
-    # Verifier advisory 3 (0058): a lease written 2 minutes ahead of the database clock is live, whatever the app's
-    # clock says; one 11 minutes behind the database clock is taken over.
-    for _ in range(3):
-        entorno["sesion"]()
+    # Verifier advisory 3 (0058): the lease is set by the database, so a second call right away finds it live; one
+    # an hour old (a margin far above any clock skew of the test runner) is taken over.
     from services.presupuestacion.notificaciones import repository
 
+    ahora = datetime.now(UTC).isoformat()
     aviso_id = service_client.rpc("registrar_aviso_formato", {
         "p_drogueria_id": entorno["a"], "p_huellas": [entorno["huella"]], "p_claves_ejes": [],
-        "p_sesiones": [str(uuid.uuid4()) for _ in range(3)], "p_primera_sesion_at": datetime.now(UTC).isoformat(),
-        "p_ultima_sesion_at": datetime.now(UTC).isoformat(), "p_minimo": 3,
+        "p_sesiones": [str(uuid.uuid4()) for _ in range(3)], "p_primera_sesion_at": ahora,
+        "p_ultima_sesion_at": ahora, "p_minimo": 3,
     }).execute().data[0]["aviso_id"]
     plazo = modulo.LEASE_NOTIFICACION
 
     assert repository.tomar_turno_notificacion(service_client, aviso_id=aviso_id, plazo=plazo) is True
     assert repository.tomar_turno_notificacion(service_client, aviso_id=aviso_id, plazo=plazo) is False
-    vencido = (datetime.now(UTC) - timedelta(minutes=11)).isoformat()
+    vencido = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
     service_client.table(AVISOS).update({"notificando_desde": vencido}).eq("id", aviso_id).execute()
     assert repository.tomar_turno_notificacion(service_client, aviso_id=aviso_id, plazo=plazo) is True

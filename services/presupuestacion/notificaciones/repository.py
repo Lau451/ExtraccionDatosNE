@@ -1,6 +1,8 @@
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from postgrest.exceptions import APIError
 from supabase import Client
 
 
@@ -85,6 +87,8 @@ def listar_preferencias(client: Client, *, usuario_id: str) -> list[dict[str, An
 # ---------- formatos sin clasificar (comparativas 3.9b, migrations 0055-0057) ----------
 
 _PAGINA_SIN_AVISO = 500
+_FUNCION_INEXISTENTE = "PGRST202"  # PostgREST: the RPC is not in the schema cache
+logger = logging.getLogger(__name__)
 
 
 def _iso_utc(momento: datetime) -> str:
@@ -164,10 +168,27 @@ def avisos_pendientes_de_notificar(client: Client, *, drogueria_id: str) -> list
 def tomar_turno_notificacion(client: Client, *, aviso_id: str, plazo: timedelta) -> bool:
     """tomar_turno_aviso_formato (0058): takes the notice's delivery lease (notificando_desde) while it is not notified
     and nobody holds a live lease, with the database clock (verifier advisory 3): of two concurrent detections only one
-    delivers; a lease older than `plazo` (a dead request) is taken over."""
-    return client.rpc(
-        "tomar_turno_aviso_formato", {"p_aviso_id": aviso_id, "p_plazo_segundos": int(plazo.total_seconds())}
-    ).execute().data is True
+    delivers; a lease older than `plazo` (a dead request) is taken over. Without 0058 (code deployed first, or 0058
+    reverted) it falls back to the 0057 conditional UPDATE with the app clock and warns (review R4-001 of 09aafaa)."""
+    try:
+        return client.rpc(
+            "tomar_turno_aviso_formato", {"p_aviso_id": aviso_id, "p_plazo_segundos": int(plazo.total_seconds())}
+        ).execute().data is True
+    except APIError as error:
+        if error.code != _FUNCION_INEXISTENTE:
+            raise
+    logger.warning("tomar_turno_aviso_formato no existe (falta aplicar la migración 0058): turno con el reloj de la app")
+    ahora = datetime.now(timezone.utc)
+    return bool(
+        client.table("formatos_sin_clasificar_avisos")
+        .update({"notificando_desde": _iso_utc(ahora)})
+        .eq("id", aviso_id)
+        .is_("notificado_at", "null")
+        .eq("estado", "abierto")
+        .or_(f"notificando_desde.is.null,notificando_desde.lt.{_iso_utc(ahora - plazo)}")
+        .execute()
+        .data
+    )
 
 
 def marcar_aviso_notificado(client: Client, *, aviso_id: str, ahora: datetime) -> None:

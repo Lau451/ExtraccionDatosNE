@@ -143,3 +143,9 @@ per pattern with a counter and notifies the droguería's admins. The superadmin 
   fusionado_en transitively and admin_ya_notificado checks the notice and all of them, so an admin who got a notice
   later merged into another is not notified again. Integration tests (merge dedup, lease with the database clock)
   wait for 0058 on test.
+- L16. Native review of 09aafaa (escalated item 2; lenses risk, resilience, reliability): approved, lineage
+  review-6a741852a1516e69, 4 advisories, fixed (test-first: RED 2, GREEN 24): R3-001/R4-001 code deployed before 0058
+  (or 0058 reverted) would fail every lease -> tomar_turno_notificacion falls back to the 0057 conditional UPDATE with
+  the app clock on PGRST202 and logs a warning, any other RPC error still raises; R3-002 the 0058 down header now
+  describes that fallback; R3-003 the clock integration test no longer depends on the runner's clock (live lease
+  right after taking it; a one-hour-old one is taken over).
