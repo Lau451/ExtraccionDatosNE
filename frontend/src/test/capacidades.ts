@@ -41,7 +41,7 @@ const MATRIZ_ESPEJO: Record<Capacidad, readonly Rol[]> = {
   'extraccion.listar': ['admin', 'gerencia', 'lider_comercial', 'comercial'],
   'extraccion.validar': ['admin', 'gerencia', 'lider_comercial', 'comercial'],
   'formatos.lecciones.aprobar': ['admin', 'lider_comercial'],
-  'formatos.lecciones.ver': ['admin', 'lider_comercial'],
+  'formatos.lecciones.ver': ['superadmin', 'admin', 'lider_comercial'],
   'formatos_sin_clasificar.gestionar': ['superadmin'],
   'imports.importar': ['admin', 'gerencia', 'compras'],
   'matching.usar': ['superadmin', 'admin', 'gerencia', 'lider_comercial', 'comercial'],

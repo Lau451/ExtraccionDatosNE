@@ -67,7 +67,8 @@ MATRIZ: Mapping[str, frozenset[str]] = MappingProxyType(
         "extraccion.validar": _COMERCIAL,
         # comparativas 4.3 (design DEC-2): who sees and who approves the format lessons the agent proposes.
         "formatos.lecciones.aprobar": frozenset({"admin", "lider_comercial"}),
-        "formatos.lecciones.ver": frozenset({"admin", "lider_comercial"}),
+        # The development team (superadmin) sees them but does not approve them (user 2026-12-22).
+        "formatos.lecciones.ver": frozenset({"superadmin", "admin", "lider_comercial"}),
         # comparativas 3.9c: the development team reviews and closes the unclassified-format notices.
         "formatos_sin_clasificar.gestionar": frozenset({"superadmin"}),
         "imports.importar": frozenset({"admin", "gerencia", "compras"}),
