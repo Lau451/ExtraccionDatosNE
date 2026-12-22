@@ -242,16 +242,20 @@ _CAMPOS_AVISO = (
 
 
 def listar_avisos_abiertos(client: Client) -> list[dict[str, Any]]:
-    """Open notices of every droguería, oldest first (superadmin screen, task 3.9c)."""
-    return (
-        client.table("formatos_sin_clasificar_avisos")
-        .select(_CAMPOS_AVISO)
-        .eq("estado", "abierto")
-        .order("created_at")
-        .order("id")
-        .execute()
-        .data
-    )
+    """Open notices of every droguería, oldest first (superadmin screen, task 3.9c). Read page by page until an empty
+    page, keyed by (created_at, id) like listar_sesiones_sin_aviso, so PostgREST's max-rows cannot silently truncate
+    the list (review R3-003 of review-10985f51079d9b90)."""
+    avisos: list[dict[str, Any]] = []
+    while True:
+        consulta = client.table("formatos_sin_clasificar_avisos").select(_CAMPOS_AVISO).eq("estado", "abierto")
+        if avisos:
+            creado = _iso_utc(datetime.fromisoformat(avisos[-1]["created_at"]))
+            aviso_id = avisos[-1]["id"]
+            consulta = consulta.or_(f"created_at.gt.{creado},and(created_at.eq.{creado},id.gt.{aviso_id})")
+        pagina = consulta.order("created_at").order("id").limit(_PAGINA_SIN_AVISO).execute().data
+        if not pagina:
+            return avisos
+        avisos.extend(pagina)
 
 
 def cerrar_aviso(client: Client, *, aviso_id: str, cerrado_por: str, ahora: datetime) -> dict[str, Any] | None:

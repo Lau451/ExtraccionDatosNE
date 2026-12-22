@@ -254,6 +254,9 @@ _JSON_AGENTE = {
         "marca_en": None,  # comparativas 3.0: the fake trace has no profile axes
         "hojas": None,
         "vision": None,  # presupuestos sueltos T2: the block path, no vision reading
+        "formato_similar": None,  # comparativas 3.7: the fake trace found no similar format
+        "embedding": None,  # comparativas 3.7 T3b: the fake trace embedded no profile
+        "embedding_modelo": None,
     },
 }
 

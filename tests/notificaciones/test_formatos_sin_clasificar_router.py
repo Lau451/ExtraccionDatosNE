@@ -162,9 +162,9 @@ def test_los_demas_roles_reciben_403_al_listar_y_al_cerrar(tabla, rol):
 
 
 class _Consulta:
-    def __init__(self, registro: list, filas: list[dict]):
+    def __init__(self, registro: list, paginas: list[list[dict]]):
         self._registro = registro
-        self._filas = filas
+        self._paginas = paginas
 
     def __getattr__(self, nombre):
         def _paso(*args, **kwargs):
@@ -174,23 +174,27 @@ class _Consulta:
         return _paso
 
     def execute(self):
-        return type("Respuesta", (), {"data": self._filas})()
+        return type("Respuesta", (), {"data": self._paginas.pop(0)})()
 
 
 class _ClienteGrabador:
+    """Each execute() answers the next page of the queue: the given rows, then an empty page (S2: listar_avisos_abiertos
+    reads until an empty page)."""
+
     def __init__(self, filas: list[dict]):
         self.registro: list = []
-        self._filas = filas
+        self._paginas = [filas, []]
 
     def table(self, nombre):
         self.registro.append(("table", (nombre,), {}))
-        return _Consulta(self.registro, self._filas)
+        return _Consulta(self.registro, self._paginas)
 
 
 def test_el_repositorio_lista_solo_abiertos_ordenados_por_created_at():
-    cliente = _ClienteGrabador([{"id": VIEJO}])
+    fila = {"id": VIEJO, "created_at": "2026-12-01T10:00:00+00:00"}
+    cliente = _ClienteGrabador([fila])
 
-    assert repo.listar_avisos_abiertos(cliente) == [{"id": VIEJO}]
+    assert repo.listar_avisos_abiertos(cliente) == [fila]
 
     pasos = [(n, a) for n, a, _ in cliente.registro]
     assert ("table", ("formatos_sin_clasificar_avisos",)) in pasos
