@@ -4,8 +4,10 @@ import { RenglonDetalle } from '@/features/pcp/RenglonDetalle'
 
 export const Route = createFileRoute('/_authenticated/pcp/$pcpId/renglones/$renglonId')({
   beforeLoad: requireCapacidad('pcp.leer'),
-  component: () => {
-    const { pcpId, renglonId } = Route.useParams()
-    return <RenglonDetalle pcpId={pcpId} renglonId={renglonId} />
-  },
+  component: RenglonDetalleRoute,
 })
+
+function RenglonDetalleRoute() {
+  const { pcpId, renglonId } = Route.useParams()
+  return <RenglonDetalle pcpId={pcpId} renglonId={renglonId} />
+}

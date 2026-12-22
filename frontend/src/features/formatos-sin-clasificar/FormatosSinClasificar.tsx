@@ -28,9 +28,21 @@ export function FormatosSinClasificar() {
     mutationFn: (id: string) => cerrarAvisoFormato(id),
     onSuccess: () => setACerrar(null),
     // On failure too (e.g. 404: another superadmin closed it or the detector merged it) the list is refetched so
-    // a stale row does not keep a Cerrar button that keeps failing.
-    onSettled: () => queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
+    // a stale row does not keep a Cerrar button that keeps failing. The promise is not returned: the mutation
+    // settles (and shows its error) without waiting for the refetch.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+    },
   })
+
+  // The dialog only stays on a notice the list still holds: when the refetch after a failed close drops it, the
+  // dialog closes by itself so the same failing close cannot be resent.
+  const avisoEnDialogo = aCerrar && avisos?.some((aviso) => aviso.id === aCerrar.id) ? aCerrar : null
+
+  function abrirDialogo(aviso: AvisoFormato) {
+    cerrarMutation.reset()
+    setACerrar(aviso)
+  }
 
   function cerrarDialogo(open: boolean) {
     if (!open) {
@@ -86,7 +98,7 @@ export function FormatosSinClasificar() {
                 <td className="py-2 text-right">
                   <button
                     type="button"
-                    onClick={() => setACerrar(aviso)}
+                    onClick={() => abrirDialogo(aviso)}
                     className="text-sm font-medium text-accent hover:underline"
                   >
                     Cerrar
@@ -99,10 +111,10 @@ export function FormatosSinClasificar() {
       )}
 
       <ConfirmDialog
-        open={aCerrar !== null}
+        open={avisoEnDialogo !== null}
         onOpenChange={cerrarDialogo}
         title="Cerrar aviso"
-        description={`¿Cerrar el aviso de ${aCerrar?.contador ?? 0} sesiones? Si el mismo formato vuelve a aparecer se abre un aviso nuevo.`}
+        description={`¿Cerrar el aviso de ${avisoEnDialogo?.contador ?? 0} sesiones? Si el mismo formato vuelve a aparecer se abre un aviso nuevo.`}
         confirmLabel="Cerrar aviso"
         pendingLabel="Cerrando…"
         isPending={cerrarMutation.isPending}
@@ -113,7 +125,7 @@ export function FormatosSinClasificar() {
               : 'No se pudo cerrar el aviso.'
             : null
         }
-        onConfirm={() => aCerrar && cerrarMutation.mutate(aCerrar.id)}
+        onConfirm={() => avisoEnDialogo && cerrarMutation.mutate(avisoEnDialogo.id)}
       />
     </div>
   )

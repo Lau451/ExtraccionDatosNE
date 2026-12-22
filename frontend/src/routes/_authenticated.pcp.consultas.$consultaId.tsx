@@ -4,5 +4,9 @@ import { ConsultaDetalle } from '@/features/pcp/ConsultaDetalle'
 
 export const Route = createFileRoute('/_authenticated/pcp/consultas/$consultaId')({
   beforeLoad: requireCapacidad('pcp.leer'),
-  component: () => <ConsultaDetalle consultaId={Route.useParams().consultaId} />,
+  component: ConsultaDetalleRoute,
 })
+
+function ConsultaDetalleRoute() {
+  return <ConsultaDetalle consultaId={Route.useParams().consultaId} />
+}
