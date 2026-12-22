@@ -235,6 +235,40 @@ def admin_ya_notificado(client: Client, *, drogueria_id: str, destinatario_id: s
     )
 
 
+_CAMPOS_AVISO = (
+    "id,drogueria_id,estado,contador,huellas,claves_ejes,primera_sesion_at,ultima_sesion_at,created_at,"
+    "cerrado_at,cerrado_por"
+)
+
+
+def listar_avisos_abiertos(client: Client) -> list[dict[str, Any]]:
+    """Open notices of every droguería, oldest first (superadmin screen, task 3.9c)."""
+    return (
+        client.table("formatos_sin_clasificar_avisos")
+        .select(_CAMPOS_AVISO)
+        .eq("estado", "abierto")
+        .order("created_at")
+        .order("id")
+        .execute()
+        .data
+    )
+
+
+def cerrar_aviso(client: Client, *, aviso_id: str, cerrado_por: str, ahora: datetime) -> dict[str, Any] | None:
+    """Closes the notice only while it is open (conditional UPDATE): the closed notice, or None when no open notice
+    has that id (unknown, already closed or merged), in which case nothing changed."""
+    momento = _iso_utc(ahora)
+    filas = (
+        client.table("formatos_sin_clasificar_avisos")
+        .update({"estado": "cerrado", "cerrado_at": momento, "cerrado_por": cerrado_por, "updated_at": momento})
+        .eq("id", aviso_id)
+        .eq("estado", "abierto")
+        .execute()
+        .data
+    )
+    return filas[0] if filas else None
+
+
 def listar_admins_activos(client: Client, *, drogueria_id: str) -> list[dict[str, Any]]:
     return (
         client.table("usuarios")

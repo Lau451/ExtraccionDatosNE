@@ -256,3 +256,38 @@ def test_un_superadmin_lee_los_avisos_de_todas_las_droguerias(service_client, dr
     with pytest.raises(APIError) as error:
         _registrar(superadmin, droguerias["a"], huellas=["h2"], sesiones=_sesiones(3))
     assert error.value.code == "42501", error.value
+
+
+def test_la_pantalla_lista_los_abiertos_y_cierra_solo_un_aviso_abierto(service_client, droguerias):
+    # Task 3.9c (odd/tasks/comparativas-3-9c-pantalla-avisos.md T2, S1, S4) against the test project: the list has
+    # the open notices of every droguería and no closed or merged one; closing sets estado, cerrado_at and
+    # cerrado_por, a second close is a 404 that changes nothing, and the closed notice absorbs no more sessions.
+    from services.presupuestacion.core.exceptions import NotFoundError
+    from services.presupuestacion.notificaciones.formatos_sin_clasificar import (
+        cerrar_aviso_para_endpoint,
+        listar_avisos_abiertos_para_endpoint,
+    )
+
+    aviso_a = _registrar(service_client, droguerias["a"], huellas=["h1"], sesiones=_sesiones(3))["aviso_id"]
+    aviso_b = _registrar(service_client, droguerias["b"], huellas=["h1"], sesiones=_sesiones(3))["aviso_id"]
+    fusionado = _registrar(service_client, droguerias["a"], claves=["k1"], sesiones=_sesiones(3))["aviso_id"]
+    _registrar(service_client, droguerias["a"], huellas=["h1"], claves=["k1"], sesiones=_sesiones(1))
+    cerrador = str(uuid.uuid4())
+
+    ids = [a["id"] for a in listar_avisos_abiertos_para_endpoint()]
+    assert aviso_a in ids and aviso_b in ids
+    assert fusionado not in ids
+
+    cerrado = cerrar_aviso_para_endpoint(aviso_id=aviso_a, usuario_id=cerrador)
+
+    assert (cerrado["id"], cerrado["estado"], cerrado["cerrado_por"]) == (aviso_a, "cerrado", cerrador)
+    assert cerrado["cerrado_at"] is not None
+    assert aviso_a not in [a["id"] for a in listar_avisos_abiertos_para_endpoint()]
+    with pytest.raises(NotFoundError):
+        cerrar_aviso_para_endpoint(aviso_id=aviso_a, usuario_id=str(uuid.uuid4()))
+    assert _aviso(service_client, aviso_a)["cerrado_por"] == cerrador
+    with pytest.raises(NotFoundError):
+        cerrar_aviso_para_endpoint(aviso_id=fusionado, usuario_id=cerrador)
+    assert _aviso(service_client, fusionado)["estado"] == "fusionado"
+    nuevo = _registrar(service_client, droguerias["a"], huellas=["h1"], sesiones=_sesiones(3))
+    assert nuevo["creado"] is True and nuevo["aviso_id"] != aviso_a

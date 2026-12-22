@@ -60,6 +60,8 @@ MATRIZ: Mapping[str, frozenset[str]] = MappingProxyType(
         "compras.vs_cotizado": frozenset({"superadmin", "admin", "gerencia", "compras"}),
         "compromisos.leer": _TODOS,
         "droguerias.gestionar": frozenset({"superadmin"}),
+        # comparativas 3.9c: the development team reviews and closes the unclassified-format notices.
+        "formatos_sin_clasificar.gestionar": frozenset({"superadmin"}),
         "eventos.leer": _TODOS,
         "eventos.escribir": frozenset({"admin", "gerencia", "lider_comercial", "comercial", "compras"}),
         "eventos.eliminar": frozenset({"admin", "gerencia"}),

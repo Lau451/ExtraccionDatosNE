@@ -9,38 +9,40 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as AuthenticatedRouteImport } from './routes/_authenticated'
-import { Route as CambiarPasswordRouteImport } from './routes/cambiar-password'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as CambiarPasswordRouteImport } from './routes/cambiar-password'
+import { Route as AuthenticatedRouteImport } from './routes/_authenticated'
 import { Route as AuthenticatedIndexRouteImport } from './routes/_authenticated.index'
-import { Route as AuthenticatedCompromisosRouteImport } from './routes/_authenticated.compromisos'
-import { Route as AuthenticatedMatchingRouteImport } from './routes/_authenticated.matching'
-import { Route as AuthenticatedMiCuentaRouteImport } from './routes/_authenticated.mi-cuenta'
-import { Route as AuthenticatedPcpRouteImport } from './routes/_authenticated.pcp'
-import { Route as AuthenticatedProductosRouteImport } from './routes/_authenticated.productos'
 import { Route as AuthenticatedTercerosRouteImport } from './routes/_authenticated.terceros'
-import { Route as AuthenticatedAdminUsuariosRouteImport } from './routes/_authenticated.admin.usuarios'
-import { Route as AuthenticatedPcpIndexRouteImport } from './routes/_authenticated.pcp.index'
-import { Route as AuthenticatedPcpPcpIdRouteImport } from './routes/_authenticated.pcp.$pcpId'
-import { Route as AuthenticatedPcpCatalogoRouteImport } from './routes/_authenticated.pcp.catalogo'
-import { Route as AuthenticatedPcpImportsRouteImport } from './routes/_authenticated.pcp.imports'
-import { Route as AuthenticatedPresupuestosImportarRouteImport } from './routes/_authenticated.presupuestos.importar'
-import { Route as AuthenticatedProductosIndexRouteImport } from './routes/_authenticated.productos.index'
-import { Route as AuthenticatedProductosProductoIdRouteImport } from './routes/_authenticated.productos.$productoId'
-import { Route as AuthenticatedSuperadminEmpresasRouteImport } from './routes/_authenticated.superadmin.empresas'
-import { Route as AuthenticatedTercerosIndexRouteImport } from './routes/_authenticated.terceros.index'
-import { Route as AuthenticatedTercerosTerceroIdRouteImport } from './routes/_authenticated.terceros.$terceroId'
+import { Route as AuthenticatedProductosRouteImport } from './routes/_authenticated.productos'
+import { Route as AuthenticatedPcpRouteImport } from './routes/_authenticated.pcp'
+import { Route as AuthenticatedMiCuentaRouteImport } from './routes/_authenticated.mi-cuenta'
+import { Route as AuthenticatedMatchingRouteImport } from './routes/_authenticated.matching'
+import { Route as AuthenticatedCompromisosRouteImport } from './routes/_authenticated.compromisos'
 import { Route as AuthenticatedValidarExtraccionIndexRouteImport } from './routes/_authenticated.validar-extraccion.index'
+import { Route as AuthenticatedTercerosIndexRouteImport } from './routes/_authenticated.terceros.index'
+import { Route as AuthenticatedProductosIndexRouteImport } from './routes/_authenticated.productos.index'
+import { Route as AuthenticatedPcpIndexRouteImport } from './routes/_authenticated.pcp.index'
 import { Route as AuthenticatedValidarExtraccionExtractionIdRouteImport } from './routes/_authenticated.validar-extraccion.$extractionId'
+import { Route as AuthenticatedTercerosTerceroIdRouteImport } from './routes/_authenticated.terceros.$terceroId'
+import { Route as AuthenticatedSuperadminFormatosSinClasificarRouteImport } from './routes/_authenticated.superadmin.formatos-sin-clasificar'
+import { Route as AuthenticatedSuperadminEmpresasRouteImport } from './routes/_authenticated.superadmin.empresas'
+import { Route as AuthenticatedProductosProductoIdRouteImport } from './routes/_authenticated.productos.$productoId'
+import { Route as AuthenticatedPresupuestosImportarRouteImport } from './routes/_authenticated.presupuestos.importar'
+import { Route as AuthenticatedPcpImportsRouteImport } from './routes/_authenticated.pcp.imports'
+import { Route as AuthenticatedPcpCatalogoRouteImport } from './routes/_authenticated.pcp.catalogo'
+import { Route as AuthenticatedPcpPcpIdRouteImport } from './routes/_authenticated.pcp.$pcpId'
+import { Route as AuthenticatedAdminUsuariosRouteImport } from './routes/_authenticated.admin.usuarios'
 import { Route as AuthenticatedOrdenesCompraOrdenCompraIdIndexRouteImport } from './routes/_authenticated.ordenes-compra.$ordenCompraId.index'
-import { Route as AuthenticatedOrdenesCompraOrdenCompraIdEntregasRouteImport } from './routes/_authenticated.ordenes-compra.$ordenCompraId.entregas'
-import { Route as AuthenticatedOrdenesCompraOrdenCompraIdMatchingRouteImport } from './routes/_authenticated.ordenes-compra.$ordenCompraId.matching'
-import { Route as AuthenticatedPcpConsultasConsultaIdRouteImport } from './routes/_authenticated.pcp.consultas.$consultaId'
 import { Route as AuthenticatedProcesosComercialesProcesoIdMatchingRouteImport } from './routes/_authenticated.procesos-comerciales.$procesoId.matching'
+import { Route as AuthenticatedPcpConsultasConsultaIdRouteImport } from './routes/_authenticated.pcp.consultas.$consultaId'
+import { Route as AuthenticatedOrdenesCompraOrdenCompraIdMatchingRouteImport } from './routes/_authenticated.ordenes-compra.$ordenCompraId.matching'
+import { Route as AuthenticatedOrdenesCompraOrdenCompraIdEntregasRouteImport } from './routes/_authenticated.ordenes-compra.$ordenCompraId.entregas'
 import { Route as AuthenticatedPcpPcpIdRenglonesRenglonIdRouteImport } from './routes/_authenticated.pcp.$pcpId.renglones.$renglonId'
 
-const AuthenticatedRoute = AuthenticatedRouteImport.update({
-  id: '/_authenticated',
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CambiarPasswordRoute = CambiarPasswordRouteImport.update({
@@ -48,14 +50,38 @@ const CambiarPasswordRoute = CambiarPasswordRouteImport.update({
   path: '/cambiar-password',
   getParentRoute: () => rootRouteImport,
 } as any)
-const LoginRoute = LoginRouteImport.update({
-  id: '/login',
-  path: '/login',
+const AuthenticatedRoute = AuthenticatedRouteImport.update({
+  id: '/_authenticated',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthenticatedIndexRoute = AuthenticatedIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AuthenticatedRoute,
+} as any)
+const AuthenticatedTercerosRoute = AuthenticatedTercerosRouteImport.update({
+  id: '/terceros',
+  path: '/terceros',
+  getParentRoute: () => AuthenticatedRoute,
+} as any)
+const AuthenticatedProductosRoute = AuthenticatedProductosRouteImport.update({
+  id: '/productos',
+  path: '/productos',
+  getParentRoute: () => AuthenticatedRoute,
+} as any)
+const AuthenticatedPcpRoute = AuthenticatedPcpRouteImport.update({
+  id: '/pcp',
+  path: '/pcp',
+  getParentRoute: () => AuthenticatedRoute,
+} as any)
+const AuthenticatedMiCuentaRoute = AuthenticatedMiCuentaRouteImport.update({
+  id: '/mi-cuenta',
+  path: '/mi-cuenta',
+  getParentRoute: () => AuthenticatedRoute,
+} as any)
+const AuthenticatedMatchingRoute = AuthenticatedMatchingRouteImport.update({
+  id: '/matching',
+  path: '/matching',
   getParentRoute: () => AuthenticatedRoute,
 } as any)
 const AuthenticatedCompromisosRoute =
@@ -64,80 +90,10 @@ const AuthenticatedCompromisosRoute =
     path: '/compromisos',
     getParentRoute: () => AuthenticatedRoute,
   } as any)
-const AuthenticatedMatchingRoute = AuthenticatedMatchingRouteImport.update({
-  id: '/matching',
-  path: '/matching',
-  getParentRoute: () => AuthenticatedRoute,
-} as any)
-const AuthenticatedMiCuentaRoute = AuthenticatedMiCuentaRouteImport.update({
-  id: '/mi-cuenta',
-  path: '/mi-cuenta',
-  getParentRoute: () => AuthenticatedRoute,
-} as any)
-const AuthenticatedPcpRoute = AuthenticatedPcpRouteImport.update({
-  id: '/pcp',
-  path: '/pcp',
-  getParentRoute: () => AuthenticatedRoute,
-} as any)
-const AuthenticatedProductosRoute = AuthenticatedProductosRouteImport.update({
-  id: '/productos',
-  path: '/productos',
-  getParentRoute: () => AuthenticatedRoute,
-} as any)
-const AuthenticatedTercerosRoute = AuthenticatedTercerosRouteImport.update({
-  id: '/terceros',
-  path: '/terceros',
-  getParentRoute: () => AuthenticatedRoute,
-} as any)
-const AuthenticatedAdminUsuariosRoute =
-  AuthenticatedAdminUsuariosRouteImport.update({
-    id: '/admin/usuarios',
-    path: '/admin/usuarios',
-    getParentRoute: () => AuthenticatedRoute,
-  } as any)
-const AuthenticatedPcpIndexRoute = AuthenticatedPcpIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => AuthenticatedPcpRoute,
-} as any)
-const AuthenticatedPcpPcpIdRoute = AuthenticatedPcpPcpIdRouteImport.update({
-  id: '/$pcpId',
-  path: '/$pcpId',
-  getParentRoute: () => AuthenticatedPcpRoute,
-} as any)
-const AuthenticatedPcpCatalogoRoute =
-  AuthenticatedPcpCatalogoRouteImport.update({
-    id: '/catalogo',
-    path: '/catalogo',
-    getParentRoute: () => AuthenticatedPcpRoute,
-  } as any)
-const AuthenticatedPcpImportsRoute = AuthenticatedPcpImportsRouteImport.update({
-  id: '/imports',
-  path: '/imports',
-  getParentRoute: () => AuthenticatedPcpRoute,
-} as any)
-const AuthenticatedPresupuestosImportarRoute =
-  AuthenticatedPresupuestosImportarRouteImport.update({
-    id: '/presupuestos/importar',
-    path: '/presupuestos/importar',
-    getParentRoute: () => AuthenticatedRoute,
-  } as any)
-const AuthenticatedProductosIndexRoute =
-  AuthenticatedProductosIndexRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AuthenticatedProductosRoute,
-  } as any)
-const AuthenticatedProductosProductoIdRoute =
-  AuthenticatedProductosProductoIdRouteImport.update({
-    id: '/$productoId',
-    path: '/$productoId',
-    getParentRoute: () => AuthenticatedProductosRoute,
-  } as any)
-const AuthenticatedSuperadminEmpresasRoute =
-  AuthenticatedSuperadminEmpresasRouteImport.update({
-    id: '/superadmin/empresas',
-    path: '/superadmin/empresas',
+const AuthenticatedValidarExtraccionIndexRoute =
+  AuthenticatedValidarExtraccionIndexRouteImport.update({
+    id: '/validar-extraccion/',
+    path: '/validar-extraccion/',
     getParentRoute: () => AuthenticatedRoute,
   } as any)
 const AuthenticatedTercerosIndexRoute =
@@ -146,22 +102,73 @@ const AuthenticatedTercerosIndexRoute =
     path: '/',
     getParentRoute: () => AuthenticatedTercerosRoute,
   } as any)
+const AuthenticatedProductosIndexRoute =
+  AuthenticatedProductosIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedProductosRoute,
+  } as any)
+const AuthenticatedPcpIndexRoute = AuthenticatedPcpIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AuthenticatedPcpRoute,
+} as any)
+const AuthenticatedValidarExtraccionExtractionIdRoute =
+  AuthenticatedValidarExtraccionExtractionIdRouteImport.update({
+    id: '/validar-extraccion/$extractionId',
+    path: '/validar-extraccion/$extractionId',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
 const AuthenticatedTercerosTerceroIdRoute =
   AuthenticatedTercerosTerceroIdRouteImport.update({
     id: '/$terceroId',
     path: '/$terceroId',
     getParentRoute: () => AuthenticatedTercerosRoute,
   } as any)
-const AuthenticatedValidarExtraccionIndexRoute =
-  AuthenticatedValidarExtraccionIndexRouteImport.update({
-    id: '/validar-extraccion/',
-    path: '/validar-extraccion/',
+const AuthenticatedSuperadminFormatosSinClasificarRoute =
+  AuthenticatedSuperadminFormatosSinClasificarRouteImport.update({
+    id: '/superadmin/formatos-sin-clasificar',
+    path: '/superadmin/formatos-sin-clasificar',
     getParentRoute: () => AuthenticatedRoute,
   } as any)
-const AuthenticatedValidarExtraccionExtractionIdRoute =
-  AuthenticatedValidarExtraccionExtractionIdRouteImport.update({
-    id: '/validar-extraccion/$extractionId',
-    path: '/validar-extraccion/$extractionId',
+const AuthenticatedSuperadminEmpresasRoute =
+  AuthenticatedSuperadminEmpresasRouteImport.update({
+    id: '/superadmin/empresas',
+    path: '/superadmin/empresas',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
+const AuthenticatedProductosProductoIdRoute =
+  AuthenticatedProductosProductoIdRouteImport.update({
+    id: '/$productoId',
+    path: '/$productoId',
+    getParentRoute: () => AuthenticatedProductosRoute,
+  } as any)
+const AuthenticatedPresupuestosImportarRoute =
+  AuthenticatedPresupuestosImportarRouteImport.update({
+    id: '/presupuestos/importar',
+    path: '/presupuestos/importar',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
+const AuthenticatedPcpImportsRoute = AuthenticatedPcpImportsRouteImport.update({
+  id: '/imports',
+  path: '/imports',
+  getParentRoute: () => AuthenticatedPcpRoute,
+} as any)
+const AuthenticatedPcpCatalogoRoute =
+  AuthenticatedPcpCatalogoRouteImport.update({
+    id: '/catalogo',
+    path: '/catalogo',
+    getParentRoute: () => AuthenticatedPcpRoute,
+  } as any)
+const AuthenticatedPcpPcpIdRoute = AuthenticatedPcpPcpIdRouteImport.update({
+  id: '/$pcpId',
+  path: '/$pcpId',
+  getParentRoute: () => AuthenticatedPcpRoute,
+} as any)
+const AuthenticatedAdminUsuariosRoute =
+  AuthenticatedAdminUsuariosRouteImport.update({
+    id: '/admin/usuarios',
+    path: '/admin/usuarios',
     getParentRoute: () => AuthenticatedRoute,
   } as any)
 const AuthenticatedOrdenesCompraOrdenCompraIdIndexRoute =
@@ -170,16 +177,10 @@ const AuthenticatedOrdenesCompraOrdenCompraIdIndexRoute =
     path: '/ordenes-compra/$ordenCompraId/',
     getParentRoute: () => AuthenticatedRoute,
   } as any)
-const AuthenticatedOrdenesCompraOrdenCompraIdEntregasRoute =
-  AuthenticatedOrdenesCompraOrdenCompraIdEntregasRouteImport.update({
-    id: '/ordenes-compra/$ordenCompraId/entregas',
-    path: '/ordenes-compra/$ordenCompraId/entregas',
-    getParentRoute: () => AuthenticatedRoute,
-  } as any)
-const AuthenticatedOrdenesCompraOrdenCompraIdMatchingRoute =
-  AuthenticatedOrdenesCompraOrdenCompraIdMatchingRouteImport.update({
-    id: '/ordenes-compra/$ordenCompraId/matching',
-    path: '/ordenes-compra/$ordenCompraId/matching',
+const AuthenticatedProcesosComercialesProcesoIdMatchingRoute =
+  AuthenticatedProcesosComercialesProcesoIdMatchingRouteImport.update({
+    id: '/procesos-comerciales/$procesoId/matching',
+    path: '/procesos-comerciales/$procesoId/matching',
     getParentRoute: () => AuthenticatedRoute,
   } as any)
 const AuthenticatedPcpConsultasConsultaIdRoute =
@@ -188,10 +189,16 @@ const AuthenticatedPcpConsultasConsultaIdRoute =
     path: '/consultas/$consultaId',
     getParentRoute: () => AuthenticatedPcpRoute,
   } as any)
-const AuthenticatedProcesosComercialesProcesoIdMatchingRoute =
-  AuthenticatedProcesosComercialesProcesoIdMatchingRouteImport.update({
-    id: '/procesos-comerciales/$procesoId/matching',
-    path: '/procesos-comerciales/$procesoId/matching',
+const AuthenticatedOrdenesCompraOrdenCompraIdMatchingRoute =
+  AuthenticatedOrdenesCompraOrdenCompraIdMatchingRouteImport.update({
+    id: '/ordenes-compra/$ordenCompraId/matching',
+    path: '/ordenes-compra/$ordenCompraId/matching',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
+const AuthenticatedOrdenesCompraOrdenCompraIdEntregasRoute =
+  AuthenticatedOrdenesCompraOrdenCompraIdEntregasRouteImport.update({
+    id: '/ordenes-compra/$ordenCompraId/entregas',
+    path: '/ordenes-compra/$ordenCompraId/entregas',
     getParentRoute: () => AuthenticatedRoute,
   } as any)
 const AuthenticatedPcpPcpIdRenglonesRenglonIdRoute =
@@ -218,6 +225,7 @@ export interface FileRoutesByFullPath {
   '/presupuestos/importar': typeof AuthenticatedPresupuestosImportarRoute
   '/productos/$productoId': typeof AuthenticatedProductosProductoIdRoute
   '/superadmin/empresas': typeof AuthenticatedSuperadminEmpresasRoute
+  '/superadmin/formatos-sin-clasificar': typeof AuthenticatedSuperadminFormatosSinClasificarRoute
   '/terceros/$terceroId': typeof AuthenticatedTercerosTerceroIdRoute
   '/validar-extraccion/$extractionId': typeof AuthenticatedValidarExtraccionExtractionIdRoute
   '/pcp/': typeof AuthenticatedPcpIndexRoute
@@ -245,6 +253,7 @@ export interface FileRoutesByTo {
   '/presupuestos/importar': typeof AuthenticatedPresupuestosImportarRoute
   '/productos/$productoId': typeof AuthenticatedProductosProductoIdRoute
   '/superadmin/empresas': typeof AuthenticatedSuperadminEmpresasRoute
+  '/superadmin/formatos-sin-clasificar': typeof AuthenticatedSuperadminFormatosSinClasificarRoute
   '/terceros/$terceroId': typeof AuthenticatedTercerosTerceroIdRoute
   '/validar-extraccion/$extractionId': typeof AuthenticatedValidarExtraccionExtractionIdRoute
   '/pcp': typeof AuthenticatedPcpIndexRoute
@@ -277,6 +286,7 @@ export interface FileRoutesById {
   '/_authenticated/presupuestos/importar': typeof AuthenticatedPresupuestosImportarRoute
   '/_authenticated/productos/$productoId': typeof AuthenticatedProductosProductoIdRoute
   '/_authenticated/superadmin/empresas': typeof AuthenticatedSuperadminEmpresasRoute
+  '/_authenticated/superadmin/formatos-sin-clasificar': typeof AuthenticatedSuperadminFormatosSinClasificarRoute
   '/_authenticated/terceros/$terceroId': typeof AuthenticatedTercerosTerceroIdRoute
   '/_authenticated/validar-extraccion/$extractionId': typeof AuthenticatedValidarExtraccionExtractionIdRoute
   '/_authenticated/pcp/': typeof AuthenticatedPcpIndexRoute
@@ -309,6 +319,7 @@ export interface FileRouteTypes {
     | '/presupuestos/importar'
     | '/productos/$productoId'
     | '/superadmin/empresas'
+    | '/superadmin/formatos-sin-clasificar'
     | '/terceros/$terceroId'
     | '/validar-extraccion/$extractionId'
     | '/pcp/'
@@ -336,6 +347,7 @@ export interface FileRouteTypes {
     | '/presupuestos/importar'
     | '/productos/$productoId'
     | '/superadmin/empresas'
+    | '/superadmin/formatos-sin-clasificar'
     | '/terceros/$terceroId'
     | '/validar-extraccion/$extractionId'
     | '/pcp'
@@ -367,6 +379,7 @@ export interface FileRouteTypes {
     | '/_authenticated/presupuestos/importar'
     | '/_authenticated/productos/$productoId'
     | '/_authenticated/superadmin/empresas'
+    | '/_authenticated/superadmin/formatos-sin-clasificar'
     | '/_authenticated/terceros/$terceroId'
     | '/_authenticated/validar-extraccion/$extractionId'
     | '/_authenticated/pcp/'
@@ -389,11 +402,11 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/_authenticated': {
-      id: '/_authenticated'
-      path: ''
-      fullPath: '/'
-      preLoaderRoute: typeof AuthenticatedRouteImport
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/cambiar-password': {
@@ -403,11 +416,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CambiarPasswordRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/login': {
-      id: '/login'
-      path: '/login'
-      fullPath: '/login'
-      preLoaderRoute: typeof LoginRouteImport
+    '/_authenticated': {
+      id: '/_authenticated'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof AuthenticatedRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authenticated/': {
@@ -417,32 +430,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedIndexRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
-    '/_authenticated/compromisos': {
-      id: '/_authenticated/compromisos'
-      path: '/compromisos'
-      fullPath: '/compromisos'
-      preLoaderRoute: typeof AuthenticatedCompromisosRouteImport
-      parentRoute: typeof AuthenticatedRoute
-    }
-    '/_authenticated/matching': {
-      id: '/_authenticated/matching'
-      path: '/matching'
-      fullPath: '/matching'
-      preLoaderRoute: typeof AuthenticatedMatchingRouteImport
-      parentRoute: typeof AuthenticatedRoute
-    }
-    '/_authenticated/mi-cuenta': {
-      id: '/_authenticated/mi-cuenta'
-      path: '/mi-cuenta'
-      fullPath: '/mi-cuenta'
-      preLoaderRoute: typeof AuthenticatedMiCuentaRouteImport
-      parentRoute: typeof AuthenticatedRoute
-    }
-    '/_authenticated/pcp': {
-      id: '/_authenticated/pcp'
-      path: '/pcp'
-      fullPath: '/pcp'
-      preLoaderRoute: typeof AuthenticatedPcpRouteImport
+    '/_authenticated/terceros': {
+      id: '/_authenticated/terceros'
+      path: '/terceros'
+      fullPath: '/terceros'
+      preLoaderRoute: typeof AuthenticatedTercerosRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
     '/_authenticated/productos': {
@@ -452,74 +444,39 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedProductosRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
-    '/_authenticated/terceros': {
-      id: '/_authenticated/terceros'
-      path: '/terceros'
-      fullPath: '/terceros'
-      preLoaderRoute: typeof AuthenticatedTercerosRouteImport
+    '/_authenticated/pcp': {
+      id: '/_authenticated/pcp'
+      path: '/pcp'
+      fullPath: '/pcp'
+      preLoaderRoute: typeof AuthenticatedPcpRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
-    '/_authenticated/admin/usuarios': {
-      id: '/_authenticated/admin/usuarios'
-      path: '/admin/usuarios'
-      fullPath: '/admin/usuarios'
-      preLoaderRoute: typeof AuthenticatedAdminUsuariosRouteImport
+    '/_authenticated/mi-cuenta': {
+      id: '/_authenticated/mi-cuenta'
+      path: '/mi-cuenta'
+      fullPath: '/mi-cuenta'
+      preLoaderRoute: typeof AuthenticatedMiCuentaRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
-    '/_authenticated/pcp/': {
-      id: '/_authenticated/pcp/'
-      path: '/'
-      fullPath: '/pcp/'
-      preLoaderRoute: typeof AuthenticatedPcpIndexRouteImport
-      parentRoute: typeof AuthenticatedPcpRoute
-    }
-    '/_authenticated/pcp/$pcpId': {
-      id: '/_authenticated/pcp/$pcpId'
-      path: '/$pcpId'
-      fullPath: '/pcp/$pcpId'
-      preLoaderRoute: typeof AuthenticatedPcpPcpIdRouteImport
-      parentRoute: typeof AuthenticatedPcpRoute
-    }
-    '/_authenticated/pcp/catalogo': {
-      id: '/_authenticated/pcp/catalogo'
-      path: '/catalogo'
-      fullPath: '/pcp/catalogo'
-      preLoaderRoute: typeof AuthenticatedPcpCatalogoRouteImport
-      parentRoute: typeof AuthenticatedPcpRoute
-    }
-    '/_authenticated/pcp/imports': {
-      id: '/_authenticated/pcp/imports'
-      path: '/imports'
-      fullPath: '/pcp/imports'
-      preLoaderRoute: typeof AuthenticatedPcpImportsRouteImport
-      parentRoute: typeof AuthenticatedPcpRoute
-    }
-    '/_authenticated/presupuestos/importar': {
-      id: '/_authenticated/presupuestos/importar'
-      path: '/presupuestos/importar'
-      fullPath: '/presupuestos/importar'
-      preLoaderRoute: typeof AuthenticatedPresupuestosImportarRouteImport
+    '/_authenticated/matching': {
+      id: '/_authenticated/matching'
+      path: '/matching'
+      fullPath: '/matching'
+      preLoaderRoute: typeof AuthenticatedMatchingRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
-    '/_authenticated/productos/': {
-      id: '/_authenticated/productos/'
-      path: '/'
-      fullPath: '/productos/'
-      preLoaderRoute: typeof AuthenticatedProductosIndexRouteImport
-      parentRoute: typeof AuthenticatedProductosRoute
+    '/_authenticated/compromisos': {
+      id: '/_authenticated/compromisos'
+      path: '/compromisos'
+      fullPath: '/compromisos'
+      preLoaderRoute: typeof AuthenticatedCompromisosRouteImport
+      parentRoute: typeof AuthenticatedRoute
     }
-    '/_authenticated/productos/$productoId': {
-      id: '/_authenticated/productos/$productoId'
-      path: '/$productoId'
-      fullPath: '/productos/$productoId'
-      preLoaderRoute: typeof AuthenticatedProductosProductoIdRouteImport
-      parentRoute: typeof AuthenticatedProductosRoute
-    }
-    '/_authenticated/superadmin/empresas': {
-      id: '/_authenticated/superadmin/empresas'
-      path: '/superadmin/empresas'
-      fullPath: '/superadmin/empresas'
-      preLoaderRoute: typeof AuthenticatedSuperadminEmpresasRouteImport
+    '/_authenticated/validar-extraccion/': {
+      id: '/_authenticated/validar-extraccion/'
+      path: '/validar-extraccion'
+      fullPath: '/validar-extraccion/'
+      preLoaderRoute: typeof AuthenticatedValidarExtraccionIndexRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
     '/_authenticated/terceros/': {
@@ -529,6 +486,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedTercerosIndexRouteImport
       parentRoute: typeof AuthenticatedTercerosRoute
     }
+    '/_authenticated/productos/': {
+      id: '/_authenticated/productos/'
+      path: '/'
+      fullPath: '/productos/'
+      preLoaderRoute: typeof AuthenticatedProductosIndexRouteImport
+      parentRoute: typeof AuthenticatedProductosRoute
+    }
+    '/_authenticated/pcp/': {
+      id: '/_authenticated/pcp/'
+      path: '/'
+      fullPath: '/pcp/'
+      preLoaderRoute: typeof AuthenticatedPcpIndexRouteImport
+      parentRoute: typeof AuthenticatedPcpRoute
+    }
+    '/_authenticated/validar-extraccion/$extractionId': {
+      id: '/_authenticated/validar-extraccion/$extractionId'
+      path: '/validar-extraccion/$extractionId'
+      fullPath: '/validar-extraccion/$extractionId'
+      preLoaderRoute: typeof AuthenticatedValidarExtraccionExtractionIdRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
     '/_authenticated/terceros/$terceroId': {
       id: '/_authenticated/terceros/$terceroId'
       path: '/$terceroId'
@@ -536,18 +514,60 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedTercerosTerceroIdRouteImport
       parentRoute: typeof AuthenticatedTercerosRoute
     }
-    '/_authenticated/validar-extraccion/': {
-      id: '/_authenticated/validar-extraccion/'
-      path: '/validar-extraccion'
-      fullPath: '/validar-extraccion/'
-      preLoaderRoute: typeof AuthenticatedValidarExtraccionIndexRouteImport
+    '/_authenticated/superadmin/formatos-sin-clasificar': {
+      id: '/_authenticated/superadmin/formatos-sin-clasificar'
+      path: '/superadmin/formatos-sin-clasificar'
+      fullPath: '/superadmin/formatos-sin-clasificar'
+      preLoaderRoute: typeof AuthenticatedSuperadminFormatosSinClasificarRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
-    '/_authenticated/validar-extraccion/$extractionId': {
-      id: '/_authenticated/validar-extraccion/$extractionId'
-      path: '/validar-extraccion/$extractionId'
-      fullPath: '/validar-extraccion/$extractionId'
-      preLoaderRoute: typeof AuthenticatedValidarExtraccionExtractionIdRouteImport
+    '/_authenticated/superadmin/empresas': {
+      id: '/_authenticated/superadmin/empresas'
+      path: '/superadmin/empresas'
+      fullPath: '/superadmin/empresas'
+      preLoaderRoute: typeof AuthenticatedSuperadminEmpresasRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/productos/$productoId': {
+      id: '/_authenticated/productos/$productoId'
+      path: '/$productoId'
+      fullPath: '/productos/$productoId'
+      preLoaderRoute: typeof AuthenticatedProductosProductoIdRouteImport
+      parentRoute: typeof AuthenticatedProductosRoute
+    }
+    '/_authenticated/presupuestos/importar': {
+      id: '/_authenticated/presupuestos/importar'
+      path: '/presupuestos/importar'
+      fullPath: '/presupuestos/importar'
+      preLoaderRoute: typeof AuthenticatedPresupuestosImportarRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/pcp/imports': {
+      id: '/_authenticated/pcp/imports'
+      path: '/imports'
+      fullPath: '/pcp/imports'
+      preLoaderRoute: typeof AuthenticatedPcpImportsRouteImport
+      parentRoute: typeof AuthenticatedPcpRoute
+    }
+    '/_authenticated/pcp/catalogo': {
+      id: '/_authenticated/pcp/catalogo'
+      path: '/catalogo'
+      fullPath: '/pcp/catalogo'
+      preLoaderRoute: typeof AuthenticatedPcpCatalogoRouteImport
+      parentRoute: typeof AuthenticatedPcpRoute
+    }
+    '/_authenticated/pcp/$pcpId': {
+      id: '/_authenticated/pcp/$pcpId'
+      path: '/$pcpId'
+      fullPath: '/pcp/$pcpId'
+      preLoaderRoute: typeof AuthenticatedPcpPcpIdRouteImport
+      parentRoute: typeof AuthenticatedPcpRoute
+    }
+    '/_authenticated/admin/usuarios': {
+      id: '/_authenticated/admin/usuarios'
+      path: '/admin/usuarios'
+      fullPath: '/admin/usuarios'
+      preLoaderRoute: typeof AuthenticatedAdminUsuariosRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
     '/_authenticated/ordenes-compra/$ordenCompraId/': {
@@ -557,18 +577,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedOrdenesCompraOrdenCompraIdIndexRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
-    '/_authenticated/ordenes-compra/$ordenCompraId/entregas': {
-      id: '/_authenticated/ordenes-compra/$ordenCompraId/entregas'
-      path: '/ordenes-compra/$ordenCompraId/entregas'
-      fullPath: '/ordenes-compra/$ordenCompraId/entregas'
-      preLoaderRoute: typeof AuthenticatedOrdenesCompraOrdenCompraIdEntregasRouteImport
-      parentRoute: typeof AuthenticatedRoute
-    }
-    '/_authenticated/ordenes-compra/$ordenCompraId/matching': {
-      id: '/_authenticated/ordenes-compra/$ordenCompraId/matching'
-      path: '/ordenes-compra/$ordenCompraId/matching'
-      fullPath: '/ordenes-compra/$ordenCompraId/matching'
-      preLoaderRoute: typeof AuthenticatedOrdenesCompraOrdenCompraIdMatchingRouteImport
+    '/_authenticated/procesos-comerciales/$procesoId/matching': {
+      id: '/_authenticated/procesos-comerciales/$procesoId/matching'
+      path: '/procesos-comerciales/$procesoId/matching'
+      fullPath: '/procesos-comerciales/$procesoId/matching'
+      preLoaderRoute: typeof AuthenticatedProcesosComercialesProcesoIdMatchingRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
     '/_authenticated/pcp/consultas/$consultaId': {
@@ -578,11 +591,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedPcpConsultasConsultaIdRouteImport
       parentRoute: typeof AuthenticatedPcpRoute
     }
-    '/_authenticated/procesos-comerciales/$procesoId/matching': {
-      id: '/_authenticated/procesos-comerciales/$procesoId/matching'
-      path: '/procesos-comerciales/$procesoId/matching'
-      fullPath: '/procesos-comerciales/$procesoId/matching'
-      preLoaderRoute: typeof AuthenticatedProcesosComercialesProcesoIdMatchingRouteImport
+    '/_authenticated/ordenes-compra/$ordenCompraId/matching': {
+      id: '/_authenticated/ordenes-compra/$ordenCompraId/matching'
+      path: '/ordenes-compra/$ordenCompraId/matching'
+      fullPath: '/ordenes-compra/$ordenCompraId/matching'
+      preLoaderRoute: typeof AuthenticatedOrdenesCompraOrdenCompraIdMatchingRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/ordenes-compra/$ordenCompraId/entregas': {
+      id: '/_authenticated/ordenes-compra/$ordenCompraId/entregas'
+      path: '/ordenes-compra/$ordenCompraId/entregas'
+      fullPath: '/ordenes-compra/$ordenCompraId/entregas'
+      preLoaderRoute: typeof AuthenticatedOrdenesCompraOrdenCompraIdEntregasRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
     '/_authenticated/pcp/$pcpId/renglones/$renglonId': {
@@ -672,6 +692,7 @@ interface AuthenticatedRouteChildren {
   AuthenticatedAdminUsuariosRoute: typeof AuthenticatedAdminUsuariosRoute
   AuthenticatedPresupuestosImportarRoute: typeof AuthenticatedPresupuestosImportarRoute
   AuthenticatedSuperadminEmpresasRoute: typeof AuthenticatedSuperadminEmpresasRoute
+  AuthenticatedSuperadminFormatosSinClasificarRoute: typeof AuthenticatedSuperadminFormatosSinClasificarRoute
   AuthenticatedValidarExtraccionExtractionIdRoute: typeof AuthenticatedValidarExtraccionExtractionIdRoute
   AuthenticatedValidarExtraccionIndexRoute: typeof AuthenticatedValidarExtraccionIndexRoute
   AuthenticatedOrdenesCompraOrdenCompraIdEntregasRoute: typeof AuthenticatedOrdenesCompraOrdenCompraIdEntregasRoute
@@ -692,6 +713,8 @@ const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
   AuthenticatedPresupuestosImportarRoute:
     AuthenticatedPresupuestosImportarRoute,
   AuthenticatedSuperadminEmpresasRoute: AuthenticatedSuperadminEmpresasRoute,
+  AuthenticatedSuperadminFormatosSinClasificarRoute:
+    AuthenticatedSuperadminFormatosSinClasificarRoute,
   AuthenticatedValidarExtraccionExtractionIdRoute:
     AuthenticatedValidarExtraccionExtractionIdRoute,
   AuthenticatedValidarExtraccionIndexRoute:

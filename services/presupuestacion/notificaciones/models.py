@@ -51,3 +51,19 @@ class NotificacionPreferenciaOut(BaseModel):
     tipo: str
     canal: str
     habilitada: bool
+
+
+class AvisoFormatoSinClasificarOut(BaseModel):
+    """A notice of formatos_sin_clasificar_avisos (migration 0057) as the superadmin screen sees it (task 3.9c)."""
+
+    id: str
+    drogueria_id: str
+    estado: str
+    contador: int
+    huellas: list[str]
+    claves_ejes: list[str]
+    primera_sesion_at: datetime
+    ultima_sesion_at: datetime
+    created_at: datetime
+    cerrado_at: datetime | None = None
+    cerrado_por: str | None = None

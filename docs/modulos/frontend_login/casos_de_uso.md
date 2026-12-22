@@ -43,6 +43,7 @@ El login en sí **no distingue roles**. `requireAuth` (`routeGuards.ts:20-25`) e
 |---|---|---|
 | `/_authenticated/admin/usuarios` | `USUARIOS_ROLES` = `'admin'`, `'superadmin'`, `'gerencia'` | `routes/_authenticated.admin.usuarios.tsx:7` |
 | `/_authenticated/superadmin/empresas` | `'superadmin'` | `routes/_authenticated.superadmin.empresas.tsx:6` |
+| `/_authenticated/superadmin/formatos-sin-clasificar` | `requireCapacidad('formatos_sin_clasificar.gestionar')` (solo `'superadmin'`, comparativas 3.9c) | `routes/_authenticated.superadmin.formatos-sin-clasificar.tsx:6` |
 | `/_authenticated/` (carga de documentos) | `CARGA_DOCUMENTOS_ROLES` | `routes/_authenticated.index.tsx:8` |
 
 Desde la matriz de roles (odd/tasks/roles-permisos-matriz.md S9) todas las rutas de negocio

@@ -115,6 +115,23 @@ describe('Sidebar: Empresas (droguerias.gestionar)', () => {
   })
 })
 
+describe('Sidebar: Formatos sin clasificar (formatos_sin_clasificar.gestionar, comparativas 3.9c)', () => {
+  it('visible solo para superadmin', () => {
+    rolActual.valor = 'superadmin'
+    const { unmount } = render(<Sidebar />)
+    expect(screen.getByRole('link', { name: 'Formatos sin clasificar' }).getAttribute('href')).toBe(
+      '/superadmin/formatos-sin-clasificar',
+    )
+    unmount()
+    for (const rol of ['admin', 'gerencia', 'lider_comercial', 'comercial', 'compras', 'sistema'] as Rol[]) {
+      rolActual.valor = rol
+      const r = render(<Sidebar />)
+      expect(screen.queryByText('Formatos sin clasificar')).toBeNull()
+      r.unmount()
+    }
+  })
+})
+
 describe('Sidebar: Matching de catálogo (presupuestador-v1 T3c)', () => {
   it.each<Rol>(['superadmin', 'admin', 'gerencia', 'lider_comercial', 'comercial'])('visible para %s', (rol) => {
     rolActual.valor = rol

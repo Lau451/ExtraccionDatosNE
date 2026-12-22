@@ -58,10 +58,20 @@ efecto observable fuera de la base de datos. Ver [`estados.md`](./estados.md) y
 |---|---|
 | `notificaciones/__init__.py` | Vacío. |
 | `notificaciones/models.py` | 4 `Literal` (`TipoNotificacion` 15 valores, `Prioridad` 4, `OrigenNotificacion` 6, `Canal` 6) + `CANALES_DEFAULT` + 4 modelos Pydantic. `TipoNotificacion` y el CHECK `ck_notif_tipo` llevan los mismos valores (`pcp_cerrada` en 0013, `formato_sin_clasificar` en 0057). |
-| `notificaciones/repository.py` | Acceso a datos puro sobre `notificaciones`, `notificacion_entregas` y `notificacion_preferencias`; y, para el aviso de formatos sin clasificar, la vista `v_formatos_sin_clasificar` (0055/0056), `formatos_sin_clasificar_avisos` y la función `registrar_aviso_formato` (0057). |
-| `notificaciones/formatos_sin_clasificar.py` | Detector del aviso `formato_sin_clasificar` (comparativas 3.9b): al validar una extracción agrupa las sesiones con algún eje en `otro` de los últimos 90 días (misma huella o misma `clave_ejes`), registra cada patrón de 3 sesiones como un aviso abierto con contador y avisa una vez a los admins activos de la droguería. Nunca bloquea la validación. |
+| `notificaciones/repository.py` | Acceso a datos puro sobre `notificaciones`, `notificacion_entregas` y `notificacion_preferencias`; y, para el aviso de formatos sin clasificar, la vista `v_formatos_sin_clasificar` (0055/0056), `formatos_sin_clasificar_avisos` y la función `registrar_aviso_formato` (0057). Para la pantalla de superadmin (3.9c): `listar_avisos_abiertos` (todas las droguerías, `estado = 'abierto'`, por `created_at`) y `cerrar_aviso` (UPDATE condicionado a `estado = 'abierto'`; `None` si no tocó filas). |
+| `notificaciones/formatos_sin_clasificar.py` | Detector del aviso `formato_sin_clasificar` (comparativas 3.9b): al validar una extracción agrupa las sesiones con algún eje en `otro` de los últimos 90 días (misma huella o misma `clave_ejes`), registra cada patrón de 3 sesiones como un aviso abierto con contador y avisa una vez a los admins activos de la droguería. Nunca bloquea la validación. También los wrappers de la pantalla de superadmin (3.9c) con el service client: `listar_avisos_abiertos_para_endpoint` y `cerrar_aviso_para_endpoint` (`cerrado_at` = ahora en UTC, `cerrado_por` = quien llama; `NotFoundError` si no hay aviso abierto con ese id). |
 | `notificaciones/service.py` | `crear_notificacion` (uso interno, con resolución de canales), lectura/marcado de notificaciones, CRUD de preferencias, wrappers `_para_endpoint`. |
-| `notificaciones/router.py` | 5 endpoints HTTP, todos scopeados al usuario autenticado. |
+| `notificaciones/router.py` | 7 endpoints HTTP: 5 scopeados al usuario autenticado y 2 de superadmin (ver abajo). |
+
+### Endpoints de avisos de formatos sin clasificar (comparativas 3.9c)
+
+Ambos con `Depends(require_capacidad("formatos_sin_clasificar.gestionar"))` (solo `superadmin`); los consume la
+pantalla `/superadmin/formatos-sin-clasificar` del frontend.
+
+| Endpoint | Qué hace |
+|---|---|
+| `GET /notificaciones/formatos-sin-clasificar` | Avisos abiertos de todas las droguerías, del más viejo al más nuevo (`AvisoFormatoSinClasificarOut`: `id`, `drogueria_id`, `estado`, `contador`, `huellas`, `claves_ejes`, `primera_sesion_at`, `ultima_sesion_at`, `created_at`, `cerrado_at`, `cerrado_por`). Los cerrados y fusionados son historia y no se listan. |
+| `PATCH /notificaciones/formatos-sin-clasificar/{aviso_id}/cerrar` | Cierra un aviso abierto (`estado = 'cerrado'`, `cerrado_at`, `cerrado_por`) y lo devuelve; 404 si no hay un aviso abierto con ese id (no cambia nada), 422 si el id no es un UUID. No notifica. Un aviso cerrado ya no absorbe sesiones: el mismo patrón abre uno nuevo (3.9b). |
 
 ## Dependencias
 

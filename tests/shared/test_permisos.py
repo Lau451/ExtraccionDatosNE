@@ -57,6 +57,7 @@ ESPERADA: dict[str, set[str]] = {
     "compras.vs_cotizado": {"superadmin", "admin", "gerencia", "compras"},
     "compromisos.leer": TODOS,
     "droguerias.gestionar": {"superadmin"},
+    "formatos_sin_clasificar.gestionar": {"superadmin"},
     "eventos.leer": TODOS,
     "eventos.escribir": {"admin", "gerencia", "lider_comercial", "comercial", "compras"},
     "eventos.eliminar": {"admin", "gerencia"},

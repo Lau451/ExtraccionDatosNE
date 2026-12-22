@@ -33,6 +33,7 @@ export const CAPACIDADES = [
   'compras.vs_cotizado',
   'compromisos.leer',
   'droguerias.gestionar',
+  'formatos_sin_clasificar.gestionar',
   'eventos.leer',
   'eventos.escribir',
   'eventos.eliminar',

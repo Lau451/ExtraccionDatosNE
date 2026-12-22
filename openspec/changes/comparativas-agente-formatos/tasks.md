@@ -1825,10 +1825,16 @@
       `formato_sin_clasificar` en `ck_notif_tipo`; aplicada en test) y detector
       `notificaciones/formatos_sin_clasificar.py`, que corre al validar una extracción (decisión del usuario) con
       try/except. El equipo de desarrollo ve los avisos en la pantalla de superadmin: tarea 3.9c.
-- [ ] 3.9c Pantalla `/superadmin/formatos-sin-clasificar` (patrón de `/superadmin/empresas`, capacidad de
+- [x] 3.9c Pantalla `/superadmin/formatos-sin-clasificar` (patrón de `/superadmin/empresas`, capacidad de
       superadmin): listado de avisos abiertos de todas las droguerías con contador, huellas y fechas, y acción de
       cerrar el aviso (`estado = 'cerrado'`, `cerrado_at`, `cerrado_por`). Decidido 2026-12-16: "Partir: 3.9b
       backend, 3.9c pantalla (Rec.)".
+      Hecho 2026-12-22 (odd/tasks/comparativas-3-9c-pantalla-avisos.md): capacidad
+      `formatos_sin_clasificar.gestionar` (solo superadmin); `GET /notificaciones/formatos-sin-clasificar` (avisos
+      abiertos de todas las droguerías, del más viejo al más nuevo) y `PATCH
+      /notificaciones/formatos-sin-clasificar/{aviso_id}/cerrar` (UPDATE condicionado a `abierto`, 404 si no hay
+      aviso abierto con ese id); pantalla con confirmación y link en el sidebar. Cerrar no notifica; el arreglo
+      del analizador o el formato nuevo siguen siendo trabajo manual.
 
 ## Etapa 4 — Aprendizaje
 

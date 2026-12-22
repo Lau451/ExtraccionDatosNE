@@ -24,6 +24,8 @@ from typing import Any
 
 from supabase import Client
 
+from services.presupuestacion.core.database import get_service_client
+from services.presupuestacion.core.exceptions import NotFoundError
 from services.presupuestacion.notificaciones import repository as repo
 from services.presupuestacion.notificaciones.service import crear_notificacion
 
@@ -202,3 +204,24 @@ def detectar_formatos_sin_clasificar(
                 aviso["id"],
             )
     return registrados
+
+
+# ---------- superadmin screen (task 3.9c, odd/tasks/comparativas-3-9c-pantalla-avisos.md) ----------
+# The routes are guarded by `formatos_sin_clasificar.gestionar` (superadmin only); that guard is the authorization.
+# The service client writes (the table has no write policy) and reads every droguería's notices.
+
+
+def listar_avisos_abiertos_para_endpoint() -> list[dict[str, Any]]:
+    """Open notices of every droguería, oldest first. Closed and merged notices are history, not work."""
+    return repo.listar_avisos_abiertos(get_service_client())
+
+
+def cerrar_aviso_para_endpoint(*, aviso_id: str, usuario_id: str) -> dict[str, Any]:
+    """Closes an open notice (estado 'cerrado', cerrado_at now, cerrado_por the caller). No notification is sent; a
+    closed notice no longer absorbs sessions, so the same pattern opens a new one (task 3.9b)."""
+    aviso = repo.cerrar_aviso(
+        get_service_client(), aviso_id=aviso_id, cerrado_por=usuario_id, ahora=datetime.now(timezone.utc)
+    )
+    if aviso is None:
+        raise NotFoundError("No hay un aviso abierto con ese id")
+    return aviso

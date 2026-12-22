@@ -52,6 +52,10 @@ export function Sidebar() {
     ...(puede('pcp.leer') ? [{ label: 'PCP', to: '/pcp' }] : []),
     ...(puede('usuarios.gestionar') ? [{ label: 'Usuarios', to: '/admin/usuarios' }] : []),
     ...(puede('droguerias.gestionar') ? [{ label: 'Empresas', to: '/superadmin/empresas' }] : []),
+    // comparativas 3.9c: same capability as the notice endpoints (superadmin only).
+    ...(puede('formatos_sin_clasificar.gestionar')
+      ? [{ label: 'Formatos sin clasificar', to: '/superadmin/formatos-sin-clasificar' }]
+      : []),
   ]
 
   return (

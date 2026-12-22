@@ -35,6 +35,7 @@ const MATRIZ_ESPEJO: Record<Capacidad, readonly Rol[]> = {
   'compras.vs_cotizado': ['superadmin', 'admin', 'gerencia', 'compras'],
   'compromisos.leer': ['superadmin', 'admin', 'gerencia', 'lider_comercial', 'comercial', 'compras'],
   'droguerias.gestionar': ['superadmin'],
+  'formatos_sin_clasificar.gestionar': ['superadmin'],
   'eventos.leer': ['superadmin', 'admin', 'gerencia', 'lider_comercial', 'comercial', 'compras'],
   'eventos.escribir': ['admin', 'gerencia', 'lider_comercial', 'comercial', 'compras'],
   'eventos.eliminar': ['admin', 'gerencia'],

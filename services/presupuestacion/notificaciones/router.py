@@ -1,9 +1,16 @@
+from uuid import UUID
+
 from fastapi import APIRouter, Depends
 from supabase import Client
 
-from services.presupuestacion.core.auth import UsuarioPerfil, get_current_user
+from services.presupuestacion.core.auth import UsuarioPerfil, get_current_user, require_capacidad
 from services.presupuestacion.core.database import get_user_client
+from services.presupuestacion.notificaciones.formatos_sin_clasificar import (
+    cerrar_aviso_para_endpoint,
+    listar_avisos_abiertos_para_endpoint,
+)
 from services.presupuestacion.notificaciones.models import (
+    AvisoFormatoSinClasificarOut,
     NotificacionOut,
     NotificacionPreferenciaOut,
     NotificacionPreferenciaUpsert,
@@ -17,6 +24,24 @@ from services.presupuestacion.notificaciones.service import (
 )
 
 router = APIRouter()
+
+
+# Declared before /notificaciones/{notificacion_id}/... so the literal path is never read as an id.
+@router.get("/notificaciones/formatos-sin-clasificar", response_model=list[AvisoFormatoSinClasificarOut])
+def listar_avisos_formato_endpoint(
+    _usuario: UsuarioPerfil = Depends(require_capacidad("formatos_sin_clasificar.gestionar")),
+) -> list[AvisoFormatoSinClasificarOut]:
+    return listar_avisos_abiertos_para_endpoint()
+
+
+@router.patch(
+    "/notificaciones/formatos-sin-clasificar/{aviso_id}/cerrar", response_model=AvisoFormatoSinClasificarOut
+)
+def cerrar_aviso_formato_endpoint(
+    aviso_id: UUID,
+    usuario: UsuarioPerfil = Depends(require_capacidad("formatos_sin_clasificar.gestionar")),
+) -> AvisoFormatoSinClasificarOut:
+    return cerrar_aviso_para_endpoint(aviso_id=str(aviso_id), usuario_id=usuario.id)
 
 
 @router.get("/notificaciones/no-leidas", response_model=list[NotificacionOut])
