@@ -69,6 +69,8 @@ describe('FormatosSinClasificar (comparativas 3.9c)', () => {
     expect(filas).toHaveLength(3)
     const primera = within(filas[1])
     expect(await primera.findByText('Droguería Uno')).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Sesiones' })).toBeInTheDocument()
+    expect(screen.queryByRole('columnheader', { name: 'Documentos' })).toBeNull()
     expect(primera.getByText('4')).toBeInTheDocument()
     expect(primera.getByText('a1b2c3d4e5f6…')).toBeInTheDocument()
     expect(primera.getByTitle(HUELLA_LARGA)).toBeInTheDocument()
@@ -106,12 +108,51 @@ describe('FormatosSinClasificar (comparativas 3.9c)', () => {
     expect(cerrarAvisoFormato).not.toHaveBeenCalled()
 
     const dialogo = within(screen.getByRole('dialog'))
+    expect(dialogo.getByText(/¿Cerrar el aviso de 4 sesiones\?/)).toBeInTheDocument()
     fireEvent.click(dialogo.getByRole('button', { name: 'Cerrar aviso' }))
 
     await waitFor(() => expect(cerrarAvisoFormato).toHaveBeenCalledWith('aviso-1'))
     await waitFor(() => expect(screen.queryByText('Droguería Uno')).toBeNull())
     expect(listarAvisosFormato).toHaveBeenCalledTimes(2)
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('si el cierre falla muestra el mensaje del backend, deja el diálogo abierto y recarga el listado', async () => {
+    vi.mocked(listarAvisosFormato).mockResolvedValueOnce(avisos).mockResolvedValueOnce([avisos[1]])
+    vi.mocked(cerrarAvisoFormato).mockRejectedValue(new Error('Aviso no encontrado'))
+    renderizar()
+
+    const filas = await screen.findAllByRole('row')
+    fireEvent.click(within(filas[1]).getByRole('button', { name: 'Cerrar' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cerrar aviso' }))
+
+    expect(await within(screen.getByRole('dialog')).findByText('Aviso no encontrado')).toBeInTheDocument()
+    // The stale row (closed or merged elsewhere) is refetched away even though the close failed.
+    await waitFor(() => expect(listarAvisosFormato).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByText('Droguería Uno')).toBeNull())
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('si el cierre falla sin un Error muestra el mensaje genérico y cancelar limpia el error', async () => {
+    vi.mocked(listarAvisosFormato).mockResolvedValue(avisos)
+    vi.mocked(cerrarAvisoFormato).mockRejectedValue('boom')
+    renderizar()
+
+    const filas = await screen.findAllByRole('row')
+    fireEvent.click(within(filas[2]).getByRole('button', { name: 'Cerrar' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cerrar aviso' }))
+
+    expect(await within(screen.getByRole('dialog')).findByText('No se pudo cerrar el aviso.')).toBeInTheDocument()
+    expect(cerrarAvisoFormato).toHaveBeenCalledWith('aviso-2')
+
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancelar' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    // Reopening shows no stale error: cancel reset the mutation.
+    fireEvent.click(within(screen.getAllByRole('row')[2]).getByRole('button', { name: 'Cerrar' }))
+    const dialogo = within(screen.getByRole('dialog'))
+    expect(dialogo.getByText(/¿Cerrar el aviso de 3 sesiones\?/)).toBeInTheDocument()
+    expect(dialogo.queryByText('No se pudo cerrar el aviso.')).toBeNull()
   })
 
   it('cancelar la confirmación no cierra el aviso', async () => {

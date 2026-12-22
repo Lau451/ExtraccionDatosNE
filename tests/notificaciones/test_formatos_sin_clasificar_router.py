@@ -9,6 +9,7 @@ they run without Supabase. A recording fake client pins the conditional UPDATE t
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 import pytest
@@ -47,18 +48,27 @@ def _aviso(aviso_id: str, *, drogueria_id: str, estado: str = "abierto", dia: in
     }
 
 
+@dataclass
+class Tabla:
+    """In-memory formatos_sin_clasificar_avisos: the rows by id and the clients the repository was called with."""
+
+    filas: dict[str, dict]
+    clientes: list[object] = field(default_factory=list)
+
+
 @pytest.fixture
-def tabla(monkeypatch) -> dict[str, dict]:
+def tabla(monkeypatch) -> Tabla:
     filas = {
         NUEVO: _aviso(NUEVO, drogueria_id="d-b", dia=10),
         VIEJO: _aviso(VIEJO, drogueria_id="d-a", dia=1),
         CERRADO: _aviso(CERRADO, drogueria_id="d-a", estado="cerrado", dia=5),
     }
-    clientes: list[object] = []
+    tabla = Tabla(filas=filas)
+    clientes = tabla.clientes
 
     def _listar(client):
         clientes.append(client)
-        abiertos = [f for k, f in filas.items() if k != "_clientes" and f["estado"] == "abierto"]
+        abiertos = [f for f in filas.values() if f["estado"] == "abierto"]
         return sorted(abiertos, key=lambda f: f["created_at"])
 
     def _cerrar(client, *, aviso_id, cerrado_por, ahora):
@@ -72,8 +82,7 @@ def tabla(monkeypatch) -> dict[str, dict]:
     monkeypatch.setattr(modulo, "get_service_client", lambda: SERVICE_CLIENT)
     monkeypatch.setattr(repo, "listar_avisos_abiertos", _listar)
     monkeypatch.setattr(repo, "cerrar_aviso", _cerrar)
-    filas["_clientes"] = clientes  # type: ignore[assignment]
-    return filas
+    return tabla
 
 
 def _cliente(rol: str, usuario_id: str = "super-1") -> TestClient:
@@ -102,7 +111,7 @@ def test_el_superadmin_lista_los_avisos_abiertos_de_todas_las_droguerias_del_mas
     assert cuerpo[0]["contador"] == 3
     assert cuerpo[0]["huellas"] == ["huella-1111"]
     assert cuerpo[0]["claves_ejes"] == ['{"layout":"mixto"}']
-    assert tabla["_clientes"] == [SERVICE_CLIENT]
+    assert tabla.clientes == [SERVICE_CLIENT]
 
 
 def test_el_superadmin_cierra_un_aviso_abierto_y_queda_como_quien_lo_cerro(tabla):
@@ -117,39 +126,39 @@ def test_el_superadmin_cierra_un_aviso_abierto_y_queda_como_quien_lo_cerro(tabla
     assert cuerpo["cerrado_por"] == "super-7"
     cerrado_at = datetime.fromisoformat(cuerpo["cerrado_at"])
     assert cerrado_at.tzinfo is not None and cerrado_at >= antes
-    assert tabla[VIEJO]["estado"] == "cerrado"
-    assert tabla[VIEJO]["cerrado_por"] == "super-7"
-    assert tabla["_clientes"] == [SERVICE_CLIENT]
+    assert tabla.filas[VIEJO]["estado"] == "cerrado"
+    assert tabla.filas[VIEJO]["cerrado_por"] == "super-7"
+    assert tabla.clientes == [SERVICE_CLIENT]
     # A closed notice leaves the list.
     assert [a["id"] for a in _cliente("superadmin").get(URL).json()] == [NUEVO]
 
 
 @pytest.mark.parametrize("aviso_id", [CERRADO, INEXISTENTE])
 def test_cerrar_un_aviso_que_no_esta_abierto_da_404_y_no_cambia_nada(tabla, aviso_id):
-    antes = {k: dict(v) for k, v in tabla.items() if k != "_clientes"}
+    antes = {k: dict(v) for k, v in tabla.filas.items()}
 
     respuesta = _cliente("superadmin").patch(f"{URL}/{aviso_id}/cerrar")
 
     assert respuesta.status_code == 404, respuesta.text
-    assert {k: v for k, v in tabla.items() if k != "_clientes"} == antes
+    assert tabla.filas == antes
 
 
 def test_un_id_que_no_es_uuid_da_422_sin_tocar_la_base(tabla):
     respuesta = _cliente("superadmin").patch(f"{URL}/no-es-uuid/cerrar")
 
     assert respuesta.status_code == 422
-    assert tabla["_clientes"] == []
+    assert tabla.clientes == []
 
 
 @pytest.mark.parametrize("rol", sorted({"admin", "gerencia", "lider_comercial", "comercial", "compras", "sistema"}))
 def test_los_demas_roles_reciben_403_al_listar_y_al_cerrar(tabla, rol):
     cliente = _cliente(rol)
-    antes = dict(tabla[VIEJO])
+    antes = dict(tabla.filas[VIEJO])
 
     assert cliente.get(URL).status_code == 403
     assert cliente.patch(f"{URL}/{VIEJO}/cerrar").status_code == 403
-    assert tabla[VIEJO] == antes
-    assert tabla["_clientes"] == []
+    assert tabla.filas[VIEJO] == antes
+    assert tabla.clientes == []
 
 
 class _Consulta:

@@ -26,10 +26,10 @@ export function FormatosSinClasificar() {
 
   const cerrarMutation = useMutation({
     mutationFn: (id: string) => cerrarAvisoFormato(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEY })
-      setACerrar(null)
-    },
+    onSuccess: () => setACerrar(null),
+    // On failure too (e.g. 404: another superadmin closed it or the detector merged it) the list is refetched so
+    // a stale row does not keep a Cerrar button that keeps failing.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
   })
 
   function cerrarDialogo(open: boolean) {
@@ -54,7 +54,7 @@ export function FormatosSinClasificar() {
           <thead>
             <tr className="border-b border-slate-200 text-left text-slate-500">
               <th className="py-2 font-medium">Droguería</th>
-              <th className="py-2 font-medium">Documentos</th>
+              <th className="py-2 font-medium">Sesiones</th>
               <th className="py-2 font-medium">Huellas</th>
               <th className="py-2 font-medium">Claves de ejes</th>
               <th className="py-2 font-medium">Primera sesión</th>
@@ -102,7 +102,7 @@ export function FormatosSinClasificar() {
         open={aCerrar !== null}
         onOpenChange={cerrarDialogo}
         title="Cerrar aviso"
-        description={`¿Cerrar el aviso de ${aCerrar?.contador ?? 0} documentos? Si el mismo formato vuelve a aparecer se abre un aviso nuevo.`}
+        description={`¿Cerrar el aviso de ${aCerrar?.contador ?? 0} sesiones? Si el mismo formato vuelve a aparecer se abre un aviso nuevo.`}
         confirmLabel="Cerrar aviso"
         pendingLabel="Cerrando…"
         isPending={cerrarMutation.isPending}

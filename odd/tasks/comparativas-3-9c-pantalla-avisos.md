@@ -77,3 +77,17 @@ the open notices of formatos_sin_clasificar_avisos (migration 0057, task 3.9b) o
   notice are 404 and change nothing; the pattern opens a new notice): 1 passed. Unit suites (notificaciones,
   arquitectura, shared, extraccion, extraccion_validacion, extraccion_agente): 1768 passed, the same 4 pre-existing
   failures of test_comparativas_agente_fachada.py.
+- L6. Review fixes of 099d7a7 (gentle-ai-worker, S1-S4; lineage review-d8106cce8f09c0ba). R3-001: the close
+  mutation invalidates the list in onSettled (also on a failed PATCH, e.g. 404 after another close or a merge), the
+  dialog closes only on success. R3-002: tests of the failure path (backend message, fallback "No se pudo cerrar el
+  aviso." for a non-Error rejection, dialog stays open, cancel resets the mutation so reopening shows no error).
+  R2-004: column "Sesiones" and confirm text "aviso de N sesiones". R2-001: the router-test `tabla` fixture returns
+  a Tabla dataclass (filas, clientes) instead of a "_clientes" sentinel key. R2-003: formatos_sin_clasificar.gestionar
+  moved after extraccion.validar in the four synced lists (order only). R2-002 not applied: models.py has 4 Pydantic
+  classes (NotificacionOut, NotificacionPreferenciaUpsert, NotificacionPreferenciaOut, AvisoFormatoSinClasificarOut),
+  so the README's "4 modelos Pydantic" is already right (it was stale before 099d7a7, when there were 3).
+  RED: 4 of 7 FormatosSinClasificar tests failed (no "Sesiones" header / "sesiones" text; listarAvisosFormato called
+  1 time instead of 2 after a rejected close). GREEN: 7 passed. `pytest tests/notificaciones tests/arquitectura
+  tests/shared -m "not integration"` 148 passed, 31 deselected; `npm run test -- --run` 77 files / 780 tests passed;
+  `tsc -b --noEmit` exit 0; oxlint on the changed frontend files exit 0 (the 3 pcp rules-of-hooks errors are
+  pre-existing).
