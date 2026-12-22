@@ -297,6 +297,14 @@ acumulan sin que nadie decida si hace falta un valor nuevo en un eje.
   avisos; se ajusta sin migración. Solo la lee `service_role`, filtrando por droguería.
 - El aviso no bloquea la extracción. La confianza que declara el modelo no dispara avisos: no está
   calibrada (sección 3.8).
+- **Avisos** (`formatos_sin_clasificar_avisos`, migración 0057): un aviso abierto por patrón con sus huellas,
+  claves de ejes, sesiones y contador (sesiones distintas absorbidas, acumulativo: los 90 días solo gatillan la
+  apertura). El detector corre en `presupuestacion` al validar una extracción, con try/except: lee las sesiones
+  que todavía no están en ningún aviso (`sesiones_sin_aviso`), las agrupa por huella o `clave_ejes` y las
+  registra con `registrar_aviso_formato` (lock por droguería; si un patrón une dos avisos abiertos, el más viejo
+  absorbe al otro, que queda `fusionado`). Cada admin activo recibe una sola notificación por aviso, con un turno
+  de entrega de 10 minutos (`notificando_desde`) y reintento en la validación siguiente si falla. Un aviso
+  `cerrado` (pantalla de superadmin, 3.9c) no absorbe más sesiones: el mismo patrón abre uno nuevo.
 - Al revisar el aviso: si era un tipo existente mal clasificado, se corrige el analizador con un test;
   si es un formato nuevo, se agrega el valor al eje con sus documentos de control.
 

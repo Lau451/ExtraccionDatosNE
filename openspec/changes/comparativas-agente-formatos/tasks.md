@@ -1817,9 +1817,18 @@
       sesiones sembradas. Migración 0056 (d5bf19c): `clave_ejes` NULL en vez de `{}` cuando no queda ningún
       eje (hallazgo del verificador). Reaplicar y downs de 0055/0056 probados en test con
       `supabase/checks/verificar_0055_0056_test.sql`.
-- [ ] 3.9b Test + aviso `formato_sin_clasificar` en `presupuestacion/notificaciones`: 3 documentos del
+- [x] 3.9b Test + aviso `formato_sin_clasificar` en `presupuestacion/notificaciones`: 3 documentos del
       mismo patrón en 90 días, un aviso abierto por patrón con contador, al admin de la droguería y al
       equipo de desarrollo (canal en PA-9: vista de administración, decidido 2026-12-16). No bloquea la extracción.
+      Hecho 2026-12-22 (odd/tasks/comparativas-3-9b-aviso-formatos.md): migración 0057 (tabla
+      `formatos_sin_clasificar_avisos`, funciones `registrar_aviso_formato` y `sesiones_sin_aviso`, tipo
+      `formato_sin_clasificar` en `ck_notif_tipo`; aplicada en test) y detector
+      `notificaciones/formatos_sin_clasificar.py`, que corre al validar una extracción (decisión del usuario) con
+      try/except. El equipo de desarrollo ve los avisos en la pantalla de superadmin: tarea 3.9c.
+- [ ] 3.9c Pantalla `/superadmin/formatos-sin-clasificar` (patrón de `/superadmin/empresas`, capacidad de
+      superadmin): listado de avisos abiertos de todas las droguerías con contador, huellas y fechas, y acción de
+      cerrar el aviso (`estado = 'cerrado'`, `cerrado_at`, `cerrado_por`). Decidido 2026-12-16: "Partir: 3.9b
+      backend, 3.9c pantalla (Rec.)".
 
 ## Etapa 4 — Aprendizaje
 

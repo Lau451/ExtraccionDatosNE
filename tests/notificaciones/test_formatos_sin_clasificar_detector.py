@@ -255,3 +255,21 @@ def test_sin_ahora_usa_la_hora_actual(monkeypatch, ahora):
 
     [lectura] = repo.lecturas
     assert abs((datetime.now(UTC) - VENTANA) - lectura["desde"]) < timedelta(minutes=1)
+
+
+def test_si_leer_las_sesiones_falla_igual_se_entregan_los_pendientes(monkeypatch, caplog):
+    # Review R4-002 of 6623b7c: delivery does not depend on the read of new sessions.
+    repo = _Repo(pendientes=[{"id": "av-1", "contador": 3, "huellas": []}], admins=("admin-1",)).instalar(monkeypatch)
+
+    def _falla(_client, **_kwargs):
+        raise RuntimeError("statement timeout")
+
+    monkeypatch.setattr(modulo.repo, "listar_sesiones_sin_aviso", _falla)
+
+    with caplog.at_level(logging.ERROR, logger=modulo.logger.name):
+        assert _detectar() == []
+
+    assert repo.enviadas == [("admin-1", "av-1")]
+    assert repo.marcados == ["av-1"]
+    assert "statement timeout" in caplog.text
+    assert "drogueria_id=drog-1" in caplog.text

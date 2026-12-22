@@ -93,15 +93,17 @@ def _iso_utc(momento: datetime) -> str:
 
 def listar_sesiones_sin_aviso(client: Client, *, drogueria_id: str, desde: datetime) -> list[dict[str, Any]]:
     """sesiones_sin_aviso (0057): rows of v_formatos_sin_clasificar of one droguería since `desde` whose session is in
-    no notice yet. Read page by page until an empty page, whatever PostgREST's max-rows is (review R3-005)."""
+    no notice yet. Read page by page until an empty page, whatever PostgREST's max-rows is (review R3-005), keyed by
+    (created_at, session_id) rather than by offset: a session absorbed into a notice by a concurrent validation between
+    two pages cannot shift the remaining rows out of this read (review R3-003 of 6623b7c)."""
     filas: list[dict[str, Any]] = []
     while True:
-        pagina = (
-            client.rpc("sesiones_sin_aviso", {"p_drogueria_id": drogueria_id, "p_desde": _iso_utc(desde)})
-            .range(len(filas), len(filas) + _PAGINA_SIN_AVISO - 1)
-            .execute()
-            .data
-        )
+        consulta = client.rpc("sesiones_sin_aviso", {"p_drogueria_id": drogueria_id, "p_desde": _iso_utc(desde)})
+        if filas:
+            creada = _iso_utc(datetime.fromisoformat(filas[-1]["created_at"]))
+            sesion = filas[-1]["session_id"]
+            consulta = consulta.or_(f"created_at.gt.{creada},and(created_at.eq.{creada},session_id.gt.{sesion})")
+        pagina = consulta.order("created_at").order("session_id").limit(_PAGINA_SIN_AVISO).execute().data
         if not pagina:
             return filas
         filas.extend(pagina)

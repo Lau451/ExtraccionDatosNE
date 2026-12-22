@@ -109,3 +109,16 @@ per pattern with a counter and notifies the droguería's admins. The superadmin 
     page (500 per page). R3-003: tests/notificaciones/test_formatos_sin_clasificar_detector.py (13 tests, mocked
     repo) pins the orchestration. R3-004: the end-to-end fixture uses a per-test huella and layout.
   Unit suites: 1708 passed; the same 4 pre-existing failures of test_comparativas_agente_fachada.py.
+- L9. User applied 0057 on test: "ERROR: 42601: syntax error at or near \"$\" LINE 185: AS $". Native review of
+  6623b7c found the same blocker (R3-001/R4-001: sesiones_sin_aviso dollar-quoted with a lone $; the structural
+  helper split on "$;" and hid it). Nothing was applied (read-only check). Corrected in 23129c4 with a test that
+  rejects a lone $ (RED, then GREEN); correction validated, review approved (lineage review-69680384919dcd6f).
+- L10. User reapplied 0057: the SQL editor reported "Connection terminated due to connection timeout", but the
+  read-only check showed everything applied (table, both functions, CHECK with formato_sin_clasificar, RLS with
+  fsca_sel only, indexes pkey / ix_fsca_drogueria_abiertos / ix_fsca_sesiones, anon nothing, authenticated SELECT
+  only and no EXECUTE) and nothing running or waiting on a lock. Integration (function 10, end to end 8,
+  notificaciones service, view 0055/0056): 36 passed. T2 done.
+- L11. Review advisories of 6623b7c: R3-002 already handled (listar_admins_activos orders by id); R3-003 fixed with
+  keyset pagination on (created_at, session_id) in listar_sesiones_sin_aviso; R4-002 fixed: reading the new
+  sessions is wrapped on its own, so the delivery of pending notices always runs. Test-first (RED 3, GREEN 27).
+  tasks.md 3.9b checked and 3.9c added; design.md 3.9 describes the notice table, detector and delivery.

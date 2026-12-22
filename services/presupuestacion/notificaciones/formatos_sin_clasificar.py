@@ -140,43 +140,54 @@ def _entregar(client: Client, *, drogueria_id: str, aviso: dict[str, Any], ahora
         raise
 
 
+def _registrar_patrones(client: Client, *, drogueria_id: str, ahora: datetime) -> list[dict[str, Any]]:
+    filas = repo.listar_sesiones_sin_aviso(client, drogueria_id=drogueria_id, desde=ahora - VENTANA)
+    if not filas:
+        return []
+    abiertos = repo.claves_de_avisos_abiertos(client, drogueria_id=drogueria_id)
+    huellas_abiertas = {h for aviso in abiertos for h in aviso["huellas"]}
+    claves_abiertas = {c for aviso in abiertos for c in aviso["claves_ejes"]}
+    registrados: list[dict[str, Any]] = []
+    for patron in agrupar_patrones(filas, minimo=1):
+        comparte = huellas_abiertas.intersection(patron.huellas) or claves_abiertas.intersection(patron.claves_ejes)
+        if len(patron.sesiones) < MINIMO_SESIONES and not comparte:
+            continue
+        try:
+            aviso = repo.registrar_aviso_formato(
+                client,
+                drogueria_id=drogueria_id,
+                huellas=list(patron.huellas),
+                claves_ejes=list(patron.claves_ejes),
+                sesiones=list(patron.sesiones),
+                primera_sesion_at=patron.primera_sesion_at,
+                ultima_sesion_at=patron.ultima_sesion_at,
+                minimo=MINIMO_SESIONES,
+            )
+        except Exception:  # noqa: BLE001 - one pattern must not stop the others (review R4-004)
+            logger.exception(
+                "No se pudo registrar un patrón de formatos sin clasificar (drogueria_id=%s, huellas=%s)",
+                drogueria_id,
+                list(patron.huellas),
+            )
+            continue
+        if aviso is not None:
+            registrados.append(aviso)
+    return registrados
+
+
 def detectar_formatos_sin_clasificar(
     client: Client, *, drogueria_id: str, ahora: datetime | None = None
 ) -> list[dict[str, Any]]:
     """Registers the patterns of the droguería's new sessions (last 90 days, in no notice yet) and delivers every open
     notice not notified yet. Returns the notices registered now ({aviso_id, creado, contador, notificado}). A failure
-    registering one pattern or delivering one notice is logged and the others go on."""
+    registering one pattern or delivering one notice is logged and the others go on; a failure reading the new
+    sessions is logged and the delivery of pending notices still runs (review R4-002 of 6623b7c)."""
     ahora = ahora or datetime.now(timezone.utc)
-    filas = repo.listar_sesiones_sin_aviso(client, drogueria_id=drogueria_id, desde=ahora - VENTANA)
-    registrados: list[dict[str, Any]] = []
-    if filas:
-        abiertos = repo.claves_de_avisos_abiertos(client, drogueria_id=drogueria_id)
-        huellas_abiertas = {h for aviso in abiertos for h in aviso["huellas"]}
-        claves_abiertas = {c for aviso in abiertos for c in aviso["claves_ejes"]}
-        for patron in agrupar_patrones(filas, minimo=1):
-            comparte = huellas_abiertas.intersection(patron.huellas) or claves_abiertas.intersection(patron.claves_ejes)
-            if len(patron.sesiones) < MINIMO_SESIONES and not comparte:
-                continue
-            try:
-                aviso = repo.registrar_aviso_formato(
-                    client,
-                    drogueria_id=drogueria_id,
-                    huellas=list(patron.huellas),
-                    claves_ejes=list(patron.claves_ejes),
-                    sesiones=list(patron.sesiones),
-                    primera_sesion_at=patron.primera_sesion_at,
-                    ultima_sesion_at=patron.ultima_sesion_at,
-                    minimo=MINIMO_SESIONES,
-                )
-            except Exception:  # noqa: BLE001 - one pattern must not stop the others (review R4-004)
-                logger.exception(
-                    "No se pudo registrar un patrón de formatos sin clasificar (drogueria_id=%s, huellas=%s)",
-                    drogueria_id,
-                    list(patron.huellas),
-                )
-                continue
-            if aviso is not None:
-                registrados.append(aviso)
+    try:
+        registrados = _registrar_patrones(client, drogueria_id=drogueria_id, ahora=ahora)
+    except Exception:  # noqa: BLE001 - delivery does not depend on reading the new sessions
+        logger.exception("No se pudieron leer las sesiones sin clasificar (drogueria_id=%s)", drogueria_id)
+        registrados = []
 
     for aviso in repo.avisos_pendientes_de_notificar(client, drogueria_id=drogueria_id):
         try:
