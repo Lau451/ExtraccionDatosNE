@@ -38,6 +38,8 @@ export const CAPACIDADES = [
   'eventos.eliminar',
   'extraccion.listar',
   'extraccion.validar',
+  'formatos.lecciones.aprobar',
+  'formatos.lecciones.ver',
   'formatos_sin_clasificar.gestionar',
   'imports.importar',
   'matching.usar',

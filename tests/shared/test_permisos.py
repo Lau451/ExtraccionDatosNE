@@ -62,6 +62,8 @@ ESPERADA: dict[str, set[str]] = {
     "eventos.eliminar": {"admin", "gerencia"},
     "extraccion.listar": COMERCIAL,
     "extraccion.validar": COMERCIAL,
+    "formatos.lecciones.aprobar": {"admin", "lider_comercial"},
+    "formatos.lecciones.ver": {"admin", "lider_comercial"},
     "formatos_sin_clasificar.gestionar": {"superadmin"},
     "imports.importar": {"admin", "gerencia", "compras"},
     "matching.usar": {"superadmin", "admin", "gerencia", "lider_comercial", "comercial"},

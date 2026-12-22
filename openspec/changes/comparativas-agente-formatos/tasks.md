@@ -1840,8 +1840,12 @@
 
 > 4.1, 4.2 y 4.2b se movieron a la etapa 3a (DEC-8).
 
-- [ ] 4.3 Capacidades `formatos.lecciones.ver` y `formatos.lecciones.aprobar` en
+- [x] 4.3 Capacidades `formatos.lecciones.ver` y `formatos.lecciones.aprobar` en
       `services/shared/permisos.py` (admin y líder comercial).
+      Hecho 2026-12-22: en la matriz, su copia en `tests/shared/test_permisos.py` y las dos listas del frontend
+      (`features/auth/capacidades.ts`, `test/capacidades.ts`). Todavía ningún endpoint las usa (4.7). Ojo para la
+      4.7: la RLS de `formato_lecciones` (0051, `flec_sel`) deja leer a admin y superadmin, no a líder comercial;
+      los endpoints tienen que leer con el cliente de servicio detrás de la capacidad, o hay que ajustar la RLS.
 - [ ] 4.4 Test + `aprendizaje.py`: tarea periódica que agrupa correcciones por formato y propone
       lecciones `candidata` con ámbito sugerido. Una clase de error que se repite en tipos distintos se
       reporta como defecto del parser, no como lección (design sección 7).
