@@ -44,11 +44,13 @@ class _Repo:
         self.falla_envio: set[str] = set()
         self.falla_soltar = False
         self.turno_ocupado = False
+        self.fusionados: dict[str, list[str]] = {}
 
     def instalar(self, monkeypatch):
         for nombre in ("listar_sesiones_sin_aviso", "claves_de_avisos_abiertos", "registrar_aviso_formato",
                        "avisos_pendientes_de_notificar", "tomar_turno_notificacion", "marcar_aviso_notificado",
-                       "soltar_turno_notificacion", "admin_ya_notificado", "listar_admins_activos"):
+                       "soltar_turno_notificacion", "admin_ya_notificado", "listar_admins_activos",
+                       "avisos_fusionados_en"):
             monkeypatch.setattr(modulo.repo, nombre, getattr(self, nombre))
         monkeypatch.setattr(modulo, "crear_notificacion", self.crear_notificacion)
         return self
@@ -70,8 +72,9 @@ class _Repo:
     def avisos_pendientes_de_notificar(self, _client, *, drogueria_id):
         return [a for a in self.pendientes if a["id"] not in self.marcados]
 
-    def tomar_turno_notificacion(self, _client, *, aviso_id, ahora, plazo):
-        assert (ahora, plazo) == (AHORA, LEASE_NOTIFICACION)
+    def tomar_turno_notificacion(self, _client, *, aviso_id, plazo):
+        # Verifier advisory 3: the lease is taken with the database clock, the app passes only the duration.
+        assert plazo == LEASE_NOTIFICACION
         if self.turno_ocupado:
             return False
         self.turnos.append(aviso_id)
@@ -85,8 +88,11 @@ class _Repo:
             raise RuntimeError("base caída")
         self.soltados.append(aviso_id)
 
-    def admin_ya_notificado(self, _client, *, drogueria_id, destinatario_id, aviso_id):
-        return (destinatario_id, aviso_id) in self.ya_notificados
+    def avisos_fusionados_en(self, _client, *, aviso_id):
+        return self.fusionados.get(aviso_id, [])
+
+    def admin_ya_notificado(self, _client, *, drogueria_id, destinatario_id, aviso_ids):
+        return any((destinatario_id, aviso_id) in self.ya_notificados for aviso_id in aviso_ids)
 
     def listar_admins_activos(self, _client, *, drogueria_id):
         return self.admins
@@ -273,3 +279,16 @@ def test_si_leer_las_sesiones_falla_igual_se_entregan_los_pendientes(monkeypatch
     assert repo.marcados == ["av-1"]
     assert "statement timeout" in caplog.text
     assert "drogueria_id=drog-1" in caplog.text
+
+
+def test_un_admin_que_recibio_un_aviso_fusionado_no_recibe_otro(monkeypatch):
+    # Verifier advisory 2: av-2 reached admin-1 only, then a pattern merged av-2 (and av-3, merged into av-2 before)
+    # into av-1, never notified; admin-1 is skipped, admin-2 gets av-1.
+    repo = _Repo(pendientes=[{"id": "av-1", "contador": 9, "huellas": []}]).instalar(monkeypatch)
+    repo.fusionados = {"av-1": ["av-2", "av-3"]}
+    repo.ya_notificados = {("admin-1", "av-3")}
+
+    _detectar()
+
+    assert repo.enviadas == [("admin-2", "av-1")]
+    assert repo.marcados == ["av-1"]

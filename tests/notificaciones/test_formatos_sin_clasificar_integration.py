@@ -234,3 +234,50 @@ def test_dos_detecciones_concurrentes_avisan_una_sola_vez(service_client, entorn
     assert errores == []
     assert [n["destinatario_id"] for n in _notificaciones(service_client, entorno["a"])] == [entorno["admin"]]
     assert len(service_client.table(AVISOS).select("id").eq("drogueria_id", entorno["a"]).execute().data) == 1
+
+
+def test_un_admin_que_recibio_un_aviso_fusionado_no_recibe_otro(service_client, entorno):
+    # Verifier advisory 2: notice B reached the admin, then a pattern merged B into the older notice A, never
+    # notified; delivering A skips the admin (the dedup follows fusionado_en) and marks A notified.
+    def registrar(huellas):
+        ahora = datetime.now(UTC).isoformat()
+        return service_client.rpc("registrar_aviso_formato", {
+            "p_drogueria_id": entorno["a"], "p_huellas": huellas, "p_claves_ejes": [],
+            "p_sesiones": [str(uuid.uuid4()) for _ in range(3)], "p_primera_sesion_at": ahora,
+            "p_ultima_sesion_at": ahora, "p_minimo": 3,
+        }).execute().data[0]["aviso_id"]
+
+    marca = uuid.uuid4().hex
+    aviso_a, aviso_b = registrar([f"a-{marca}"]), registrar([f"b-{marca}"])
+    service_client.table("notificaciones").insert({
+        "drogueria_id": entorno["a"], "destinatario_id": entorno["admin"], "tipo": "formato_sin_clasificar",
+        "titulo": "Formato de documento sin clasificar", "metadata": {"aviso_id": aviso_b},
+    }).execute()
+    assert registrar([f"a-{marca}", f"b-{marca}"]) == aviso_a
+
+    detectar_formatos_sin_clasificar(service_client, drogueria_id=entorno["a"])
+
+    assert [n["metadata"]["aviso_id"] for n in _notificaciones(service_client, entorno["a"])] == [aviso_b]
+    assert _aviso(service_client, aviso_a)["notificado_at"] is not None
+    assert _aviso(service_client, aviso_b)["estado"] == "fusionado"
+
+
+def test_el_turno_usa_el_reloj_de_la_base(service_client, entorno):
+    # Verifier advisory 3 (0058): a lease written 2 minutes ahead of the database clock is live, whatever the app's
+    # clock says; one 11 minutes behind the database clock is taken over.
+    for _ in range(3):
+        entorno["sesion"]()
+    from services.presupuestacion.notificaciones import repository
+
+    aviso_id = service_client.rpc("registrar_aviso_formato", {
+        "p_drogueria_id": entorno["a"], "p_huellas": [entorno["huella"]], "p_claves_ejes": [],
+        "p_sesiones": [str(uuid.uuid4()) for _ in range(3)], "p_primera_sesion_at": datetime.now(UTC).isoformat(),
+        "p_ultima_sesion_at": datetime.now(UTC).isoformat(), "p_minimo": 3,
+    }).execute().data[0]["aviso_id"]
+    plazo = modulo.LEASE_NOTIFICACION
+
+    assert repository.tomar_turno_notificacion(service_client, aviso_id=aviso_id, plazo=plazo) is True
+    assert repository.tomar_turno_notificacion(service_client, aviso_id=aviso_id, plazo=plazo) is False
+    vencido = (datetime.now(UTC) - timedelta(minutes=11)).isoformat()
+    service_client.table(AVISOS).update({"notificando_desde": vencido}).eq("id", aviso_id).execute()
+    assert repository.tomar_turno_notificacion(service_client, aviso_id=aviso_id, plazo=plazo) is True

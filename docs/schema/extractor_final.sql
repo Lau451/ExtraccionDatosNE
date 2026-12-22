@@ -2910,6 +2910,34 @@ REVOKE EXECUTE ON FUNCTION public.sesiones_sin_aviso(UUID, TIMESTAMPTZ) FROM PUB
 GRANT EXECUTE ON FUNCTION public.sesiones_sin_aviso(UUID, TIMESTAMPTZ) TO service_role;
 
 
+-- 0058: turno de entrega del aviso con el reloj de la base (comparativas 3.9b)
+
+CREATE OR REPLACE FUNCTION public.tomar_turno_aviso_formato(
+    p_aviso_id        UUID,
+    p_plazo_segundos  INTEGER
+)
+RETURNS BOOLEAN
+LANGUAGE sql
+VOLATILE
+SECURITY INVOKER
+SET search_path = ''
+AS $$
+    WITH tomado AS (
+        UPDATE public.formatos_sin_clasificar_avisos AS a
+           SET notificando_desde = pg_catalog.now()
+         WHERE a.id = p_aviso_id AND a.notificado_at IS NULL
+           AND a.estado = 'abierto'
+           AND (a.notificando_desde IS NULL OR a.notificando_desde < pg_catalog.now()
+                - pg_catalog.make_interval(secs => p_plazo_segundos))
+        RETURNING a.id
+    )
+    SELECT EXISTS (SELECT 1 FROM tomado);
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.tomar_turno_aviso_formato(UUID, INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.tomar_turno_aviso_formato(UUID, INTEGER) TO service_role;
+
+
 -- =============================================================================
 -- SECURITY INVOKER — obligatorio en vistas dentro de un sistema con RLS
 -- Sin esto, las vistas corren con los privilegios de quien las creó (owner)

@@ -6,7 +6,8 @@ v_formatos_sin_clasificar (owned by extraccion_ia) of the last 90 days that are 
 migration 0057), groups them into patterns (same huella or same non-null clave_ejes, transitively) and registers with
 registrar_aviso_formato every pattern of 3 sessions, or of any size when it shares a key with an open notice (the
 counter keeps growing after the window moved on). Then every open notice not notified yet is delivered to each
-active admin of the droguería once, under a 10-minute lease (notificando_desde), skipping admins who already have it,
+active admin of the droguería once, under a 10-minute lease (notificando_desde, taken with the database clock by
+tomar_turno_aviso_formato, migration 0058), skipping admins who already have it or a notice merged into it,
 and marked notificado_at; a failed delivery releases the lease so the next validation retries. A growing counter
 does not notify again. The development team sees the open notices in the superadmin screen (task 3.9c, PA-9).
 
@@ -105,14 +106,16 @@ def _entregar(client: Client, *, drogueria_id: str, aviso: dict[str, Any], ahora
     admins = repo.listar_admins_activos(client, drogueria_id=drogueria_id)
     if not admins:  # nobody to tell yet: the notice stays pending and is retried on the next detection
         return
-    if not repo.tomar_turno_notificacion(client, aviso_id=aviso["id"], ahora=ahora, plazo=LEASE_NOTIFICACION):
+    if not repo.tomar_turno_notificacion(client, aviso_id=aviso["id"], plazo=LEASE_NOTIFICACION):
         return  # another detection is delivering it
     try:
+        # A previous partial delivery of this notice, or of a notice merged into it, may have reached some admins.
+        familia = [aviso["id"], *repo.avisos_fusionados_en(client, aviso_id=aviso["id"])]
         for admin in admins:
             if repo.admin_ya_notificado(
-                client, drogueria_id=drogueria_id, destinatario_id=admin["id"], aviso_id=aviso["id"]
+                client, drogueria_id=drogueria_id, destinatario_id=admin["id"], aviso_ids=familia
             ):
-                continue  # a previous partial delivery reached this admin
+                continue
             crear_notificacion(
                 client,
                 drogueria_id=drogueria_id,

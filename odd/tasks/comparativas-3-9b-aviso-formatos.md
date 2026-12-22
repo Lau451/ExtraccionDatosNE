@@ -23,6 +23,8 @@ per pattern with a counter and notifies the droguería's admins. The superadmin 
   detector, avisos y notificación al admin. 3.9c: listado en /superadmin con contador y acción de cerrar el aviso".
 - S6. design.md 3.9: "El aviso no bloquea la extracción." design.md 4: "Todas las tablas llevan `drogueria_id NOT
   NULL`, RLS por droguería y `.down.sql` (DEC-1)."
+- S7. User 2026-12-22 on the verifier's advisories 2 and 3: "hacxe los arreglos y despues empeza la 3.9" (the
+  duplicate notification after a merge; the lease measured with the app clock).
 
 ## Tasks
 
@@ -35,6 +37,9 @@ per pattern with a counter and notifies the droguería's admins. The superadmin 
   validar_extraccion (try/except, service client); unit tests of the grouping; integration test end to end.
   Route: inline, test-first. Risk: item 4 (via T1's function). Commit: own.
 - T4 [S1, S5] tasks.md 3.9b checked, 3.9c line added; design.md 3.9 describes the notice table and rule.
+- T5 [S7] Migration 0058 tomar_turno_aviso_formato (lease with the database clock) + down + structural test +
+  snapshot; detector dedup over the notice and every notice merged into it; unit + integration tests. Route: inline,
+  test-first. Risk: item 2 (service_role-only function) and 4 (lease). Commit: own.
 
 ## Log
 
@@ -132,3 +137,9 @@ per pattern with a counter and notifies the droguería's admins. The superadmin 
   safety -> rewritten to require one transaction; (2) a narrow duplicate when a partially delivered newer notice is
   merged into an older never-notified one; (3) lease times come from the app clock. Regression tests added: two
   concurrent detections notify once; a superadmin reads every droguería and still cannot execute.
+- L15. T5 (test-first: RED 18, GREEN 44 structural + unit): 0058 adds tomar_turno_aviso_formato(aviso, plazo
+  segundos), which sets and compares notificando_desde with now() of the database (only open, not notified notices);
+  repository.tomar_turno_notificacion calls it and no longer passes the app time; avisos_fusionados_en follows
+  fusionado_en transitively and admin_ya_notificado checks the notice and all of them, so an admin who got a notice
+  later merged into another is not notified again. Integration tests (merge dedup, lease with the database clock)
+  wait for 0058 on test.

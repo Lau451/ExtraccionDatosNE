@@ -161,18 +161,13 @@ def avisos_pendientes_de_notificar(client: Client, *, drogueria_id: str) -> list
     )
 
 
-def tomar_turno_notificacion(client: Client, *, aviso_id: str, ahora: datetime, plazo: timedelta) -> bool:
-    """Takes the notice's delivery lease (notificando_desde) while it is not notified and nobody holds a live lease:
-    of two concurrent detections only one delivers; a lease older than `plazo` (a dead request) is taken over."""
-    return bool(
-        client.table("formatos_sin_clasificar_avisos")
-        .update({"notificando_desde": _iso_utc(ahora)})
-        .eq("id", aviso_id)
-        .is_("notificado_at", "null")
-        .or_(f"notificando_desde.is.null,notificando_desde.lt.{_iso_utc(ahora - plazo)}")
-        .execute()
-        .data
-    )
+def tomar_turno_notificacion(client: Client, *, aviso_id: str, plazo: timedelta) -> bool:
+    """tomar_turno_aviso_formato (0058): takes the notice's delivery lease (notificando_desde) while it is not notified
+    and nobody holds a live lease, with the database clock (verifier advisory 3): of two concurrent detections only one
+    delivers; a lease older than `plazo` (a dead request) is taken over."""
+    return client.rpc(
+        "tomar_turno_aviso_formato", {"p_aviso_id": aviso_id, "p_plazo_segundos": int(plazo.total_seconds())}
+    ).execute().data is True
 
 
 def marcar_aviso_notificado(client: Client, *, aviso_id: str, ahora: datetime) -> None:
@@ -185,15 +180,34 @@ def soltar_turno_notificacion(client: Client, *, aviso_id: str) -> None:
     client.table("formatos_sin_clasificar_avisos").update({"notificando_desde": None}).eq("id", aviso_id).execute()
 
 
-def admin_ya_notificado(client: Client, *, drogueria_id: str, destinatario_id: str, aviso_id: str) -> bool:
-    """Whether this admin already has the notice's notification: a retry after a partial delivery skips them."""
+def avisos_fusionados_en(client: Client, *, aviso_id: str) -> list[str]:
+    """Ids of every notice merged into this one, directly or through another merged notice (estado 'fusionado')."""
+    fusionados: list[str] = []
+    frontera = [aviso_id]
+    while frontera:
+        frontera = [
+            fila["id"]
+            for fila in client.table("formatos_sin_clasificar_avisos")
+            .select("id")
+            .in_("fusionado_en", frontera)
+            .execute()
+            .data
+            if fila["id"] not in fusionados
+        ]
+        fusionados.extend(frontera)
+    return fusionados
+
+
+def admin_ya_notificado(client: Client, *, drogueria_id: str, destinatario_id: str, aviso_ids: list[str]) -> bool:
+    """Whether this admin already has a notification of one of these notices: a retry after a partial delivery, or a
+    notice merged into this one after reaching them (verifier advisory 2), skips them."""
     return bool(
         client.table("notificaciones")
         .select("id")
         .eq("drogueria_id", drogueria_id)
         .eq("destinatario_id", destinatario_id)
         .eq("tipo", "formato_sin_clasificar")
-        .eq("metadata->>aviso_id", aviso_id)
+        .in_("metadata->>aviso_id", aviso_ids)
         .limit(1)
         .execute()
         .data
