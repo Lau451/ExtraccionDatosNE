@@ -91,3 +91,12 @@ the open notices of formatos_sin_clasificar_avisos (migration 0057, task 3.9b) o
   tests/shared -m "not integration"` 148 passed, 31 deselected; `npm run test -- --run` 77 files / 780 tests passed;
   `tsc -b --noEmit` exit 0; oxlint on the changed frontend files exit 0 (the 3 pcp rules-of-hooks errors are
   pre-existing).
+- L7. Reviews: 099d7a7 approved (review-d8106cce8f09c0ba, 6 advisories; fixed in bbf2858 except R2-002, a false
+  positive: models.py has 4 Pydantic models); 09aafaa..099d7a7 approved (review-10985f51079d9b90; its advisories are
+  the same screen ones, plus R3-003 unpaginated list of open notices, left as a follow-up for the expected volume);
+  bbf2858 approved (review-b541b3f8eb269ade; R3-001 suggestion: after a failed close the dialog may stay on a notice
+  the refetch removed, and a second confirm repeats the 404; follow-up). gentle-ai-verify (b18c243..HEAD): S1-S4 pass,
+  no blockers; 179 passed (notificaciones, arquitectura, shared with integration), frontend 77 files / 780 tests,
+  tsc ok; its own probes of the real guard: 10 backend + 9 frontend passed. 0058 applied on test by the user;
+  notificaciones integration after it: 93 passed. Pushed at the user's request ("cuando termine el verificador
+  pushea").
