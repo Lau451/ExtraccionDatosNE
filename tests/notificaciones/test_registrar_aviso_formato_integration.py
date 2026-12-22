@@ -241,3 +241,18 @@ def test_un_admin_lee_solo_su_drogueria_y_no_escribe_ni_ejecuta(service_client, 
         admin_a.table(TABLA).update({"estado": "cerrado", "cerrado_at": MARZO}).eq("id", aviso_a).execute()
     assert error.value.code == "42501", error.value
     assert _aviso(service_client, aviso_a)["estado"] == "abierto"
+
+
+def test_un_superadmin_lee_los_avisos_de_todas_las_droguerias(service_client, droguerias, crear_usuario_autenticado):
+    # Verifier focus (a): mismo_tenant lets a superadmin read every droguería (the 3.9c list needs it); still no
+    # EXECUTE for authenticated.
+    aviso_a = _registrar(service_client, droguerias["a"], huellas=["h1"], sesiones=_sesiones(3))["aviso_id"]
+    aviso_b = _registrar(service_client, droguerias["b"], huellas=["h1"], sesiones=_sesiones(3))["aviso_id"]
+    _, superadmin = crear_usuario_autenticado(rol="superadmin", drogueria_id=None)
+
+    ids = {f["id"] for f in superadmin.table(TABLA).select("id").execute().data}
+
+    assert {aviso_a, aviso_b} <= ids
+    with pytest.raises(APIError) as error:
+        _registrar(superadmin, droguerias["a"], huellas=["h2"], sesiones=_sesiones(3))
+    assert error.value.code == "42501", error.value

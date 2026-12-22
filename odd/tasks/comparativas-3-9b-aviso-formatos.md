@@ -124,3 +124,11 @@ per pattern with a counter and notifies the droguería's admins. The superadmin 
   tasks.md 3.9b checked and 3.9c added; design.md 3.9 describes the notice table, detector and delivery.
 - L12. User 2026-12-22: "bien pushea, las migraciones ya estan en produccion" (0055, 0056 and 0057 applied in
   production by the user).
+- L13. User left the accumulated branch candidate since 1c5cac8 (target sha256:40886f45...) unreviewed again:
+  "Dejarlo sin revisar (Rec.)".
+- L14. gentle-ai-verify (e1ddf25..9355650): S1-S6 met, no blockers; 65 passed (0057 structural + tests/notificaciones
+  with integration). Not run by it: the hook tests (run by the parent: 27 passed, and inside the 1712-passed unit
+  suite) and executing the down (read only). Advisories: (1) the down header overstated statement-by-statement
+  safety -> rewritten to require one transaction; (2) a narrow duplicate when a partially delivered newer notice is
+  merged into an older never-notified one; (3) lease times come from the app clock. Regression tests added: two
+  concurrent detections notify once; a superadmin reads every droguería and still cannot execute.

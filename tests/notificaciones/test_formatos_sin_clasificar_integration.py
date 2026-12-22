@@ -206,3 +206,31 @@ def test_sesiones_sin_aviso_devuelve_solo_las_nuevas_de_la_ventana(service_clien
     assert nueva in ids
     assert not set(viejas).intersection(ids)
     assert all(f["created_at"] >= desde[:10] for f in filas)
+
+
+def test_dos_detecciones_concurrentes_avisan_una_sola_vez(service_client, entorno):
+    # Verifier focus (b), risk item 4: two validations at once leave one notice and one notification per admin.
+    import threading
+
+    from services.presupuestacion.core.database import get_service_client
+
+    for _ in range(3):
+        entorno["sesion"]()
+    barrera, errores = threading.Barrier(2), []
+
+    def detectar():
+        try:
+            barrera.wait()
+            detectar_formatos_sin_clasificar(get_service_client(), drogueria_id=entorno["a"])
+        except Exception as error:  # noqa: BLE001 - reported below
+            errores.append(error)
+
+    hilos = [threading.Thread(target=detectar) for _ in range(2)]
+    for hilo in hilos:
+        hilo.start()
+    for hilo in hilos:
+        hilo.join(timeout=60)
+
+    assert errores == []
+    assert [n["destinatario_id"] for n in _notificaciones(service_client, entorno["a"])] == [entorno["admin"]]
+    assert len(service_client.table(AVISOS).select("id").eq("drogueria_id", entorno["a"]).execute().data) == 1
